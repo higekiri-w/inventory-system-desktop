@@ -126,7 +126,7 @@ const undo = (i: Item) => didOf(i)?.undo();
 let turned = 0;
 const soon = (e: MouseEvent) => !!e.detail && Date.now() - turned < 500;
 const Unb = ({ i }: { i: Item }) => (
-  <button type="button" className="unb" data-un="" aria-label={`${i.name}の変更を取り消す`}>
+  <button type="button" className="unb drop" data-un="" aria-label={`${i.name}の変更を取り消す`}>
     取り消す
   </button>
 );
@@ -530,6 +530,7 @@ function unhide(i: Item) {
   lookUp();
   if (S.pick !== i) choose(i);
   $("q").focus();
+  turned = Date.now();
 }
 const nset = (on: boolean) => {
   S.nshow = on;
@@ -580,10 +581,12 @@ const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 /** 上下の矢印で、一覧に見えている隣の行を選ぶ。色違いをまとめた一覧では、まとまりの行を 1 つと数える。端では、今の行のまま */
 function walk(e: KeyboardEvent) {
   const step = STEP[e.key];
-  // 右の面に打つ欄が見えている間は動かさない。動くと、打ちかけの字が消える
-  const typing = document.querySelector("#gpane:not([hidden]) input");
+  // 右の面に打つ欄が見えている間と、打ちかけの数が絞り込みの裏に残っている間は、動かさない。動くと、その字が消える
+  const box = $("gpane").querySelector<HTMLInputElement>("[data-job]");
+  const typing =
+    document.querySelector("#gpane:not([hidden]) input") ?? (box && box.value !== box.defaultValue);
   if (!step || e.nativeEvent.isComposing || typing) return false;
-  const all = folds ?? rows.map((i) => [i]);
+  const all = folds ?? lines().map((i) => [i]);
   const k = all.findIndex((v) => (S.ser ? serKey(v[0]) === S.ser : v.includes(S.pick)));
   const to = k + step in all ? k + step : k;
   if (!(to in all)) return false;
@@ -1776,7 +1779,7 @@ function Foot() {
     </footer>
   );
 }
-/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（135px）と、折った「100.25〜」（123px）、状態は「在庫なし」（94px）が入り、残りが品名 */
+/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（135px）と、折った「100.25〜」（123px）、状態は「在庫なし」（94px）と「✓ 取り消す」（107px）が入り、残りが品名 */
 const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
@@ -1816,7 +1819,7 @@ export const Goods = () => (
             <col className="g7 wide" />
             <col className="g3" style={room(140)} />
             <col className="g4" />
-            <col style={room(100)} />
+            <col style={room(108)} />
           </colgroup>
           <thead>
             <tr>

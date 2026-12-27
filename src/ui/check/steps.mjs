@@ -1059,7 +1059,7 @@ function typeNew({ $, click, nav, row, put, w }) {
       key("ArrowDown");
       assert.deepEqual([cur(), $("gpane").querySelector(css)?.value], [names[at], "7"]);
     }
-    // 「＋ 新しい商品」か絞り込みへ移って、欄が見えなくなれば、探す欄から動く
+    // 「＋ 新しい商品」か絞り込みへ移って、欄が見えなくなれば、探す欄から動く。打った売価は、絞り込みの裏に残るので動かない
     for (const go of ["more", "nopen"]) {
       from(at);
       click($("gpane").querySelector(`[data-act=${act}]`));
@@ -1067,7 +1067,12 @@ function typeNew({ $, click, nav, row, put, w }) {
       click($(go));
       $("q").focus();
       key("ArrowDown");
-      assert.equal(cur(), names[at + 1], `${act} の欄から ${go} へ移った後の ↓`);
+      const kept = act === "price" && go === "nopen";
+      assert.equal(cur(), names[kept ? at : at + 1], `${act} の欄から ${go} へ移った後の ↓`);
+      if (!kept) continue;
+      assert.equal($("gpane").querySelector(css)?.value, "7", "打ちかけの売価が消えた");
+      from(at + 1); // 行を押したときは移る
+      assert.equal(cur(), names[at + 1]);
     }
   }
   // 1 件だけの一覧では、移る先が無い。ばらす数を打ったまま絞り込みを開いて ↓ を押しても、選び直さず、数を残す
@@ -1101,7 +1106,34 @@ function typeNew({ $, click, nav, row, put, w }) {
   key("ArrowUp");
   key("ArrowUp");
   assert.equal(cur(), names[at - 1]);
+  // 直して一覧から外れ、先頭に出した 1 行へも、矢印で移る
+  nav("商品");
+  const gone = all()[2];
+  from(2);
+  click($("gpane").querySelector("[data-act=gone]"));
+  assert.equal(all()[0], gone);
+  from(1);
+  key("ArrowUp");
+  assert.equal(cur(), gone, "先頭に出した行を飛ばした");
+  key("ArrowDown");
+  assert.equal(cur(), all()[1]);
   nav("ホーム");
+}
+{
+  // 絞り込みで外れた商品を続けて押しても、2 回目は、替わった中身の「廃番」に当たらない
+  const { w, d, $, click, nav, put } = await open();
+  nav("商品");
+  click($("nopen"));
+  put($("nmin"), 99999);
+  put($("q"), "2900000000001");
+  click($("nopen"));
+  d.addEventListener("twice", () => {
+    // この中の操作は、record.mjs の時計が進まない
+    click($("gpane").querySelector("[data-act=unhide]"));
+    click($("gpane").querySelector("[data-act=gone]"));
+  });
+  d.dispatchEvent(new w.Event("twice"));
+  assert.equal($("gpane").querySelector("h2").textContent, "コットン糸 赤");
 }
 {
   // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る

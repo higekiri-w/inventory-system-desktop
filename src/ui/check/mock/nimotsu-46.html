@@ -378,11 +378,11 @@
     #sales, #sheet, #sheet .left, .desk { display: block; overflow: visible; padding: 0; background: none; } :is(#paper, #ppaper) { width: auto; min-height: 0; padding: 0; margin: 0; }
     tfoot { display: table-row-group; }  /* 合計は、紙ごとに繰り返さず最後にだけ出す */
   }
-  /* ---- 直した所に残す、前の値と「取り消す」。行の高さは変えない ---- */
-  .unb { min-height: 24px; background: none; border: 0; padding: 0; color: #b3261e; font: inherit; font-size: 16px; font-weight: 400; white-space: nowrap; }
-  .ex { display: block; font-size: 14px; line-height: 16px; color: var(--sub); font-weight: 400; } td.now1 { font-weight: 700; line-height: 1.2; white-space: nowrap; }
-  tr.did .word { line-height: 1.2; } .un { display: block; height: 24px; color: var(--ink); font-size: 16px; font-weight: 700; }
-  .un1 { display: flex; align-items: center; gap: 14px; min-height: 40px; font-weight: 700; } .un1 .unb { font-size: 18px; }
+  /* ---- 直した所に残す、前の値と「取り消す」。赤い字と枠の色は .drop。前の値が 1 行に入れば、行の高さは変わらない ---- */
+  .unb { min-height: 24px; padding: 0 4px; font: inherit; font-size: 16px; font-weight: 400; background: #fff; border: 1px solid; border-radius: 6px; white-space: nowrap; }
+  .ex { display: block; font-size: 16px; line-height: 16px; color: var(--sub); font-weight: 400; white-space: normal; overflow-wrap: anywhere; } td.now1 { font-weight: 700; line-height: 1.2; white-space: nowrap; }
+  tr.did .word { line-height: 1.2; } .un { display: block; height: 24px; margin-left: -10px; color: var(--ink); font-size: 16px; font-weight: 700; }
+  .un1 { display: flex; align-items: center; gap: 14px; min-height: 40px; font-weight: 700; } .un1 .unb { min-height: 40px; padding: 0 14px; font-size: 18px; }
   /* ---- 確認の窓。一覧だけが動き、合計とボタンはいつも見える ---- */
   #cdlg { width: min(1040px, 94vw); max-height: 90vh; padding: 22px 28px 18px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #cdlg[open] { display: flex; flex-direction: column; } #cdlg::backdrop { background: #0006; }
   #cdlg h2 { font-size: 24px; } .chead { display: flex; align-items: baseline; gap: 20px; } #cfrom { color: var(--sub); }
@@ -968,7 +968,7 @@ let dids = [], pin = null, turnedAt = 0;  // pin は、いま直した商品。�
 const DTEXT = { price: i => `${i.price}円`, stock: i => `${have(i)}${i.unit}`, gone: i => i.gone ? "する" : "しない" };
 const didOf = i => dids.find(r => r.i === i && DTEXT[r.at](i) === r.b), drop = i => { dids = dids.filter(r => r.i !== i); };
 const busy = () => job || split || noteEdit || lowEdit, still = i => busy() ? undefined : didOf(i), soon = e => !!e.detail && Date.now() - turnedAt < 500;
-const unb = i => `<button type="button" class="unb" data-un="" aria-label="${i.name}の変更を取り消す">取り消す</button>`;
+const unb = i => `<button type="button" class="unb drop" data-un="" aria-label="${i.name}の変更を取り消す">取り消す</button>`;
 const flash = (...v) => { if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return; v.flatMap(x => x ? [x, ...x.querySelectorAll("*")] : []).forEach(e => e.animate([{ offset: 0, backgroundColor: "#0067c0", color: "#fff" }], 900)); };
 const trs = () => [...$("list").querySelectorAll("tr:not(.part)")], lines = () => { const v = shown(); return topOf(v) ? [pin, ...v] : v; };
 const topOf = v => sortBy() === "fold" && !$("q").value.trim() || !pin || v.includes(pin) || !didOf(pin) ? null : pin;
@@ -1126,7 +1126,8 @@ $("q").addEventListener("input", () => refind());
 // 上下の矢印で、一覧に見えている隣の行を選ぶ。色違いをまとめた一覧では、まとまりの行を 1 つと数える。端では、今の行のまま
 const walk = e => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!step || e.isComposing || document.querySelector("#gpane:not([hidden]) input")) return false;  // 右の面に打つ欄が見えている間は動かさない。動くと、打ちかけの字が消える
-  const rows = sortBy() === "fold" && !$("q").value.trim() ? foldRows() : shown().map(i => [i]), k = rows.findIndex(v => ser ? serKey(v[0]) === ser : v.includes(pick)), to = rows[k + step] ?? rows[k];
+  const box = $("gpane").querySelector("[data-job]"); if (box && box.value !== box.defaultValue) return false;  // 絞り込みの裏に残っている、打ちかけの数も同じ
+  const rows = sortBy() === "fold" && !$("q").value.trim() ? foldRows() : lines().map(i => [i]), k = rows.findIndex(v => ser ? serKey(v[0]) === ser : v.includes(pick)), to = rows[k + step] ?? rows[k];
   if (!to) return false;
   e.preventDefault(); if (to !== rows[k]) { choose(to[0]); if (to.length > 1) { ser = serKey(to[0]); gpaint(); } }  // 移る先が無ければ、選び直さない。打ちかけのばらす数が消える
   document.querySelector("#list .cur")?.scrollIntoView?.({ block: "nearest" }); return true;
@@ -1173,7 +1174,7 @@ $("gpane").addEventListener("click", e => {
   if (e.target.dataset.un === "") { didOf(pick)?.undo(); return; }
   const act = e.target.dataset.act; if (!act) return;
   if (act === "gone") { setGone(pick); return; }
-  if (act === "unhide") { const i = missed()[e.target.dataset.k]; lookUp(); if (pick !== i) choose(i); $("q").focus(); return; }  // Enter と同じ
+  if (act === "unhide") { const i = missed()[e.target.dataset.k]; lookUp(); if (pick !== i) choose(i); $("q").focus(); turnedAt = Date.now(); return; }  // Enter と同じ
   if (act === "mate") { choose(all().find(i => i.name === e.target.dataset.name)); $("gpane").querySelector("h2").focus(); return; }
   if (act === "cutedit") { split = null; openEdit(pick); rparton = true; rpaint(); $("rpane").querySelector("[data-pf]").focus(); return; }
   if (act === "cut") { split = cutstart(pick); job = null; }

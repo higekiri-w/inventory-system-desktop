@@ -742,6 +742,7 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
   for (const t of [text(cells[0]), text(parts[0]), text(parts[2]), text(cells[2])])
     expect(stock).toBeGreaterThan(wide(t));
   expect(state).toBeGreaterThan(24 + 3.87 * 18); // 太い「在庫なし」
+  expect(state).toBeGreaterThan(24 - 10 + (1.34 + 3.83) * 16 + 10); // 太い「✓ 」と、枠と余白の在る「取り消す」
   // 残りは全部、3 列に渡る品名へ。1280 の窓（一覧は 679px、売価は 80px）でも、350px は残す
   expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
     "3",

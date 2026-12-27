@@ -372,11 +372,11 @@
     #sales, #sheet, #sheet .left, .desk { display: block; overflow: visible; padding: 0; background: none; } :is(#paper, #ppaper) { width: auto; min-height: 0; padding: 0; margin: 0; }
     tfoot { display: table-row-group; }  /* 合計は、紙ごとに繰り返さず最後にだけ出す */
   }
-  /* ---- 直した所に残す、前の値と「取り消す」。行の高さは変えない ---- */
-  .unb { min-height: 24px; background: none; border: 0; padding: 0; color: #b3261e; font: inherit; font-size: 16px; font-weight: 400; white-space: nowrap; }
-  .ex { display: block; font-size: 14px; line-height: 16px; color: var(--sub); font-weight: 400; } td.now1 { font-weight: 700; line-height: 1.2; white-space: nowrap; }
-  tr.did .word { line-height: 1.2; } .un { display: block; height: 24px; color: var(--ink); font-size: 16px; font-weight: 700; }
-  .un1 { display: flex; align-items: center; gap: 14px; min-height: 40px; font-weight: 700; } .un1 .unb { font-size: 18px; }
+  /* ---- 直した所に残す、前の値と「取り消す」。赤い字と枠の色は .drop。前の値が 1 行に入れば、行の高さは変わらない ---- */
+  .unb { min-height: 24px; padding: 0 4px; font: inherit; font-size: 16px; font-weight: 400; background: #fff; border: 1px solid; border-radius: 6px; white-space: nowrap; }
+  .ex { display: block; font-size: 16px; line-height: 16px; color: var(--sub); font-weight: 400; white-space: normal; overflow-wrap: anywhere; } td.now1 { font-weight: 700; line-height: 1.2; white-space: nowrap; }
+  tr.did .word { line-height: 1.2; } .un { display: block; height: 24px; margin-left: -10px; color: var(--ink); font-size: 16px; font-weight: 700; }
+  .un1 { display: flex; align-items: center; gap: 14px; min-height: 40px; font-weight: 700; } .un1 .unb { min-height: 40px; padding: 0 14px; font-size: 18px; }
   /* ---- 確認の窓。一覧だけが動き、合計とボタンはいつも見える ---- */
   #cdlg { width: min(1040px, 94vw); max-height: 90vh; padding: 22px 28px 18px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #cdlg[open] { display: flex; flex-direction: column; } #cdlg::backdrop { background: #0006; }
   #cdlg h2 { font-size: 24px; } .chead { display: flex; align-items: baseline; gap: 20px; } #cfrom { color: var(--sub); }
