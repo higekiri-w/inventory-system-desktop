@@ -113,6 +113,16 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   const look = String(css(page));
   // 書体は 1 つ。下線で押せることを示さない（D-220）
   expect(look).not.toMatch(/underline|UDGothic/);
+  // Windows に入っている書体の名。どちらかの太さの名を間違えると、その太さだけ控えの書体になる
+  expect(look.match(/@font-face \{.*\}/g)).toEqual([
+    '@font-face { font-family: "Meiryo UI 106"; font-weight: 400; src: local("Meiryo UI"), local("MeiryoUI"); size-adjust: 106%; }',
+    '@font-face { font-family: "Meiryo UI 106"; font-weight: 700; src: local("Meiryo UI Bold"), local("MeiryoUI-Bold"); size-adjust: 106%; }',
+  ]);
+  // 画面は Meiryo UI、無ければ BIZ UDPゴシック。紙は、枚数を変えないように、前からの BIZ UDPゴシック
+  const biz = '"BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif;';
+  expect(look).toContain(`\n    font: 18px/1.5 "Meiryo UI 106", ${biz}\n`);
+  expect(look).toContain(`\n  :is(#paper, #ppaper) { font-family: ${biz} width: 210mm;`);
+  expect(look.match(/font-family:|font: [^i]/g)).toHaveLength(4);
   // 字の大きさは 16・18・20・24 だけ。ほかは、画面いっぱいの面の題・窓の合計・数を打つ欄と、大きく見せる額
   const px = (text: string, re: RegExp) => new Set([...text.matchAll(re)].map((m) => Number(m[1])));
   const sizes = px(look, /font(?:-size)?: ?(?:min\()?([\d.]+)px/g);
@@ -123,7 +133,7 @@ it("CSS は、足した所を除いて下絵のまま", () => {
     if (f.endsWith(".tsx"))
       for (const n of px(fs.readFileSync(path.join(root, f), "utf8"), /fontSize: ?"?([\d.]+)/g))
         expect([f, [16, 18, 20, 24].includes(n)]).toEqual([f, true]);
-  // 額が 2 つ並ぶ結果の表。列の幅は、中の字の大きさから出す。太字の「99,999円」は字の 5.13 倍で、左に 6 空ける
+  // 額が 2 つ並ぶ結果の表。列の幅は、中の字の大きさから出す。太字の「99,999円」は字の 5.13 倍（Meiryo UI の 106% なら 5.02 倍）で、左に 6 空ける
   const col = /\.res col\.r2 \{ width: calc\((min\(\S+ \S+\)) \* ([\d.]+) \+ ([\d.]+)px\); \}/.exec(
     look,
   );
@@ -133,6 +143,10 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   expect(Number(col?.[3])).toBeGreaterThanOrEqual(6);
   // 一覧の文は、左の端に付けない（TD-1956）
   expect(look).toContain("\n  .left tbody td[colspan] { padding-left: 10px; }");
+  // 売上の上の帯。窓 960 でも、「12月22日（火）」から「年」までが 1 行に入る
+  expect(look).toContain(
+    "\n    .days { gap: 5px; } .days button { padding: 0 5px; font-size: 16px; } #stitle { font-size: 20px; ",
+  );
   // すぐ読み終えたときに、文字を光らせない（D-220）
   expect(look).toContain("\n  #bootbox.wait { animation: late .3s .5s backwards; }");
   // 保存のたびにちらつかせない（UI-WRITE-D5）
