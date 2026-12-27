@@ -258,7 +258,13 @@ const SCENES = {
     say(0, "yes");
     left(1);
     eq(line("コットン糸 赤").slice(0, 3), ["＋2玉", "4", "4"]);
+    say("year", "no");
+    assert.match(
+      text("cyr"),
+      /12月の締めの後なので、翌年払いです。年末の棚卸しの金額には入れません。$/,
+    );
     say("year", "yes");
+    assert.match(text("cyr"), /12月の締めに入る分です。年末の棚卸しの金額に入れます。$/);
     left(0);
     click($("cstop"));
     const first = () => $("rows").querySelector("input");
@@ -337,7 +343,10 @@ const SCENES = {
     click($("go"));
     left(1);
     assert.match(text("cyr"), /11月30日まで/);
+    say("year", "yes");
+    assert.match(text("cyr"), /11月までの分なので、年内払いです。年末の棚卸しの金額に入れます。$/);
     say("year", "no");
+    assert.match(text("cyr"), /12月分なので、翌年払いです。年末の棚卸しの金額には入れません。$/);
     click($("cgo"));
     nav("棚卸し"); // 前に入れた 3 玉も、12月10日の 3 玉も、翌年に回る
     row("tlist", "コットン糸白");
@@ -1088,7 +1097,7 @@ const SCENES = {
       fail();
       receiving();
       put($("bq"), "足す糸");
-      press("pane", "＋ 商品を登録");
+      press("pane", "＋ 新しい商品");
       fill([wool("", "足す糸", 500, 300)]);
       click($("kgo"));
     };

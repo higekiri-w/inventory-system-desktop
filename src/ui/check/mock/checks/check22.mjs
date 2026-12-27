@@ -38,7 +38,7 @@ function start(scene=""){
 { // 使い始めの日: どの画面も空で開け、することだけがホームに並び、済むと消える
   const {d,$,T,nav,B,vis,inp,errs}=start("empty");eq(vis(),"home");eq(T("htotal"),"0円");eq(T("hyest"),"");eq($("todo").children.length,3);has(T("todo"),/レジ.*商品.*取引先/);
   for(const n of [...d.querySelectorAll("nav button")].map(b=>b.textContent)){nav(n);eq(vis().split(",").length,1,n)}
-  nav("商品");has(T("list"),/まだ商品がありません/);nav("売上");has(T("spane"),/会計はまだありません/);for(const b of ["smonth","smode","sgoods","sday"])$(b).click();nav("棚卸し");has(T("tnow"),/まだ商品がありません/);assert.ok($("tgo").hidden);nav("仕入れ");$("bnewbox").click();has(T("dlg"),/先に、仕入れ先を足します/);B("dlist","問屋を足す");eq(vis(),"vendor");inp($("vpane").querySelector("[data-vn]"),"さくら手芸");B("vpane","足す");nav("ホーム");eq($("todo").children.length,2);
+  nav("商品");has(T("list"),/まだ商品がありません/);nav("売上");has(T("spane"),/会計はまだありません/);for(const b of ["smonth","smode","sgoods","sday"])$(b).click();nav("棚卸し");has(T("tnow"),/まだ商品がありません/);assert.ok($("tgo").hidden);nav("仕入れ");$("bnewbox").click();has(T("dlg"),/先に、仕入れ先を足します/);B("dlist","＋ 新しい問屋");eq(vis(),"vendor");inp($("vpane").querySelector("[data-vn]"),"さくら手芸");B("vpane","足す");nav("ホーム");eq($("todo").children.length,2);
   $("todo").querySelector('[data-go="bulk"]').click();const c=k=>$("klist").children[0].querySelector(`[data-c="${k}"]`);for(const [k,v] of [["name","はさみ"],["price",1250],["cost",700],["jan","2900000000202"]])inp(c(k),v);const s=c("dept");s.value="手芸等材料";s.dispatchEvent(new d.defaultView.Event("change",{bubbles:true}));$("kgo").click();yes($);nav("商品");eq($("list").children.length,1);$("list").querySelector("td").click();has(T("gpane"),/はさみ/);nav("棚卸し");has(T("tnow"),/あと1品/);nav("ホーム");eq($("todo").querySelectorAll('[data-go="config"]').length,1);assert.deepEqual(errs,[]);
 }
 { // 開いている途中と、開けないとき
@@ -48,13 +48,13 @@ function start(scene=""){
 { // 1日を通して見つけた穴: 品番で探せる、直接のメーカーが初めから入る、紙の前に最新の会計を受け取る
   const {d,$,T,nav,B,inp}=start(), key=(e,k)=>e.dispatchEvent(new d.defaultView.KeyboardEvent("keydown",{key:k,bubbles:true}));
   nav("商品");inp($("q"),"ct-04");eq($("list").children.length,1);has(T("gpane"),/コットン糸 黒.*CT-04/);
-  nav("仕入れ");$("bnewbox").click();B("dlist","ひかり産業");inp($("bq"),"kh-08");key($("bq"),"Enter");has(T("rows"),/かぎ針/);inp($("bq"),"2900000000555");key($("bq"),"Enter");B("pane","＋ 商品を登録");eq($("kmaker").value,"ひかり産業");nav("仕入れ");$("bnewbox").click();B("dlist","さくら手芸");$("bnew").click();eq($("kmaker").value,"");
+  nav("仕入れ");$("bnewbox").click();B("dlist","ひかり産業");inp($("bq"),"kh-08");key($("bq"),"Enter");has(T("rows"),/かぎ針/);inp($("bq"),"2900000000555");key($("bq"),"Enter");B("pane","＋ 新しい商品");eq($("kmaker").value,"ひかり産業");nav("仕入れ");$("bnewbox").click();B("dlist","さくら手芸");$("bnew").click();eq($("kmaker").value,"");
   nav("ホーム");const was=T("hlink");nav("売上");$("sgo").click();not(T("swill"),/14時05分まで/);nav("ホーム");assert.notEqual(T("hlink"),was);
 }
 { // 少ない商品: 問屋ごとに分かれ、品番が出て、届いている商品は分かる。押せて、並びを変えられる
   const {d,$,T,nav,B,sel}=start();nav("ホーム");$("lowall").click();const L=()=>[...$("list").children],head=()=>L().filter(r=>r.className==="part").map(r=>r.textContent);
   assert.deepEqual(head(),["さくら手芸　2商品","みどり糸店　5商品"]);eq(L()[0].className,"part");has(L().find(r=>r.dataset.name==="コットン糸 赤").textContent,/CT-01[\s\S]*仕入れの途中/);const st=[];for(const r of L())r.dataset.name?st.at(-1).push(parseFloat(r.querySelector(".stock").textContent)):st.push([]);for(const v of st)assert.deepEqual(v,[...v].sort((a,b)=>a-b));
-  L()[0].querySelector("td").click();L()[1].querySelector("td").click();has(T("gpane"),new RegExp(L()[1].dataset.name));has(T("nchips"),/並び：問屋ごと/);nav("取引先");[...$("vlist").children].find(r=>r.dataset.name==="はな服飾").querySelector("td").click();B("vpane","直接");nav("ホーム");$("lowall").click();assert.deepEqual(head(),["みどり糸店　5商品","はな服飾（直接）　2商品"]);nav("商品");eq($("gsort").value,"name");eq(head().length,0);
+  L()[0].querySelector("td").click();L()[1].querySelector("td").click();has(T("gpane"),new RegExp(L()[1].dataset.name));has(T("nchips"),/並び：問屋ごと/);nav("取引先");[...$("vlist").children].find(r=>r.dataset.name==="はな服飾").querySelector("td").click();B("vpane","問屋なし");nav("ホーム");$("lowall").click();assert.deepEqual(head(),["みどり糸店　5商品","はな服飾（問屋なし）　2商品"]);nav("商品");eq($("gsort").value,"name");eq(head().length,0);
 }
 { // 日報: 刷ったかどうかが、いつもホームに出る。会計がない日は出さない
   const {$,T,nav,B}=start();nav("ホーム");has(T("hpaper"),/^日報はまだです。売上へ$/);$("hpaper").querySelector("button").click();eq($("sales").hidden,false);$("sgo").click();$("sgo").click();$("sgo").click();has(T("hpaper"),/^✓ 日報は\d+時\d+分に刷りました。$/);
@@ -62,10 +62,10 @@ function start(scene=""){
 }
 { // 今回だけ安い原価: その数が売れたらホームに出て、金額を見て1回で戻せ、取り消せる
   const {d,$,T,nav,B,big,inp}=start(), row=()=>[...$("todo").children].find(l=>/の原価/.test(l.textContent));
-  nav("ホーム");has(row().textContent,/綿テープ 2cm 生成りの原価安く仕入れた5本が売れました。今 130円、いつも 150円150円に戻す/);row().querySelector("button").click();has(row().textContent,/いつもの150円に戻しました。取り消す/);big("綿テープ 2cm 生成り");has(T("gpane"),/原価（税抜）150円/);not(T("gpane"),/今回だけ/);nav("ホーム");eq(row(),undefined);
-  const s=start();s.nav("ホーム");const r2=()=>[...s.$("todo").children].find(l=>/の原価/.test(l.textContent));r2().querySelector("button").click();r2().querySelector("button").click();has(r2().textContent,/150円に戻す/);s.big("綿テープ 2cm 生成り");has(s.T("gpane"),/原価（税抜）130円（今回だけ）いつもの原価150円.*原価を戻しますか/);s.B("gpane","130円のままにする");s.nav("ホーム");eq(r2(),undefined);
+  nav("ホーム");has(row().textContent,/綿テープ 2cm 生成りの原価安く仕入れた5本が売れました。今 130円、元は 150円150円に戻す/);row().querySelector("button").click();has(row().textContent,/元の150円に戻しました。取り消す/);big("綿テープ 2cm 生成り");has(T("gpane"),/原価（税抜）150円/);not(T("gpane"),/今回だけ/);nav("ホーム");eq(row(),undefined);
+  const s=start();s.nav("ホーム");const r2=()=>[...s.$("todo").children].find(l=>/の原価/.test(l.textContent));r2().querySelector("button").click();r2().querySelector("button").click();has(r2().textContent,/150円に戻す/);s.big("綿テープ 2cm 生成り");has(s.T("gpane"),/原価（税抜）130円（今回だけ）元の原価150円.*原価を戻しますか/);s.B("gpane","130円のままにする");s.nav("ホーム");eq(r2(),undefined);
   // 仕入れで選ぶ: 安くなったときだけ出る。まだ売れていなければホームに出ない。選び直せる
-  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[3].querySelector("td").click();not(T("pane"),/今回だけ安い/);$("rows").children[2].querySelector("td").click();B("pane","原価が違う");inp($("pane").querySelector("[data-cost]"),250);B("pane","決める");has(T("pane"),/原価が60円下がった/);B("pane","今回だけ安い");has(T("pane"),/この分が売れたら、原価を310円に戻します/);$("go").click();yes($,1);big("コットン糸 白");has(T("gpane"),/原価（税抜）250円（今回だけ）いつもの原価310円/);not(T("gpane"),/原価を戻しますか/);nav("ホーム");eq(row(),undefined);
+  nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[3].querySelector("td").click();not(T("pane"),/今回だけ安い/);$("rows").children[2].querySelector("td").click();B("pane","原価が違う");inp($("pane").querySelector("[data-cost]"),250);B("pane","決める");has(T("pane"),/原価が60円下がった/);B("pane","今回だけ安い");has(T("pane"),/この分が売れたら、原価を310円に戻します/);$("go").click();yes($,1);big("コットン糸 白");has(T("gpane"),/原価（税抜）250円（今回だけ）元の原価310円/);not(T("gpane"),/原価を戻しますか/);nav("ホーム");eq(row(),undefined);
   nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[2].querySelector("td").click();B("pane","選び直す");B("pane","500円のまま売る");big("コットン糸 白");has(T("gpane"),/原価（税抜）250円/);not(T("gpane"),/今回だけ/);
 }
 console.log("OK");process.exit(0)

@@ -19,7 +19,7 @@ const at = (r: unknown): Now => ({
   },
 });
 const error = { kind: "internal", message: "", error_id: "E-20261226-120000-abcd" };
-const reply = (name = "", data: object | number | null = null) =>
+const reply = (name = "", data: object | number | string | null = null) =>
   at(name.includes("失敗の見本") ? { status: "error", error } : { status: "ok", data });
 const named = (id: number, name: string) => reply(name, { id, name });
 const refuse = (kind: string) =>
@@ -29,6 +29,7 @@ const baks = (where: string) =>
     const name = `inventory_backup_${day.replaceAll("-", "")}_160000.db`;
     return { file_name: name, file_path: where + name, created_at: `${day} 16:00:00` };
   });
+let time = "16:00";
 /** 戻した後の場面。自動でとれず、もう一度戻すと、結果が分からない */
 const restored = SCENE === "restored";
 // 商品は、画面と同じ物を直す。見本では、ほかの画面が、その動き（moves）と値札の印を読む
@@ -135,7 +136,15 @@ export const commands = {
     reply("", {
       last_operation_at: "2026-12-20T18:00:00",
       restored_backup: restored ? "" : null,
+      auto_backup: true,
+      backup_time: time,
     }),
+  getEffectiveBackupDir: () =>
+    reply("", "C:\\Users\\mise\\AppData\\Roaming\\com.inventory-system.desktop\\backups"),
+  updateSetting: ({ value }: { value: string }) => {
+    time = value;
+    return reply();
+  },
   getAutoBackupFailure: () =>
     reply("", restored ? { message: "自動のバックアップをとれませんでした" } : null),
   // 「見本：次の保存に失敗する」の後は、残せない

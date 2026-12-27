@@ -615,6 +615,67 @@ it("UI-WRITE-D7: 絞り込みを開いて閉じても、打った字と訳は残
   press("売価を変える");
   expect([box()?.value, $("ggo").hidden]).toEqual(["", true]); // やめたら、前の字は残らない
 });
+const arrow = (k: "ArrowDown" | "ArrowUp") => {
+  $("q").dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+};
+it("UI-READ-D7・UI-WRITE-D8: 上下の矢印は、先頭に出した 1 行も飛ばさない", async () => {
+  await open();
+  pick(5);
+  press("廃番");
+  took();
+  set("K-6", { is_discontinued: true });
+  await ok();
+  pick(1);
+  arrow("ArrowUp");
+  expect([names()[0], head()]).toEqual(["紐6", "紐6廃番"]);
+  arrow("ArrowUp");
+  expect(head()).toBe("紐6廃番");
+  for (const at of ["3玉", "8玉"]) {
+    arrow("ArrowDown");
+    expect([head(), big()]).toEqual(["糸1", at]);
+  }
+});
+it("UI-WRITE-D1・UI-READ-D7: 絞り込みで外れた商品を続けて押しても、2 回目は、替わった中身のボタンに当たらない", async () => {
+  set("K-6", { jan_code: "49012347" });
+  await open();
+  $("nstock").value = "zero";
+  $("nstock").dispatchEvent(new Event("change", { bubbles: true }));
+  type($("q"), "49012347");
+  expect(head()).toBe("絞り込みで外れています");
+  click($("gpane").querySelector("[data-act=unhide]"));
+  expect(head()).toBe("紐6");
+  press("廃番", 100);
+  press("売価を変える", 100);
+  expect([took(), box()]).toEqual([[], null]);
+  press("廃番", 600);
+  expect(took()).toEqual([["set_discontinued", { productCode: "K-6", discontinued: true }]]);
+});
+it("UI-READ-D7・UI-WRITE-D7: 打ちかけの数が残っている間は、絞り込みを開いていても、矢印で動かない。行を押せば移る", async () => {
+  await open();
+  for (const [what, v] of [
+    ["売価を変える", "700"],
+    ["在庫数を直す", "1.5"], // 数にならない字も、打ちかけ
+    ["在庫数を直す", ""], // 消したのも、打ちかけ
+    ["廃棄・破損", "4"],
+  ]) {
+    pick(1);
+    press(what);
+    // まだ打っていなければ、欄が隠れると動く
+    click($("nopen"));
+    arrow("ArrowDown");
+    expect([what, head(), box()]).toEqual([what, "糸3", null]);
+    pick(1);
+    press(what);
+    type(box(), v);
+    click($("nopen"));
+    for (const k of ["ArrowDown", "ArrowUp"] as const) arrow(k);
+    click($("nclose"));
+    expect([what, head(), box()?.value]).toEqual([what, "糸1", v]);
+    click($("nopen"));
+    pick(2);
+    expect([what, head(), box()]).toEqual([what, "糸3", null]);
+  }
+});
 it("UI-WRITE-D8: 取り消して一覧から外れた商品の代わりに、ほかの行を青くしない", async () => {
   await open();
   pick(4);

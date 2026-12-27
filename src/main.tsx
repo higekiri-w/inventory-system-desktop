@@ -34,11 +34,12 @@ async function watch() {
 }
 void watch();
 
-const show = (children: ReactNode) => {
+/** 窓の真ん中に出す。wait は、読んでいる間 */
+const show = (children: ReactNode, wait = false) => {
   root.render(
-    <main className="split one">
+    <main id="boot" className="split one">
       <div className="left">
-        <div id="bootbox" role="status">
+        <div id="bootbox" role="status" className={wait ? "wait" : ""}>
           {children}
         </div>
       </div>
@@ -46,7 +47,7 @@ const show = (children: ReactNode) => {
   );
 };
 async function open() {
-  show(<h2>商品を読んでいます</h2>);
+  show(<h2>開いています</h2>, true);
   try {
     await load();
   } catch (e) {

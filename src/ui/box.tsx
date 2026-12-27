@@ -57,7 +57,7 @@ import {
 } from "./data/box";
 import { all as items, saveItem } from "./data/goods";
 import { priceStop } from "./data/price";
-import { brands, houses } from "./data/regist";
+import { DIRECT, brands, houses } from "./data/regist";
 import { post, send } from "./data/send";
 import type { Delivery, Item, Line, Qty } from "./data/types";
 import {
@@ -297,7 +297,7 @@ function Asks({ l }: { l: Line }) {
         <Btn act="slipok" cls="main">
           決める
         </Btn>
-        <Btn act="noedit" cls="undo">
+        <Btn act="noedit" cls="undo drop">
           やめる
         </Btn>
       </Ask>
@@ -319,7 +319,7 @@ function Asks({ l }: { l: Line }) {
         <Btn act="costok" cls="main">
           決める
         </Btn>
-        <Btn act="noedit" cls="undo">
+        <Btn act="noedit" cls="undo drop">
           やめる
         </Btn>
       </Ask>
@@ -348,7 +348,9 @@ function Asks({ l }: { l: Line }) {
           ))}
         </Ask>
         <p className="bare lnk">
-          <Btn act="drop">この商品を消す</Btn>
+          <Btn act="drop" cls="undo drop">
+            この商品を消す
+          </Btn>
         </p>
       </>
     );
@@ -437,10 +439,18 @@ function Asks({ l }: { l: Line }) {
       {!dv().old && (
         <p className="bare lnk">
           {on("boxRest") && (
-            <Btn act="slipedit">{l.slip === null ? "伝票と数が違う" : "伝票の数を直す"}</Btn>
+            <Btn act="slipedit" cls="undo">
+              {l.slip === null ? "伝票と数が違う" : "伝票の数を直す"}
+            </Btn>
           )}
-          <Btn act="costedit">原価が違う</Btn>
-          {!l.put && <Btn act="drop">この商品を消す</Btn>}
+          <Btn act="costedit" cls="undo">
+            原価が違う
+          </Btn>
+          {!l.put && (
+            <Btn act="drop" cls="undo drop">
+              この商品を消す
+            </Btn>
+          )}
         </p>
       )}
     </>
@@ -486,7 +496,7 @@ function PaneBody() {
           {on("regist") && (
             <div className="ask">
               <Btn act="toreg" cls="main">
-                ＋ 商品を登録
+                ＋ 新しい商品
               </Btn>
             </div>
           )}
@@ -520,7 +530,7 @@ function PaneBody() {
         <Why />
         <p className="label">{last}</p>
         <div className="ask bare">
-          <Btn act="unrecv" cls="undo">
+          <Btn act="unrecv" cls="undo drop">
             この仕入れを取り消す
           </Btn>
         </div>
@@ -1045,6 +1055,11 @@ export function priceWin(): Win | null {
 /** 1/100円まで在る額は、小数 2 桁で */
 const fine = (n: number) =>
   n % 1 ? `${n.toLocaleString("ja-JP", { minimumFractionDigits: 2 })}円` : yen(n);
+/** 伝票の日付の答えで決まる、払う年と、棚卸しの金額に入れるか。cut が無いのは、12月分が翌年の問屋 */
+const payDay = (yes: boolean, cut: boolean) =>
+  yes
+    ? `${cut ? "12月の締めに入る分です。" : "11月までの分なので、年内払いです。"}年末の棚卸しの金額に入れます。`
+    : `${cut ? "12月の締めの後" : "12月分"}なので、翌年払いです。年末の棚卸しの金額には入れません。`;
 export function boxWin(): Win<Incoming> {
   const d = dv();
   const list = incoming(d);
@@ -1075,7 +1090,7 @@ export function boxWin(): Win<Incoming> {
           set: (a) => {
             saveDelivery(d, { year: [cut, a] });
           },
-          say: year && `${year === "yes" ? "今年" : "来年"}に払う分にします。`,
+          say: year && payDay(year === "yes", cut.startsWith("12")),
         }
       : undefined,
     note: left ? `数がまだの${left}商品は、入れずに残します。` : "",
@@ -1263,7 +1278,7 @@ function Head() {
         <button
           type="button"
           id="bdel"
-          className="tlink2"
+          className="tlink2 drop"
           // 1 年より前の仕入れは、取り消しても、その日では入れ直せない
           hidden={
             !d.lines.length || (put > 0 && (!!result() || !!d.rec?.gone || dateOf(d) < oldest()))
@@ -1297,7 +1312,7 @@ function Head() {
               kadd(S.dv);
             }}
           >
-            ＋ 商品を登録
+            ＋ 新しい商品
           </Add>
         )}
       </div>
@@ -1620,7 +1635,7 @@ function dlgClick(e: MouseEvent) {
     dlgopen("dlg", false);
     goTo(NAV("vendor"), "in");
     $("vh").click();
-    $("vpane").querySelector<HTMLElement>("[data-act=vadd]")?.click();
+    $("vadd").click();
     return;
   }
   if (!house) return;
@@ -1639,15 +1654,15 @@ export const Dlg = memo(function Dlg() {
         {n > 0 && (
           <Fragment key={n}>
             {none ? (
-              <button type="button" className="pick2" data-new="1">
-                問屋を足す
+              <button type="button" className="go" data-new="1">
+                ＋ 新しい問屋
               </button>
             ) : (
               <>
                 <Pick names={houses.map((h) => h.name)} />
                 {direct.length > 0 && (
                   <>
-                    <p>メーカーから直接</p>
+                    <p>{DIRECT}</p>
                     <Pick names={direct} direct="1" />
                   </>
                 )}
@@ -1659,7 +1674,7 @@ export const Dlg = memo(function Dlg() {
       <button
         type="button"
         id="dstop"
-        className="link"
+        className="link drop"
         onClick={() => {
           dlgopen("dlg", false);
         }}

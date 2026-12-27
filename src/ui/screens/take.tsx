@@ -311,8 +311,8 @@ function None() {
   return (
     <>
       見つかりません。
-      <button type="button" className="tlink2" data-treg="1" style={{ marginLeft: 14 }}>
-        ＋ 商品を登録
+      <button type="button" className="go" data-treg="1" style={{ marginLeft: 14 }}>
+        ＋ 新しい商品
       </button>
     </>
   );
@@ -449,7 +449,7 @@ function Head() {
       <button
         type="button"
         id="tzerob"
-        className="tlink2"
+        className={S.tzero ? "tlink2 drop" : "tlink2"}
         hidden={on && (S.takeDone || (!todo().length && !redo().length && !S.tzero))}
         onClick={flipZero}
       >
