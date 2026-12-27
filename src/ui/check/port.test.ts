@@ -53,6 +53,7 @@ const shells = [
   "足すボタンと保存の失敗",
   "確認の窓とメニューと開けない画面",
   "今日へ戻る",
+  "売上の一覧と右の枠",
 ].map((name, scene): [string, number] => [name, scene]);
 
 describe("下絵 46 と同じに動く", () => {
