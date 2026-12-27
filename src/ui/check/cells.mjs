@@ -39,7 +39,8 @@ const grip = d.getElementById("grip");
 assert.ok(grip, "右の枠の境目が無い");
 let n = 0;
 for (const main of d.querySelectorAll("main")) {
-  eq(main, 2, 2, "2/3 2/3");
+  // 開いている途中と、開けないときは、メニューと上の帯の場所も使う
+  eq(main, 2, 2, main.id === "boot" ? "1/3 1/3" : "2/3 2/3");
   const sales = main.id === "sales",
     one = main.classList.contains("one"),
     rows = sales ? 3 : 2,

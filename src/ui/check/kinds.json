@@ -166,7 +166,6 @@
       "#tpane [data-act=inyear]",
       "#rpane [data-act=rhouse]",
       "#vpane [data-act=vset]",
-      "#vpane [data-act=vrename]",
       "#vpane [data-act=vjoin]",
       "#vpane [data-act=vsave]",
       "#cpane [data-act=cset]",
@@ -207,6 +206,7 @@
       "#pane [data-act=unrecv]"
     ],
     "表と欄を直す": [
+      "#vpane [data-act=vreset]",
       "[data-step]",
       ".clr",
       "#klist [data-del]",
@@ -338,6 +338,7 @@
       "#gpane [data-act=edit]",
       "#gpane [data-act=lowedit]",
       "#gpane [data-act=noteedit]",
+      "#gpane [data-act=unhide]",
       "#gpane [data-act=mate]",
       "#pane [data-act=slipedit]",
       "#pane [data-act=costedit]",
@@ -354,7 +355,7 @@
       "#ipane [data-act=inext]",
       "#tpane [data-act=tpaper]",
       "#vpane [data-act=vmerge]",
-      "#vpane [data-act=vadd]",
+      "#vadd",
       "#vpane [data-act=vto]",
       "#clist [data-c=size]",
       "#clist [data-c=low]",
@@ -437,6 +438,7 @@
       "Frame routes"
     ],
     "打ちかけ。済むか消すまで残る": [
+      "vendor half",
       "S.rnone",
       "S.kfrom",
       "bulk rows",

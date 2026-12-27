@@ -286,7 +286,7 @@ const Tax = () => (
           `${jday(d)}から`,
           <>
             {`${r}% `}
-            <button type="button" data-day={d} data-act="cdel" className="tlink">
+            <button type="button" data-day={d} data-act="cdel" className="tlink drop">
               消す
             </button>
           </>,
@@ -464,14 +464,14 @@ function Dept({ d }: { d: string }) {
           {n ? (
             <p className="quiet">商品があるので、部門は消せません。</p>
           ) : (
-            <Btn act="cgone" cls="sub2">
+            <Btn act="cgone" cls="sub2 drop">
               この部門を消す
             </Btn>
           )}
         </div>
       )}
       <p className="bare">
-        <Btn act="cback" cls="undo">
+        <Btn act="cback" cls="undo to">
           部門の一覧へ
         </Btn>
       </p>
@@ -499,8 +499,8 @@ function Depts() {
       ) : (
         <div className="ask">
           <Typed at="newd" autoComplete="off" aria-label="新しい部門の名前" />
-          <Btn act="cadd" cls="sub2">
-            部門を足す
+          <Btn act="cadd" cls="main">
+            ＋ 新しい部門
           </Btn>
         </div>
       )}

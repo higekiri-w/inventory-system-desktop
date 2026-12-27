@@ -517,7 +517,7 @@ const SCENES = {
     put18();
     gone();
     put($("bq"), "店に無い糸");
-    press("pane", "＋ 商品を登録");
+    press("pane", "＋ 新しい商品");
     eq(face(), "bulk");
     click($("lostdo"));
     eq([face(), $("lost").hidden], ["bulk", true]);

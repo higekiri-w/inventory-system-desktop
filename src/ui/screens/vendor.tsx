@@ -1,5 +1,5 @@
 // 取引先（#vendor）。メーカーは商品に、問屋は仕入れに結ぶ
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { deliveries, saveDelivery } from "../data/box";
 import { all, everything, saveItem } from "../data/goods";
 import {
@@ -25,7 +25,7 @@ import {
 } from "../data/regist";
 import { send } from "../data/send";
 import type { Brand, House } from "../data/types";
-import { Btn, Err, H2, List, Missing, Pane, SearchBox, dataOf, noHit, view } from "../parts";
+import { Btn, Err, H2, List, Missing, Pane, SearchBox, Svg, dataOf, noHit, view } from "../parts";
 import { $, focusIn, plain } from "../shared";
 import { S } from "../state";
 
@@ -36,6 +36,8 @@ let brand = true; // メーカーを見ている。false は問屋
 type Partner = Brand | House;
 let picked: Partner | undefined = brands.at(0);
 let said = "";
+/** 相手ごとの、打ちかけの名前。Enter で決めるか、元へ戻すまで持つ */
+const half = new Map<Partner, string>();
 /** 名前の欄のエラー */
 let bad: string | undefined;
 const vendorView = view();
@@ -100,6 +102,28 @@ function Kind({ id, on, children }: { id: string; on: boolean; children: string 
     </button>
   );
 }
+/** 一覧の上の右端の、足すボタン */
+function Add() {
+  const n = vendorView.useKey();
+  return (
+    <button
+      type="button"
+      id="vadd"
+      className="go add"
+      onClick={() => {
+        // 足している途中なら、打った字を残して、欄へ戻るだけにする
+        if (!S.vnew) {
+          close();
+          S.vnew = true;
+          vpaint();
+        }
+        focusIn("vpane", "input");
+      }}
+    >
+      {n > 0 && `＋ 新しい${kind()}`}
+    </button>
+  );
+}
 function Heads() {
   const n = vendorView.useKey();
   return (
@@ -107,7 +131,7 @@ function Heads() {
       {n > 0 && (
         <Fragment key={n}>
           <th>{brand ? "メーカー" : "問屋"}</th>
-          <th>{brand ? "いつもの問屋" : "締め日"}</th>
+          <th>{brand ? "問屋" : "締め日"}</th>
           <th className="num">{brand ? "商品" : "メーカー"}</th>
         </Fragment>
       )}
@@ -154,7 +178,7 @@ function Rows() {
     </List>
   );
 }
-const cls = () => (bad ? "search bad" : "search");
+const cls = (on = false) => `search${on ? " half" : ""}${bad ? " bad" : ""}`;
 const New = () => (
   <>
     <H2>{`新しい${brand ? "メーカー" : "問屋"}`}</H2>
@@ -164,34 +188,55 @@ const New = () => (
       <Btn act="vsave" cls="main">
         足す
       </Btn>
-      <Btn act="vstop" cls="undo">
+      <Btn act="vstop" cls="undo drop">
         やめる
       </Btn>
     </div>
   </>
 );
-/** まとめると移る仕入れの記録。0 なら言わない */
+/** 統合すると移る仕入れの記録。0 なら言わない */
 const got = (name: string) => {
   const n = brand && brands.find((b) => b.name === name)?.got;
   return n ? `と仕入れ${n}件` : "";
 };
-const Merge = ({ name, to }: { name: string; to: string }) => (
+/** なくなるほうと、残るほう。keep が残るほう */
+const Card = ({ keep, name, count }: { keep?: boolean; name: string; count: string }) => (
+  <div className={keep ? "mg keep" : "mg lose"}>
+    <small>{keep ? "残る" : "なくなる"}</small>
+    <b>{name}</b>
+    <span>{count}</span>
+  </div>
+);
+const Stop = () => (
+  <Btn act="vnojoin" cls="undo drop">
+    やめる
+  </Btn>
+);
+/** 開いている相手 name が残り、選んだ相手 gone がなくなる */
+const Merge = ({ name, gone }: { name: string; gone: string }) => (
   <>
-    <H2>{`${name}をまとめる`}</H2>
-    {to ? (
+    <H2>{`${kind()}を統合する`}</H2>
+    {gone ? (
       <div className="ask">
-        <strong style={{ fontSize: 22 }}>{`${to}にまとめますか`}</strong>
-        <p>{`${uses(name)}${got(name)}が${to}に移り、${name}はなくなります。`}</p>
+        <Card name={gone} count={uses(gone)} />
+        <p className="mgto">
+          <i aria-hidden="true">↓</i>
+          {`${uses(gone)}${got(gone)}が移る`}
+        </p>
+        <Card
+          keep
+          name={name}
+          count={`${uses(name)} → ${used(name) + used(gone)}${brand ? "商品" : "メーカー"}`}
+        />
         <Btn act="vjoin" cls="main">
-          まとめる
+          統合する
         </Btn>
-        <Btn act="vnojoin" cls="undo">
-          やめる
-        </Btn>
+        <Stop />
       </div>
     ) : (
       <>
-        <p style={{ marginTop: 8 }}>どれと同じですか</p>
+        <Card keep name={name} count={uses(name)} />
+        <p style={{ marginTop: 14 }}>なくなるほうを選ぶ</p>
         {list()
           .filter((y) => y.name !== name)
           .map((y) => (
@@ -201,50 +246,62 @@ const Merge = ({ name, to }: { name: string; to: string }) => (
             </button>
           ))}
         <p className="bare">
-          <Btn act="vnojoin" cls="undo">
-            やめる
-          </Btn>
+          <Stop />
         </p>
       </>
     )}
   </>
 );
-const One = ({ name }: { name: string }) => {
-  const tie = brand
-    ? houseOf(name) || DIRECT
-    : closeOf(houses.find((h) => h.name === name)?.cut ?? null);
+const One = ({ x }: { x: Partner }) => {
+  const { name } = x;
+  const [first] = useState(half.get(x) ?? name); // 描き直しで変えると、React が value の属性まで書き替える
+  // メーカーでは、結び先なしが ""
+  const tie = brand ? houseOf(name) : closeOf(houses.find((h) => h.name === name)?.cut ?? null);
   // 選ぶ物に無い締め日も、今の値として並べる
   const ties = brand
-    ? [...houses.map((h) => h.name), DIRECT]
+    ? [...houses.map((h) => h.name), ""]
     : [...new Set([...Object.keys(CLOSE), tie])];
   return (
     <>
       <H2>{name}</H2>
       <div className="ask">
-        <strong style={{ fontSize: 20 }}>{brand ? "いつもの問屋" : "締め日"}</strong>
+        <strong style={{ fontSize: 20 }}>{brand ? "問屋" : "締め日"}</strong>
         {ties.map((n) => (
           <button type="button" data-act="vset" data-name={n} aria-pressed={n === tie} key={n}>
-            {n}
+            {n || DIRECT}
           </button>
         ))}
       </div>
       <div className="ask">
-        <label style={{ fontSize: 16 }}>
-          名前
-          <input
-            className={cls()}
-            data-vr=""
-            defaultValue={name}
-            autoComplete="off"
-            style={{ marginTop: 2 }}
-          />
-        </label>
+        <div className="named">
+          <label style={{ fontSize: 16 }}>
+            名前
+            <input
+              className={cls(half.has(x))}
+              data-vr=""
+              defaultValue={first}
+              autoComplete="off"
+              style={{ marginTop: 2 }}
+            />
+          </label>
+          <button
+            type="button"
+            data-act="vreset"
+            aria-label="元の名前に戻す"
+            title="元の名前に戻す"
+            hidden={!half.has(x)}
+          >
+            <Svg>
+              <path d="M4 5v6h6M4.6 11a8 8 0 1 1-.4 5" />
+            </Svg>
+          </button>
+        </div>
         {bad && <Err>{bad}</Err>}
-        <Btn act="vrename" cls="sub2">
-          この名前に直す
-        </Btn>
         {list().length > 1 && (
-          <Btn act="vmerge" cls="undo">{`ほかの${brand ? "メーカー" : "問屋"}とまとめる`}</Btn>
+          <Btn
+            act="vmerge"
+            cls="undo"
+          >{`ほかの${brand ? "メーカー" : "問屋"}をここへ統合する`}</Btn>
         )}
       </div>
     </>
@@ -252,25 +309,22 @@ const One = ({ name }: { name: string }) => {
 };
 function Body() {
   const x = picked;
-  if (S.vmerge !== null && x) return <Merge name={x.name} to={S.vmerge} />;
+  if (S.vmerge !== null && x) return <Merge name={x.name} gone={S.vmerge} />;
   if (S.vnew) return <New />;
   return (
     <>
       {x ? (
-        <One name={x.name} />
+        <One x={x} />
       ) : (
         list().length > 0 && <Missing id="vq" title={`合う${kind()}はありません`} />
       )}
       {S.vundo && (
         <p className="bare">
-          <Btn act="vback" cls="undo">
-            まとめたのを取り消す
+          <Btn act="vback" cls="undo drop">
+            統合を取り消す
           </Btn>
         </p>
       )}
-      <div className="ask">
-        <Btn act="vadd" cls="sub2">{`＋ ${brand ? "メーカー" : "問屋"}を足す`}</Btn>
-      </div>
     </>
   );
 }
@@ -292,19 +346,23 @@ function move(x: Partner, to: string) {
     tie(from);
   };
 }
-/** 名前の欄の下に、断る訳を出す。打った字は残す */
-function deny(why: string) {
+/** 名前の欄の下に、断る訳を出す。打った字は残す。焦点を欄（input）へ移すのは、名を断られたときだけ。
+ *  ほかの操作で欄へ移すと、続けて押した Enter が、打ちかけの名を決めてしまう */
+function deny(why: string, css = "input") {
   S.vmerge = null;
   bad = why;
   vendorView.patch();
-  turn("input");
+  turn(css);
 }
+const nameBox = () => $("vpane").getElementsByTagName("input")[0];
 /** 打った名前。空か、もうあれば、断って undefined */
-function typed(taken: string, own?: Partner) {
-  const n = nameKey($("vpane").querySelector("input")?.value ?? "");
+function typed(own?: Partner) {
+  const n = nameKey(nameBox().value);
+  const twin = list().find((y) => y !== own && nameKey(y.name) === n);
   if (!n) deny("名前を打つ");
-  else if (list().some((y) => y !== own && nameKey(y.name) === n)) deny(taken);
-  // 問屋を通さない「直接」と、見分けられなくなる
+  else if (twin)
+    deny(own ? `もうあります。1つにするなら、${twin.name}を開いて統合する` : "もうあります");
+  // 「問屋なし」と、見分けられなくなる
   else if (!brand && n === DIRECT) deny("この名前は使えません");
   else return n;
   return undefined;
@@ -313,6 +371,7 @@ function typed(taken: string, own?: Partner) {
 function write<T>(
   ask: Parameters<typeof send<T>>[0]["ask"],
   put: (v: T) => [to: Partner, text: string, undo?: () => void],
+  css = "h2",
 ) {
   send<T>({
     ask,
@@ -326,30 +385,44 @@ function write<T>(
       vpaint();
       turn("h2");
     },
-    refused: deny,
+    refused: (why) => {
+      deny(why, css);
+    },
   });
 }
-function rename(x: Partner) {
-  const raw = $("vpane").querySelector("input")?.value.trim();
-  const n = raw === x.name ? raw : typed("もうあります。まとめるなら下から", x);
-  // 直す物が無ければ送らず、前に断った訳だけを消す
-  if (n === x.name && bad) {
-    bad = undefined;
-    vendorView.patch();
-    turned = Date.now();
+/** 打つたび。元の名と違う間だけ、打ちかけとして持つ。前に断った訳は消す */
+function keep(box: HTMLInputElement, x?: Partner) {
+  bad = undefined;
+  if (x && box.dataset.vr !== undefined) {
+    if (box.value === x.name) half.delete(x);
+    else half.set(x, box.value);
   }
+  vendorView.patch();
+}
+function reset(x: Partner) {
+  const box = nameBox();
+  box.value = x.name;
+  keep(box, x);
+  box.focus();
+}
+function rename(x: Partner) {
+  const n = nameBox().value.trim() === x.name ? x.name : typed(x);
+  if (n === x.name) reset(x); // 直す物が無い
   if (!n || n === x.name) return;
   write<{ name: string }>(
     () => ("cut" in x ? askHouseSave(x, { name: n }) : askBrandName(x, n)),
     ({ name }) => {
       const from = x.name;
+      half.delete(x);
       move(x, name);
       if ("cut" in x) saveHouse(x, { name });
       else saveBrand(x, { name });
       return [x, `${from}を${name}に直しました。`];
     },
+    "input",
   );
 }
+/** x をなくし、開いている to に移す */
 function join(x: Partner, to: Partner) {
   write(
     () => askMerge(x, to),
@@ -367,11 +440,11 @@ function join(x: Partner, to: Partner) {
       };
       return [
         to,
-        `${x.name}を${to.name}にまとめました。`,
+        `${x.name}を${to.name}に統合しました。`,
         () => {
           write(askUnmerge, () => {
             undo();
-            return [x, "取り消しました。"];
+            return [to, "統合を取り消しました。"];
           });
         },
       ];
@@ -379,7 +452,7 @@ function join(x: Partner, to: Partner) {
   );
 }
 function add() {
-  const n = typed("もうあります");
+  const n = typed();
   if (!n) return;
   write<{ id: number; name: string }>(
     () => (brand ? askBrand(n) : askHouse(n)),
@@ -391,36 +464,39 @@ function add() {
         `${name}を足しました。`,
       ];
     },
+    "input",
   );
 }
-/** 結び先か締め日を決める */
+/** 結び先か締め日を決める。結び先なしは "" */
 function set(x: Partner, n: string) {
   const cut = "cut" in x && !(n in CLOSE) ? x.cut : CLOSE[n]; // 選ぶ物に無い今の締め日を押したら、そのまま
-  const house = n === DIRECT ? "" : n;
   write<unknown>(
-    () => ("cut" in x ? askHouseSave(x, { cut }) : askBrandHouse(x, house)),
+    () => ("cut" in x ? askHouseSave(x, { cut }) : askBrandHouse(x, n)),
     () => {
       if ("cut" in x) saveHouse(x, { cut });
-      else saveBrand(x, { house });
-      return [x, `${x.name}を「${n}」にしました。`];
+      else saveBrand(x, { house: n });
+      return [x, `${x.name}を「${n || DIRECT}」にしました。`];
     },
   );
 }
 function press(act: string, name = "") {
   const x = picked;
-  const to = list().find((y) => y.name === S.vmerge);
+  const gone = list().find((y) => y.name === S.vmerge);
   // 裏側へ送る物。画面は、返事が来てから変える
+  if (act === "vreset" && x) {
+    reset(x);
+    return;
+  }
   if (act === "vback") S.vundo?.();
   if (act === "vsave") add();
   if (act === "vset" && x) set(x, name);
   if (act === "vrename" && x) rename(x);
-  if (act === "vjoin" && x && to) join(x, to);
+  if (act === "vjoin" && x && gone) join(gone, x);
   if (["vback", "vsave", "vset", "vrename", "vjoin"].includes(act)) return;
   S.vundo = null;
   if (act === "vmerge") S.vmerge = "";
   if (act === "vto") S.vmerge = name;
   if (act === "vnojoin") S.vmerge = null;
-  if (act === "vadd") S.vnew = true;
   if (act === "vstop") S.vnew = false;
   vpaint();
   turn(S.vnew ? "input" : "h2");
@@ -436,6 +512,15 @@ function Detail() {
         if (e.detail && Date.now() - turned < 500) return;
         const { act, name } = dataOf(e) ?? {};
         if (act) press(act, name);
+      }}
+      onInput={(e) => {
+        keep(e.target as HTMLInputElement, picked);
+      }}
+      onKeyDown={(e) => {
+        const t = e.target as HTMLElement;
+        // 足すほうは「足す」のボタンでだけ決める。読んだ番号の Enter で、相手が増えないように
+        if (e.key === "Enter" && !e.nativeEvent.isComposing && t.dataset.vr !== undefined)
+          press("vrename");
       }}
     >
       {n > 0 && <Body key={n} />}
@@ -471,6 +556,7 @@ export const Vendor = () => (
             問屋
           </Kind>
         </div>
+        <Add />
       </div>
       <div className="sheet">
         <table>

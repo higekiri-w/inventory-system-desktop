@@ -221,8 +221,10 @@ const PATHS = [
     "#cdlg #cgo",
   ],
   [N("take"), "#tq ← ない商品", "[data-treg]"],
+  // 番号の商品が、絞り込みで外れている
+  [N("goods"), "#nopen", "#nmin ← 99999", "#q ← 2900000000001", "#nopen", "[data-act=unhide]"],
   // 保存できず（check/sample/back.ts）、やめる
-  [N("vendor"), "[data-act=vadd]", "[data-vn] ← 失敗の見本", "[data-act=vsave]", "#lostgo"],
+  [N("vendor"), "#vadd", "[data-vn] ← 失敗の見本", "[data-act=vsave]", "#lostgo"],
   [
     N("take"),
     "#tzerob",
