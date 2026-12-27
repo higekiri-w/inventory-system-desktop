@@ -179,6 +179,12 @@ function look() {
         const t = folds ? "9" : "9999999";
         see(`${nameOf(e.closest("table"))} の名`, t, style(e).fontSize, inner(e));
       }
+      // 毎日とる時刻の、出る言葉の全部。24 は、browser が「▼」に使う幅の見込み
+      for (const o of main.querySelectorAll("#utime option")) {
+        const e = o.parentElement;
+        e.value = o.value;
+        see("#utime", o.textContent, style(e).fontSize, inner(e) - 24);
+      }
       // 月の表の 1 日。6 桁の額は、SIZES の大きさのうち、一覧が 720 より狭い所では入らない（となりの額に 7px 掛かる）
       const day = main.querySelector("#cal .grid:not(.yr) button b");
       const most = list < 720 ? "80,480" : "800,480";
@@ -246,6 +252,13 @@ click(one("nav [data-add]"));
 see("#gpane [data-go=file]");
 x.row("ilist", "売価がない");
 look();
+// 時刻が読めないときだけ出る、いちばん長い言葉を足して見る
+go("backup");
+await new Promise((done) => setTimeout(done)); // 裏側の返事を待つ
+const none = "決まった時刻にはとりません";
+assert.ok(html.includes(none), `「${none}」が、アプリに無い`);
+$("utime").insertAdjacentHTML("beforeend", `<option value="">${none}</option>`);
+look();
 
 assert.deepEqual(
   [...bad].map(([k, all]) => `${k}〔${all.join("、")}〕`),
@@ -261,6 +274,7 @@ for (const t of [
   "#cal の 1 日",
   "#xdone table.res の升 2",
   "#xdone table.res の名",
+  "#utime",
 ])
   assert.ok(did.has(t), `計算していない升: ${t}`);
 console.log("OK", did.size);
