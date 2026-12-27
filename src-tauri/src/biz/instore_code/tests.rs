@@ -54,7 +54,8 @@ fn test_instore_code_req101_skips_numbers_the_register_has() {
             mark: Some("LINKED".to_string()),
             ..register_item("V1", None, Some(&linked))
         },
-        register_item("V2", Some(&jan_only), None),
+        // SKU は、付く番号 5 と終わりの検査数字だけが違う
+        register_item("V2", Some(&jan_only), Some("2401000000059")),
         register_item("V3", None, Some(&register_only)),
         register_item("V4", None, Some(&gone)),
         register_item("V6", None, Some(&other_department)),
