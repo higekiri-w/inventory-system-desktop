@@ -36,13 +36,13 @@ Goal Invariant:
 ### 非目的
 
 - 在庫を動かすこと（L6）、店の答えの画面（L5）、売上の画面と紙（L7）、時計を始めること（L10）、復元の後の照合と取り直しの範囲（L8）。
-- 訳、集計する日の決まり、商品の時計（L3b）を変えること。
+- 集計する日の決まり、商品の時計（L3b）を変えること。
 
 Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Scope
 
-設計の正本は 28 の SPEC-SQR-D1・D6・D7。計画の commit で入れた。
+設計の正本は 28 の SPEC-SQR-D1・D3・D4・D6・D7 と、34 の SPEC-REG-D1。計画と、その Amendment の commit で入れた。
 
 **始める条件**: 商品の時計の 1 本目（L3b、branch `feat/square-item-sync`）が main に入っていること。その PR が作る物を 3 つ使う。`Link::call` が `now` を受ける形、`FakeSquare::answering`（要求を見て答える試験の口）、`biz/register_sync.rs` の `with_db`。
 
