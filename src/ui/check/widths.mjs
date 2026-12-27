@@ -282,7 +282,9 @@ for (const t of [
   "#xdone table.res の升 2",
   "#xdone table.res の名",
   "#utime",
+  "#rjan",
+  "#klist [data-c=jan]",
 ])
-  assert.ok(did.has(t), `計算していない升: ${t}`);
+  assert.ok(did.has(t), `計算していない所: ${t}`);
 console.log("OK", did.size);
 process.exit(0);
