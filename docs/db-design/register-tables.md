@@ -186,7 +186,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | external_id | TEXT | PK | レジの、色ごとの番号。会計の行が指す番号と同じ |
 | product_code | TEXT | NULLABLE, FK → products.product_code | 結んだ店の商品。NULL なら、まだ結んでいない |
 | mark | TEXT | NULLABLE | アプリが新しく作ったときに付けた印（`product_code`） |
-| seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`）。中の `sku` と `jan` は、店内コードを付けるときにも読む（[30](../function-design/30-biz-product-service.md) §4.3。L2、未実装） |
+| seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`）。中の `sku` と `jan` は、店内コードを付けるときにも読む（[30](../function-design/30-biz-product-service.md) §4.3） |
 | base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、一致した値が無い。`null` は「空で一致した」なので、無いことと分けて読む |
 | candidates | TEXT | NOT NULL, DEFAULT '[]' | 同じ物かもしれない店の商品（JSON、`product_code` の一覧）。足すだけで、値を直しても消さない。使うのは、`product_code` が NULL で、`register_only` と `gone` が 0 の間だけ（37 の SPEC-RITEM-D4） |
 | register_only | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 店が「レジだけに置く」と決めるか、商品から外せば 1。商品に結ぶと 0 に戻る。`product_code` があれば 0（CHECK） |
