@@ -920,6 +920,9 @@ fn test_square_sales_req401_pages() {
         json!([]),
         json!("x"),
         json!({ "orders": {} }),
+        json!({ "orders": null }),
+        json!({ "orders": [{ "id": "A", "location_id": 750 }] }),
+        json!({ "orders": [{ "id": "A", "location_id": null }] }),
         json!({ "orders": [{}] }),
         json!({ "orders": [{ "id": "" }] }),
         json!({ "orders": [], "cursor": 1 }),
@@ -1040,16 +1043,25 @@ fn test_square_sales_req401_other_shop() {
         assert_eq!(by_number(&square), [json!(["X"]), json!(["Y"])]);
         assert!(read.unreadable.is_empty());
     }
-    // 店舗の番号が無いか空の注文は除かず、読めない日に残す
+    // 店舗の番号が無いか空の行は除かない。注文は読めない日に残し、支払いと返金は渡す
     for location in [json!(null), json!("")] {
         let mut square = Square {
             now: utc("2026-12-31T00:00:00Z"),
             ..Square::default()
         };
-        let made = order("O", noon(), vec![], vec![]);
-        square.put(List::Orders, with(made, json!({ "location_id": location })));
+        for (list, made) in [
+            (List::Orders, order("O", noon(), vec![], vec![])),
+            (List::Payments, payment("P", "O", 1, noon())),
+            (List::Refunds, refund("F", "O", 1, noon())),
+        ] {
+            square.put(list, with(made, json!({ "location_id": location })));
+        }
         let read = new_from(&mut square, START, None).unwrap();
-        assert_eq!(ids(&read), Vec::<&str>::new());
+        assert_eq!(ids(&read), ["P", "F"], "{location}");
+        let saved: Value = serde_json::from_str(&read.mark).unwrap();
+        for kind in Kind::ALL {
+            assert_eq!(saved[kind.name()], noon_text, "{location}");
+        }
         let day = |text: &str| text.parse::<NaiveDate>().unwrap();
         let days = [(Some(day("2026-12-19")), day("2026-12-22"))];
         assert_eq!(read.unreadable, days);

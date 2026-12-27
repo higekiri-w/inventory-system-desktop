@@ -108,7 +108,7 @@ pub(crate) fn run_once(db: &Mutex<DbConnection>, state: &LinkState, opened: &mut
 
 ### SPEC-RSYNC-D5　時計（2 本目）
 
-時計は、商品だけの thread を 1 本足す。バックアップの時計と、会計を読む時計（[28](28-io-square-sales.md) の SPEC-SQR-D6）とは分ける。
+時計は、商品だけの thread を 1 本足す。バックアップの時計と、会計を読む時計（[28](28-io-square-sales.md) の SPEC-SQR-D7）とは分ける。
 
 - 分けても取り合わない。DB の lock は、通信の間は放す。バックアップが PC の中の控えをとる間は、この時計も画面と同じように待つ。Square が 1 つずつしか受けないのは商品の更新で、書くのはこの thread だけだ。
 - 1 本にまとめると、USB メモリの写しや、返事の無い送信（長くて 2 分あまり）が、ほかの仕事を待たせる。どちらを先にするかの決まりも要る。

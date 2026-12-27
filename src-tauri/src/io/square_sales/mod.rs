@@ -70,8 +70,14 @@ struct Mark {
     newest: BTreeMap<Kind, DateTime<Utc>>,
     /// 調べた古い範囲の先頭
     older: Option<DateTime<Utc>>,
-    /// 読めなかった記録と、その日の幅
-    skipped: BTreeMap<(Kind, String), Span>,
+    /// 読めなかった記録
+    skipped: BTreeMap<(Kind, String), Skipped>,
+}
+
+struct Skipped {
+    days: Span,
+    /// 外した内容の更新時刻のうち、読めた一番新しいもの。これより古い内容が読めても、直ったとみなさない
+    updated: Option<DateTime<Utc>>,
 }
 
 impl Mark {
@@ -97,7 +103,11 @@ impl Mark {
                 from => Some(day(from)?),
             };
             let key = (kind, one[1].as_str()?.to_string());
-            mark.skipped.insert(key, (from, day(&one[3])?));
+            let skipped = Skipped {
+                days: (from, day(&one[3])?),
+                updated: instant(&one[4]),
+            };
+            mark.skipped.insert(key, skipped);
         }
         Some(mark)
     }
@@ -105,9 +115,9 @@ impl Mark {
     fn to_text(&self) -> String {
         let newest = |kind| self.newest.get(&kind).map(utc_text);
         let skipped = self.skipped.iter();
-        let skipped = skipped.map(|((kind, id), (from, to))| {
-            let from = from.map(|day| day.to_string());
-            json!([kind.name(), id, from, to.to_string()])
+        let skipped = skipped.map(|((kind, id), Skipped { days, updated })| {
+            let (from, to) = (days.0.map(|day| day.to_string()), days.1.to_string());
+            json!([kind.name(), id, from, to, updated.as_ref().map(utc_text)])
         });
         json!({
             "orders": newest(Kind::Order),
@@ -259,18 +269,20 @@ fn post(path: &'static str, body: Value) -> Request {
     }
 }
 
-/// 応答の一覧と、続きの印。一覧の欄が無ければ 0 件。
+/// 応答の一覧と、続きの印。一覧の欄が無ければ 0 件。`null` は 0 件とみなさない。
 /// よその店舗の行は、ここだけで除く。残すと、自店の日計にも印にも入る
 fn opened(reply: Value, kind: Kind, shop: &Shop) -> Result<(Vec<Value>, Option<String>), BadReply> {
     let Value::Object(mut reply) = reply else {
         return Err(BadReply);
     };
     let mut rows = match reply.remove(kind.name()) {
-        None | Some(Value::Null) => Vec::new(),
+        None => Vec::new(),
         Some(Value::Array(rows)) => rows,
         Some(_) => return Err(BadReply),
     };
-    if rows.iter().any(|row| id_of(row).is_empty()) {
+    // 店舗の番号が文字でなければ、自店の行か分からない
+    let odd = |row: &Value| row.get("location_id").is_some_and(|id| !id.is_string());
+    if rows.iter().any(|row| id_of(row).is_empty() || odd(row)) {
         return Err(BadReply);
     }
     // 店舗の番号が無いか空の行は残す。注文なら、訳が読めない記録にする
@@ -320,7 +332,7 @@ fn finish<E: From<BadReply>>(
     Ok(Reading {
         docs,
         mark: mark.to_text(),
-        unreadable: mark.skipped.into_values().collect(),
+        unreadable: mark.skipped.into_values().map(|one| one.days).collect(),
     })
 }
 
@@ -357,19 +369,29 @@ fn sort_out(shop: &Shop, mark: &mut Mark, rows: &[(Kind, Value)]) -> Vec<Registe
             mark.skipped.remove(&key);
             continue;
         }
+        let updated = instant(&row["updated_at"]);
         match translate::document(*kind, &key.1, row) {
             Ok(doc) => {
-                mark.skipped.remove(&key);
+                if mark
+                    .skipped
+                    .get(&key)
+                    .is_some_and(|one| updated >= one.updated)
+                {
+                    mark.skipped.remove(&key);
+                }
                 docs.push(doc);
             }
             Err(field) => {
                 let (mut from, mut to) = days_of(shop, *kind, row, rows);
-                match mark.skipped.get(&key) {
+                let before = mark.skipped.get(&key);
+                let updated = updated.max(before.and_then(|before| before.updated));
+                match before.map(|before| before.days) {
                     // 同じ会計の支払いが、この回の範囲に無いことがある。前に分かった日を狭めない
                     Some(before) => (from, to) = (from.min(before.0), to.max(before.1)),
                     None => tracing::warn!(kind = kind.name(), field, "読めない会計の記録を外した"),
                 }
-                mark.skipped.insert(key, (from, to));
+                let days = (from, to);
+                mark.skipped.insert(key, Skipped { days, updated });
             }
         }
     }
@@ -399,10 +421,13 @@ fn days_of(shop: &Shop, kind: Kind, row: &Value, rows: &[(Kind, Value)]) -> Span
         }
     };
     let device_day = rows.iter().filter_map(device_day).min();
-    let from = instant(&row["created_at"]).map(|at| {
-        let day = jst_day(at) - Days::new(3);
+    let made = instant(&row["created_at"]).map(jst_day);
+    let from = made.map(|made| {
+        let day = made - Days::new(3);
         device_day.map_or(day, |device_day| device_day.min(day))
     });
-    let to = instant(&row["updated_at"]).map_or(shop.today, jst_day);
+    // 読む間に日が替わると、作った日が、読み始めの日より後になる
+    let latest = made.map_or(shop.today, |made| made.max(shop.today));
+    let to = instant(&row["updated_at"]).map_or(latest, jst_day);
     (from, from.map_or(to, |from| from.max(to)))
 }

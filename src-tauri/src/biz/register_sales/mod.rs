@@ -26,7 +26,7 @@ use std::collections::{BTreeSet, HashMap};
 pub(crate) use stock::DaySpan;
 use stock::LineKey;
 
-/// レジ側の商品の番号 → `product_code`。L3 の表ができるまで引数で受ける
+/// レジ側の商品の番号 → `product_code`
 pub(crate) type ItemLinks = HashMap<String, String>;
 
 /// 文に、応答の中身や番号を入れない

@@ -641,6 +641,60 @@ fn test_register_sales_req401_reading_unreadable_days() {
     assert_eq!(till.unreadable(), "12-20~01-10");
 }
 
+#[test]
+fn test_register_sales_req401_reading_stale_content_keeps_days() {
+    // REQ-401 / SPEC-SQR-D4: 新しい内容を読めなかった返金は、古い内容が読めても、読めない日から消えない
+    let mut till = Till::new(jst("2026-12-01", 0));
+    let (sold, settled) = (jst("2026-12-22", 12), jst("2026-12-31", 12));
+    till.square.put(Orders, red("S", 500, sold));
+    till.square.put(Payments, payment("P", "S", 500, sold));
+    let waiting = with(refund("F", "R", 100, sold), json!({ "status": "PENDING" }));
+    till.square.put(Refunds, waiting.clone());
+    till.read(sold + seconds(60));
+    assert_eq!(till.unreadable(), "");
+
+    // 成立した内容の、状態が無い。もう一度読むと、更新時刻も無い
+    let done = with(
+        refund("F", "R", 100, sold),
+        json!({ "updated_at": "2026-12-31T03:00:00.000Z" }),
+    );
+    let broken = till
+        .square
+        .put(Refunds, with(done.clone(), json!({ "status": null })));
+    assert_eq!(broken.updated, settled);
+    till.read(settled + seconds(60));
+    assert_eq!(till.unreadable(), "12-19~12-31");
+    let key = (Refunds, "F".to_string());
+    let versions = till.square.records.get_mut(&key).unwrap();
+    versions[1].body = with(versions[1].body.clone(), json!({ "updated_at": null }));
+    till.read(settled + seconds(120));
+    assert_eq!(till.unreadable(), "12-19~12-31");
+
+    // 古い範囲で、成立する前の内容がまた返る
+    till.square.records.get_mut(&key).unwrap().pop();
+    till.read_older();
+    let day = |till: &Till| till.shop.sum("2026-12-22").total_yen;
+    assert_eq!(
+        (day(&till), till.unreadable().as_str()),
+        (500, "12-19~12-31")
+    );
+    // 外した時と同じ更新時刻でも、読めれば消える
+    till.square.put(Refunds, done);
+    till.read(settled + seconds(600));
+    assert_eq!((day(&till), till.unreadable().as_str()), (400, ""));
+}
+
+#[test]
+fn test_register_sales_req401_reading_unreadable_over_midnight() {
+    // REQ-401 / SPEC-SQR-D4: 読み始めた後の、日が替わってから作った返金も、その日が読めない日に入る
+    let mut till = Till::new(jst("2026-12-01", 0));
+    let midnight = jst("2027-01-01", 0);
+    let given = till.square.put(Refunds, refund("F", "R", 100, midnight));
+    given.body["updated_at"] = json!("");
+    till.read(midnight - TimeDelta::milliseconds(500));
+    assert_eq!(till.unreadable(), "12-29~01-01");
+}
+
 // ---- 乱数の 40 日
 
 /// 7 日以内か、それより遅れて検索に出る、40 日分の会計・返品・返金

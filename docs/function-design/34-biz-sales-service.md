@@ -156,7 +156,7 @@ pub struct OpenLine { pub line: LineKey, pub no: i64, pub day: DaySpan, pub reas
 ### 関数要求とシグネチャ
 
 ```rust
-pub(crate) type ItemLinks = HashMap<String, String>; // レジ側の商品の番号 → product_code。L3 の表ができるまで引数で受ける
+pub(crate) type ItemLinks = HashMap<String, String>; // レジ側の商品の番号 → product_code
 /// 読取りを最後まで終えたこと
 pub(crate) struct ReadEnd { pub mark: String, pub unreadable: Vec<DaySpan>, pub read_at: String } // 読み終えた印（中身は adapter だけが読む）、読めなかった期間、最後に成功した読取りを始めた時の PC の時刻（28 の SPEC-SQR-D6。芯は比べず、そのまま持つ）
 
