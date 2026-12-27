@@ -16,8 +16,8 @@ use crate::db::product_repo::{self, Product};
 use crate::db::register_sales_repo::{self as repo, DocumentRow, LineRow, SaleRow};
 use crate::db::{system_repo, DbConnection, DbError};
 use crate::io::register_document::{
-    Direction, DocumentBody, MoneyState, OriginalLine, PaymentMethod, RegisterDocument, SaleBody,
-    SaleState,
+    Age, Direction, DocumentBody, MoneyState, OriginalLine, PaymentMethod, RegisterDocument,
+    SaleBody, SaleState,
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, Utc};
 use outcome::{Item, Moves, Outcome, SoldLine, Source};
@@ -163,21 +163,7 @@ fn checked(mut doc: RegisterDocument) -> Result<RegisterDocument, BizError> {
     Ok(doc)
 }
 
-// ---- 保存と、新旧の決め方（SPEC-REG-D1）
-
-/// 新旧。完了・成立した内容か、版、更新日時の順に比べる。版の無い内容は、版のある内容より古い
-fn age<'a>(
-    body: &DocumentBody,
-    version: Option<i64>,
-    updated_at: &'a str,
-) -> (bool, Option<i64>, &'a str) {
-    let settled = match body {
-        DocumentBody::Sale(sale) => sale.state == SaleState::Completed,
-        DocumentBody::Payment(payment) => payment.state == MoneyState::Settled,
-        DocumentBody::Refund(refund) => refund.state == MoneyState::Settled,
-    };
-    (settled, version, updated_at)
-}
+// ---- 保存（SPEC-REG-D1。新旧の決め方は `Age`）
 
 /// 前より古くない 1 件を保存し、写しを求め直す会計を返す
 fn keep(tx: &Transaction<'_>, doc: RegisterDocument) -> Result<Vec<String>, BizError> {
@@ -189,9 +175,8 @@ fn keep(tx: &Transaction<'_>, doc: RegisterDocument) -> Result<Vec<String>, BizE
     let saved = repo::find_document(tx, kind, &doc.external_id)?;
     if let Some(saved) = &saved {
         let body = parse_saved(&saved.body)?;
-        if age(&doc.body, doc.version, &doc.updated_at)
-            < age(&body, saved.version, &saved.updated_at)
-        {
+        let before = Age::of(&body, saved.version, &saved.updated_at);
+        if Age::of(&doc.body, doc.version, &doc.updated_at).is_older(&before) {
             return Ok(Vec::new());
         }
     }

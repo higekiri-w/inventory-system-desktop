@@ -4,14 +4,14 @@
 
 use super::{instant, Kind};
 use crate::io::register_document::{
-    Direction, DocumentBody, LineBody, MoneyState, OriginalLine, PaymentBody, PaymentMethod,
+    Age, Direction, DocumentBody, LineBody, MoneyState, OriginalLine, PaymentBody, PaymentMethod,
     RefundBody, RegisterDocument, RegisterUnit, SaleBody, SaleState,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 /// 直せない欄の名
-type Bad = &'static str;
+pub(super) type Bad = &'static str;
 
 // ---- 端末でしか確かめられない決めごと（SPEC-SQR-D5）。答えが違えば、その関数だけを直す
 
@@ -22,91 +22,156 @@ fn late_entry(_order: &Value) -> bool {
 
 /// オフラインで受けた印と、端末の時刻
 pub(super) fn offline(payment: &Value) -> Result<(bool, Option<String>), Bad> {
-    let offline = match &payment["is_offline_payment"] {
-        Value::Null => false,
-        Value::Bool(offline) => *offline,
-        _ => return Err("is_offline_payment"),
-    };
-    let device_at = &payment["offline_payment_details"]["client_created_at"];
-    Ok((offline, optional(device_at, "client_created_at", time)?))
+    let offline = field(payment, "is_offline_payment", Value::as_bool)?;
+    let details = field(payment, "offline_payment_details", Some)?;
+    let device_at = field(details, "client_created_at", time)?;
+    Ok((offline.unwrap_or(false), device_at))
 }
 
-fn unit(line: &Value) -> RegisterUnit {
-    let unit = &line["quantity_unit"]["measurement_unit"];
-    if unit.is_null() {
-        return RegisterUnit::Count;
+fn unit(line: &Value) -> Result<RegisterUnit, Bad> {
+    let unit = field(line, "quantity_unit", Some)?;
+    let unit = field(unit, "measurement_unit", Some)?;
+    if unit.is_none() {
+        return Ok(RegisterUnit::Count);
     }
-    if unit["length_unit"] == "METRIC_METER" {
-        return RegisterUnit::Meter;
+    for name in [
+        "length_unit",
+        "area_unit",
+        "weight_unit",
+        "volume_unit",
+        "generic_unit",
+        "time_unit",
+    ] {
+        match field(unit, name, text)? {
+            Some(word) if (name, word.as_str()) == ("length_unit", "METRIC_METER") => {
+                return Ok(RegisterUnit::Meter);
+            }
+            Some(word) => return Ok(RegisterUnit::Other(word)),
+            None => {}
+        }
     }
-    let names = ["length", "area", "weight", "volume", "generic", "time"];
-    let name = names
-        .iter()
-        .find_map(|name| unit[format!("{name}_unit")].as_str())
-        .or(unit["custom_unit"]["name"].as_str());
-    RegisterUnit::Other(name.unwrap_or_default().to_string())
+    let name = field(field(unit, "custom_unit", Some)?, "name", text)?;
+    Ok(RegisterUnit::Other(name.unwrap_or_default()))
 }
 
-/// 支払いの `source_type` と返金の `destination_type`。`EXTERNAL` は、その種類で決める
-fn method(kind: &Value, external_details: &Value) -> Option<PaymentMethod> {
-    let other = |word: &str| PaymentMethod::Other(word.to_string());
-    match kind.as_str()? {
-        "CASH" => Some(PaymentMethod::Cash),
-        "CARD" => Some(PaymentMethod::Card),
-        "EXTERNAL" => match external_details["type"].as_str()? {
-            "OTHER_GIFT_CARD" => Some(PaymentMethod::Voucher),
-            word => Some(other(word)),
-        },
-        word => Some(other(word)),
-    }
+/// 支払いの `source_type` と返金の `destination_type`。`EXTERNAL` は、`details` の中の種類で決める
+fn method(kind: Option<String>, details: Option<&Value>) -> Result<Option<PaymentMethod>, Bad> {
+    Ok(match kind.as_deref() {
+        None => None,
+        Some("CASH") => Some(PaymentMethod::Cash),
+        Some("CARD") => Some(PaymentMethod::Card),
+        Some("EXTERNAL") => {
+            let external = field(details, "external_details", Some)?;
+            field(external, "type", text)?.map(|word| match word.as_str() {
+                "OTHER_GIFT_CARD" => PaymentMethod::Voucher,
+                _ => PaymentMethod::Other(word),
+            })
+        }
+        Some(_) => kind.map(PaymentMethod::Other),
+    })
 }
 
 /// 返金が指す、返品の注文
 pub(super) fn returning_sale(refund: &Value) -> Result<Option<String>, Bad> {
-    optional(&refund["order_id"], "order_id", text)
+    field(refund, "order_id", text)
 }
 
-// ---- 欄の読み方。無い欄と null は同じに扱う
+// ---- 欄の読み方
 
-fn optional<T>(
-    value: &Value,
+/// 訳と、応答の一覧・続きの印は、これで読む。欄が無ければ `None`、在れば決まった形だけ。`null` は「無い」とみなさない。
+/// 入れ子は、外側の欄が無ければ、中の欄も無い
+pub(super) fn field<'a, T>(
+    row: impl Into<Option<&'a Value>>,
     name: Bad,
-    read: fn(&Value, Bad) -> Result<T, Bad>,
+    read: impl FnOnce(&'a Value) -> Option<T>,
 ) -> Result<Option<T>, Bad> {
-    match value {
-        Value::Null => Ok(None),
-        value => read(value, name).map(Some),
-    }
+    let Some(row) = row.into() else {
+        return Ok(None);
+    };
+    let value = row.as_object().ok_or(name)?.get(name);
+    value.map(|value| read(value).ok_or(name)).transpose()
+}
+
+/// 無ければ読めない欄
+pub(super) fn need<'a, T>(
+    row: &'a Value,
+    name: Bad,
+    read: impl FnOnce(&'a Value) -> Option<T>,
+) -> Result<T, Bad> {
+    field(row, name, read)?.ok_or(name)
 }
 
 /// 空でない文字
-pub(super) fn text(value: &Value, name: Bad) -> Result<String, Bad> {
-    match value.as_str() {
-        None | Some("") => Err(name),
-        Some(text) => Ok(text.to_string()),
-    }
+pub(super) fn text(value: &Value) -> Option<String> {
+    let text = value.as_str().filter(|text| !text.is_empty());
+    text.map(str::to_string)
 }
 
-fn time(value: &Value, name: Bad) -> Result<String, Bad> {
-    instant(value).ok_or(name)?;
-    text(value, name)
+fn time(value: &Value) -> Option<String> {
+    instant(value).and(text(value))
 }
 
-fn integer(value: &Value, name: Bad) -> Result<i64, Bad> {
-    value.as_i64().ok_or(name)
+/// 行の一覧。欄が無ければ空
+fn rows(row: &Value, name: Bad) -> Result<impl Iterator<Item = &Value>, Bad> {
+    let rows = field(row, name, Value::as_array)?;
+    Ok(rows.into_iter().flatten())
 }
 
 /// 0 円以上の額
-fn yen(money: &Value, name: Bad) -> Result<i64, Bad> {
+fn yen(money: &Value) -> Option<i64> {
     let amount = money["amount"].as_i64().filter(|amount| *amount >= 0);
-    amount.filter(|_| money["currency"] == "JPY").ok_or(name)
+    amount.filter(|_| money["currency"] == "JPY")
 }
 
-fn list(value: &Value, name: Bad) -> Result<&[Value], Bad> {
-    match value {
-        Value::Null => Ok(&[]),
-        Value::Array(rows) => Ok(rows),
-        _ => Err(name),
+// ---- 新旧（SPEC-SQR-D4）
+
+/// 訳せない記録でも、読めた分だけを持つ
+pub(super) fn age(kind: Kind, row: &Value) -> Age {
+    let settled = match kind {
+        Kind::Order => sale_state(row).map(SaleState::is_settled),
+        Kind::Payment => payment_state(row).map(MoneyState::is_settled),
+        Kind::Refund => refund_state(row).map(MoneyState::is_settled),
+    };
+    let version = version(kind, row);
+    Age {
+        settled: settled.ok(),
+        version: version.ok().map(|it| it.unwrap_or(Age::NO_VERSION)),
+        updated_at: need(row, "updated_at", instant).ok(),
+    }
+}
+
+/// 支払いと返金には、番号の順に並ぶ版が無い
+fn version(kind: Kind, row: &Value) -> Result<Option<i64>, Bad> {
+    match kind {
+        Kind::Order => field(row, "version", Value::as_i64),
+        Kind::Payment | Kind::Refund => Ok(None),
+    }
+}
+
+fn sale_state(order: &Value) -> Result<SaleState, Bad> {
+    match need(order, "state", Value::as_str)? {
+        "COMPLETED" => Ok(SaleState::Completed),
+        "CANCELED" => Ok(SaleState::Canceled),
+        "OPEN" | "DRAFT" => Ok(SaleState::Open),
+        _ => Err("state"),
+    }
+}
+
+fn payment_state(payment: &Value) -> Result<MoneyState, Bad> {
+    match need(payment, "status", Value::as_str)? {
+        "COMPLETED" => Ok(MoneyState::Settled),
+        "APPROVED" | "PENDING" => Ok(MoneyState::Pending),
+        "CANCELED" | "FAILED" => Ok(MoneyState::Failed),
+        _ => Err("status"),
+    }
+}
+
+fn refund_state(refund: &Value) -> Result<MoneyState, Bad> {
+    match need(refund, "status", Value::as_str)? {
+        "COMPLETED" => Ok(MoneyState::Settled),
+        "PENDING" => Ok(MoneyState::Pending),
+        "REJECTED" | "FAILED" => Ok(MoneyState::Failed),
+        _ => Err("status"),
     }
 }
 
@@ -115,11 +180,8 @@ fn list(value: &Value, name: Bad) -> Result<&[Value], Bad> {
 pub(super) fn document(kind: Kind, id: &str, row: &Value) -> Result<RegisterDocument, Bad> {
     Ok(RegisterDocument {
         external_id: id.to_string(),
-        version: match kind {
-            Kind::Order => optional(&row["version"], "version", integer)?,
-            Kind::Payment | Kind::Refund => None,
-        },
-        updated_at: time(&row["updated_at"], "updated_at")?,
+        version: version(kind, row)?,
+        updated_at: need(row, "updated_at", time)?,
         body: match kind {
             Kind::Order => DocumentBody::Sale(sale(row)?),
             Kind::Payment => DocumentBody::Payment(payment(row)?),
@@ -129,19 +191,14 @@ pub(super) fn document(kind: Kind, id: &str, row: &Value) -> Result<RegisterDocu
 }
 
 fn sale(order: &Value) -> Result<SaleBody, Bad> {
-    text(&order["location_id"], "location_id")?;
-    let state = match order["state"].as_str() {
-        Some("COMPLETED") => SaleState::Completed,
-        Some("CANCELED") => SaleState::Canceled,
-        Some("OPEN" | "DRAFT") => SaleState::Open,
-        _ => return Err("state"),
-    };
+    need(order, "location_id", text)?;
+    let state = sale_state(order)?;
     let mut lines = Vec::new();
-    for line in list(&order["line_items"], "line_items")? {
+    for line in rows(order, "line_items")? {
         lines.push(handed_over(line)?);
     }
-    for back in list(&order["returns"], "returns")? {
-        for line in list(&back["return_line_items"], "return_line_items")? {
+    for back in rows(order, "returns")? {
+        for line in rows(back, "return_line_items")? {
             lines.push(returned(back, line)?);
         }
     }
@@ -152,7 +209,7 @@ fn sale(order: &Value) -> Result<SaleBody, Bad> {
     Ok(SaleBody {
         state,
         completed_at: match state {
-            SaleState::Completed => Some(time(&order["closed_at"], "closed_at")?),
+            SaleState::Completed => Some(need(order, "closed_at", time)?),
             SaleState::Open | SaleState::Canceled => None,
         },
         late_entry: late_entry(order),
@@ -164,17 +221,17 @@ fn handed_over(line: &Value) -> Result<LineBody, Bad> {
     let mut body = shared(line)?;
     if body.item_id.is_none() {
         // 商品を選ばない行だけは、レジで打ったメモを名として残す（TD-1927）
-        let name = filled([&line["note"], &line["name"]]).next();
-        body.name = name.unwrap_or_default().to_string();
+        let names = filled(line, ["note", "name"])?;
+        body.name = names.first().copied().unwrap_or_default().to_string();
     }
     Ok(body)
 }
 
 fn returned(back: &Value, line: &Value) -> Result<LineBody, Bad> {
     let body = shared(line)?;
-    let sale_id = optional(&back["source_order_id"], "source_order_id", text)?;
-    let line_id = optional(&line["source_line_item_uid"], "source_line_item_uid", text)?;
-    let only_money = line["item_type"] == "CUSTOM_AMOUNT";
+    let sale_id = field(back, "source_order_id", text)?;
+    let line_id = field(line, "source_line_item_uid", text)?;
+    let only_money = field(line, "item_type", Value::as_str)? == Some("CUSTOM_AMOUNT");
     let original = match (sale_id, line_id) {
         (Some(_), None) if !only_money => return Err("source_line_item_uid"),
         (Some(sale_id), line_id) => Some(OriginalLine { sale_id, line_id }),
@@ -184,51 +241,46 @@ fn returned(back: &Value, line: &Value) -> Result<LineBody, Bad> {
         (None, None) => None,
     };
     Ok(LineBody {
-        line_id: json!([text(&back["uid"], "uid")?, body.line_id]).to_string(),
+        line_id: json!([need(back, "uid", text)?, body.line_id]).to_string(),
         direction: Direction::Returned,
         original,
         ..body
     })
 }
 
-/// 空でない文字だけ
-fn filled(names: [&Value; 2]) -> impl Iterator<Item = &str> {
-    let names = names.into_iter().filter_map(Value::as_str);
-    names.filter(|name| !name.is_empty())
+/// 名の欄のうち、空でない文字だけ
+fn filled(line: &Value, names: [Bad; 2]) -> Result<Vec<&str>, Bad> {
+    let names = names.into_iter();
+    let names = names.map(|name| field(line, name, Value::as_str));
+    let names = names.collect::<Result<Vec<_>, _>>()?.into_iter().flatten();
+    Ok(names.filter(|name| !name.is_empty()).collect())
 }
 
 /// 渡した行と戻った行で同じ欄
 fn shared(line: &Value) -> Result<LineBody, Bad> {
-    let names = filled([&line["name"], &line["variation_name"]]);
     Ok(LineBody {
-        line_id: text(&line["uid"], "uid")?,
+        line_id: need(line, "uid", text)?,
         direction: Direction::HandedOver,
         original: None,
-        item_id: optional(&line["catalog_object_id"], "catalog_object_id", text)?,
-        name: names.collect::<Vec<_>>().join(" "),
+        item_id: field(line, "catalog_object_id", text)?,
+        name: filled(line, ["name", "variation_name"])?.join(" "),
         jan: None,
-        quantity: text(&line["quantity"], "quantity")?,
-        unit: unit(line),
-        amount_yen: yen(&line["total_money"], "total_money")?,
-        discount_yen: optional(&line["total_discount_money"], "total_discount_money", yen)?
-            .unwrap_or(0),
+        quantity: need(line, "quantity", text)?,
+        unit: unit(line)?,
+        amount_yen: need(line, "total_money", yen)?,
+        discount_yen: field(line, "total_discount_money", yen)?.unwrap_or(0),
     })
 }
 
 fn payment(payment: &Value) -> Result<PaymentBody, Bad> {
     let (offline, device_at) = offline(payment)?;
     Ok(PaymentBody {
-        state: match payment["status"].as_str() {
-            Some("COMPLETED") => MoneyState::Settled,
-            Some("APPROVED" | "PENDING") => MoneyState::Pending,
-            Some("CANCELED" | "FAILED") => MoneyState::Failed,
-            _ => return Err("status"),
-        },
-        created_at: time(&payment["created_at"], "created_at")?,
+        state: payment_state(payment)?,
+        created_at: need(payment, "created_at", time)?,
         // 無いまま渡すと、支払いの額と、会計の「まだ届いていない受取」とで二重に入る
-        sale_id: Some(text(&payment["order_id"], "order_id")?),
-        amount_yen: yen(&payment["total_money"], "total_money")?,
-        method: method(&payment["source_type"], &payment["external_details"]),
+        sale_id: Some(need(payment, "order_id", text)?),
+        amount_yen: need(payment, "total_money", yen)?,
+        method: method(field(payment, "source_type", text)?, Some(payment))?,
         offline,
         device_at,
     })
@@ -236,18 +288,13 @@ fn payment(payment: &Value) -> Result<PaymentBody, Bad> {
 
 fn refund(refund: &Value) -> Result<RefundBody, Bad> {
     Ok(RefundBody {
-        state: match refund["status"].as_str() {
-            Some("COMPLETED") => MoneyState::Settled,
-            Some("PENDING") => MoneyState::Pending,
-            Some("REJECTED" | "FAILED") => MoneyState::Failed,
-            _ => return Err("status"),
-        },
-        created_at: time(&refund["created_at"], "created_at")?,
+        state: refund_state(refund)?,
+        created_at: need(refund, "created_at", time)?,
         sale_id: returning_sale(refund)?,
-        amount_yen: yen(&refund["amount_money"], "amount_money")?,
+        amount_yen: need(refund, "amount_money", yen)?,
         method: method(
-            &refund["destination_type"],
-            &refund["destination_details"]["external_details"],
-        ),
+            field(refund, "destination_type", text)?,
+            field(refund, "destination_details", Some)?,
+        )?,
     })
 }

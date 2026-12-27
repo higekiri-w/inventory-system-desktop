@@ -8,7 +8,7 @@ pub(crate) mod fake;
 mod tests;
 mod translate;
 
-use crate::io::register_document::RegisterDocument;
+use crate::io::register_document::{Age, RegisterDocument};
 use crate::io::square_api::Request;
 use chrono::{DateTime, Days, NaiveDate, SecondsFormat, TimeDelta, Utc};
 use serde_json::{json, Value};
@@ -38,6 +38,12 @@ pub(crate) struct Reading {
 /// 応答が、知っている形でない。中身を持たない
 #[derive(Debug)]
 pub(crate) struct BadReply;
+
+impl From<translate::Bad> for BadReply {
+    fn from(_: translate::Bad) -> Self {
+        Self
+    }
+}
 
 type Span = (Option<NaiveDate>, NaiveDate);
 
@@ -76,8 +82,8 @@ struct Mark {
 
 struct Skipped {
     days: Span,
-    /// 外した内容の更新時刻のうち、読めた一番新しいもの。これより古い内容が読めても、直ったとみなさない
-    updated: Option<DateTime<Utc>>,
+    /// 外した内容の新旧。このどれよりも古くない内容が読めれば、直ったとみなす
+    ages: Vec<Age>,
 }
 
 impl Mark {
@@ -103,9 +109,14 @@ impl Mark {
                 from => Some(day(from)?),
             };
             let key = (kind, one[1].as_str()?.to_string());
+            let ages = one[4].as_array()?.iter().map(|age| Age {
+                settled: age[0].as_bool(),
+                version: age[1].as_i64(),
+                updated_at: instant(&age[2]),
+            });
             let skipped = Skipped {
                 days: (from, day(&one[3])?),
-                updated: instant(&one[4]),
+                ages: ages.collect(),
             };
             mark.skipped.insert(key, skipped);
         }
@@ -115,9 +126,13 @@ impl Mark {
     fn to_text(&self) -> String {
         let newest = |kind| self.newest.get(&kind).map(utc_text);
         let skipped = self.skipped.iter();
-        let skipped = skipped.map(|((kind, id), Skipped { days, updated })| {
+        let skipped = skipped.map(|((kind, id), Skipped { days, ages })| {
             let (from, to) = (days.0.map(|day| day.to_string()), days.1.to_string());
-            json!([kind.name(), id, from, to, updated.as_ref().map(utc_text)])
+            let ages = ages.iter().map(|age| {
+                let updated_at = age.updated_at.as_ref().map(utc_text);
+                json!([age.settled, age.version, updated_at])
+            });
+            json!([kind.name(), id, from, to, ages.collect::<Vec<_>>()])
         });
         json!({
             "orders": newest(Kind::Order),
@@ -205,7 +220,7 @@ fn list<E: From<BadReply>>(
     let mut cursor = None;
     loop {
         let reply = call(&page(shop, kind, from, to, cursor))?;
-        let (found, next) = opened(reply, kind, shop)?;
+        let (found, next) = opened(&reply, kind, shop)?;
         rows.extend(found);
         if next.is_none() {
             return Ok(rows);
@@ -269,32 +284,29 @@ fn post(path: &'static str, body: Value) -> Request {
     }
 }
 
-/// 応答の一覧と、続きの印。一覧の欄が無ければ 0 件。`null` は 0 件とみなさない。
+/// 応答の一覧と、続きの印。一覧の欄が無くても 0 件と読むのは、中身が何も無い応答だけ。続きの印は、欄が無ければ終わり。
 /// よその店舗の行は、ここだけで除く。残すと、自店の日計にも印にも入る
-fn opened(reply: Value, kind: Kind, shop: &Shop) -> Result<(Vec<Value>, Option<String>), BadReply> {
-    let Value::Object(mut reply) = reply else {
-        return Err(BadReply);
-    };
-    let mut rows = match reply.remove(kind.name()) {
-        None => Vec::new(),
-        Some(Value::Array(rows)) => rows,
-        Some(_) => return Err(BadReply),
-    };
-    // 店舗の番号が文字でなければ、自店の行か分からない
-    let odd = |row: &Value| row.get("location_id").is_some_and(|id| !id.is_string());
-    if rows.iter().any(|row| id_of(row).is_empty() || odd(row)) {
+fn opened(
+    reply: &Value,
+    kind: Kind,
+    shop: &Shop,
+) -> Result<(Vec<Value>, Option<String>), BadReply> {
+    if *reply == json!({}) {
+        return Ok((Vec::new(), None));
+    }
+    if reply.get("errors").is_some() {
         return Err(BadReply);
     }
-    // 店舗の番号が無いか空の行は残す。注文なら、訳が読めない記録にする
-    rows.retain(|row| match row["location_id"].as_str() {
-        None | Some("") => true,
-        Some(location) => location == shop.location,
-    });
-    match reply.remove("cursor") {
-        None | Some(Value::Null) => Ok((rows, None)),
-        Some(Value::String(cursor)) => Ok((rows, Some(cursor).filter(|text| !text.is_empty()))),
-        Some(_) => Err(BadReply),
+    let mut ours = Vec::new();
+    for row in translate::need(reply, kind.name(), Value::as_array)? {
+        translate::need(row, "id", translate::text)?;
+        // 店舗の番号が文字でなければ、自店の行か分からない。無いか空の行は残す。注文なら、訳が読めない記録にする
+        match translate::field(row, "location_id", Value::as_str)? {
+            Some(other) if !other.is_empty() && other != shop.location => {}
+            _ => ours.push(row.clone()),
+        }
     }
+    Ok((ours, translate::field(reply, "cursor", translate::text)?))
 }
 
 fn id_of(row: &Value) -> &str {
@@ -307,7 +319,7 @@ fn id_of(row: &Value) -> &str {
 fn paid_order(kind: Kind, row: &Value) -> Option<String> {
     match kind {
         Kind::Order => None,
-        Kind::Payment => translate::text(&row["order_id"], "order_id").ok(),
+        Kind::Payment => translate::text(&row["order_id"]),
         Kind::Refund => translate::returning_sale(row).ok()?,
     }
 }
@@ -325,8 +337,7 @@ fn finish<E: From<BadReply>>(
     let orders = rows.iter().filter(|(kind, _)| *kind == Kind::Order);
     let returns = orders.filter_map(|(_, order)| order["returns"].as_array());
     let sources = returns.flatten().map(|back| &back["source_order_id"]);
-    let sources = sources.filter_map(|id| translate::text(id, "source_order_id").ok());
-    let sources = sources.collect();
+    let sources = sources.filter_map(translate::text).collect();
     add_orders(call, shop, &mut rows, sources)?;
     let docs = sort_out(shop, &mut mark, &rows);
     Ok(Reading {
@@ -352,7 +363,7 @@ fn add_orders<E: From<BadReply>>(
     for ids in wanted.chunks(BATCH) {
         let body = json!({ "location_id": shop.location, "order_ids": ids });
         let reply = call(&post("/v2/orders/batch-retrieve", body))?;
-        let (orders, _) = opened(reply, Kind::Order, shop)?;
+        let (orders, _) = opened(&reply, Kind::Order, shop)?;
         rows.extend(orders.into_iter().map(|order| (Kind::Order, order)));
     }
     Ok(())
@@ -365,33 +376,34 @@ fn sort_out(shop: &Shop, mark: &mut Mark, rows: &[(Kind, Value)]) -> Vec<Registe
     let mut docs = Vec::new();
     for (kind, row) in rows {
         let key = (*kind, id_of(row).to_string());
-        if *kind == Kind::Order && !in_scope(shop, row) {
-            mark.skipped.remove(&key);
-            continue;
-        }
-        let updated = instant(&row["updated_at"]);
-        match translate::document(*kind, &key.1, row) {
-            Ok(doc) => {
-                if mark
-                    .skipped
-                    .get(&key)
-                    .is_some_and(|one| updated >= one.updated)
-                {
-                    mark.skipped.remove(&key);
+        let age = translate::age(*kind, row);
+        let doc = match *kind == Kind::Order && !in_scope(shop, row) {
+            true => Ok(None),
+            false => translate::document(*kind, &key.1, row).map(Some),
+        };
+        match (doc, mark.skipped.get_mut(&key)) {
+            (Ok(doc), before) => {
+                docs.extend(doc);
+                if let Some(before) = before {
+                    before.ages.retain(|skipped| age.is_older(skipped));
+                    if before.ages.is_empty() {
+                        mark.skipped.remove(&key);
+                    }
                 }
-                docs.push(doc);
             }
-            Err(field) => {
-                let (mut from, mut to) = days_of(shop, *kind, row, rows);
-                let before = mark.skipped.get(&key);
-                let updated = updated.max(before.and_then(|before| before.updated));
-                match before.map(|before| before.days) {
-                    // 同じ会計の支払いが、この回の範囲に無いことがある。前に分かった日を狭めない
-                    Some(before) => (from, to) = (from.min(before.0), to.max(before.1)),
-                    None => tracing::warn!(kind = kind.name(), field, "読めない会計の記録を外した"),
+            (Err(_), Some(before)) => {
+                // 同じ会計の支払いが、この回の範囲に無いことがある。前に分かった日を狭めない
+                let (from, to) = days_of(shop, *kind, row, rows);
+                before.days = (from.min(before.days.0), to.max(before.days.1));
+                if !before.ages.contains(&age) {
+                    before.ages.push(age);
                 }
-                let days = (from, to);
-                mark.skipped.insert(key, Skipped { days, updated });
+            }
+            (Err(field), None) => {
+                tracing::warn!(kind = kind.name(), field, "読めない会計の記録を外した");
+                let days = days_of(shop, *kind, row, rows);
+                let ages = vec![age];
+                mark.skipped.insert(key, Skipped { days, ages });
             }
         }
     }
@@ -426,8 +438,6 @@ fn days_of(shop: &Shop, kind: Kind, row: &Value, rows: &[(Kind, Value)]) -> Span
         let day = made - Days::new(3);
         device_day.map_or(day, |device_day| device_day.min(day))
     });
-    // 読む間に日が替わると、作った日が、読み始めの日より後になる
-    let latest = made.map_or(shop.today, |made| made.max(shop.today));
-    let to = instant(&row["updated_at"]).map_or(latest, jst_day);
-    (from, from.map_or(to, |from| from.max(to)))
+    let updated = instant(&row["updated_at"]).map_or(shop.today, jst_day);
+    (from, made.map_or(updated, |made| made.max(updated)))
 }

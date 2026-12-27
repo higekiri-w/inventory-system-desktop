@@ -574,6 +574,68 @@ fn test_square_sales_req401_translates_every_field() {
             vec![("額", json!({ "amount_money": bad }), Err("amount_money"))],
         );
     }
+
+    // どの欄も、在って null なら「無い」と読まない。訳が読む欄の全部
+    let every_order = order(
+        "O",
+        noon(),
+        vec![
+            meter(line("a", "CLOTH", 100), "0.5"),
+            with(line("b", "", 100), json!({ "note": "毛糸" })),
+            with(
+                line("c", "RED", 100),
+                json!({ "quantity_unit": unit(json!({ "custom_unit": { "name": "玉" } })) }),
+            ),
+        ],
+        vec![returns("r", "S", vec![back("d", "RED", 100, "s")])],
+    );
+    let every_payment = offline(gift_card(payment("P", "O", 100, noon())), device_at);
+    let every_refund = with(
+        refund("F", "R", 20, noon()),
+        external(json!({ "external_details": { "type": "OTHER_GIFT_CARD" } })),
+    );
+    let mut passed = Vec::new();
+    for (kind, record, places) in [
+        (
+            Kind::Order,
+            every_order,
+            "version updated_at state closed_at location_id line_items line_items/0
+            line_items/0/uid line_items/0/catalog_object_id line_items/0/name
+            line_items/0/variation_name line_items/0/quantity line_items/0/quantity_unit
+            line_items/0/quantity_unit/measurement_unit
+            line_items/0/quantity_unit/measurement_unit/length_unit line_items/0/total_money
+            line_items/0/total_discount_money line_items/1/note
+            line_items/2/quantity_unit/measurement_unit/custom_unit
+            line_items/2/quantity_unit/measurement_unit/custom_unit/name
+            returns returns/0 returns/0/uid returns/0/source_order_id returns/0/return_line_items
+            returns/0/return_line_items/0 returns/0/return_line_items/0/source_line_item_uid
+            returns/0/return_line_items/0/item_type",
+        ),
+        (
+            Kind::Payment,
+            every_payment,
+            "updated_at status created_at order_id total_money source_type external_details
+            external_details/type is_offline_payment offline_payment_details
+            offline_payment_details/client_created_at",
+        ),
+        (
+            Kind::Refund,
+            every_refund,
+            "updated_at status created_at order_id amount_money destination_type
+            destination_details destination_details/external_details
+            destination_details/external_details/type",
+        ),
+    ] {
+        assert!(translate::document(kind, "X", &record).is_ok());
+        for place in places.split_whitespace() {
+            let mut record = record.clone();
+            *record.pointer_mut(&format!("/{place}")).unwrap() = Value::Null;
+            if translate::document(kind, "X", &record).is_ok() {
+                passed.push(format!("{} {place}", kind.name()));
+            }
+        }
+    }
+    assert_eq!(passed, Vec::<String>::new());
 }
 
 #[test]
@@ -857,8 +919,9 @@ fn test_square_sales_req401_requests() {
         "[]",
         "{}",
         r#"{"skipped":[],"orders":"きのう"}"#,
-        r#"{"skipped":[["x","A",null,"2026-12-22"]]}"#,
-        r#"{"skipped":[["orders","A",null,"きのう"]]}"#,
+        r#"{"skipped":[["x","A",null,"2026-12-22",[]]]}"#,
+        r#"{"skipped":[["orders","A",null,"きのう",[]]]}"#,
+        r#"{"skipped":[["orders","A",null,"2026-12-22"]]}"#,
     ];
     for mark in broken {
         square.asked.clear();
@@ -915,8 +978,18 @@ fn test_square_sales_req401_pages() {
         assert_eq!(stopped, Some(Stop::Cut), "{calls}");
     }
 
-    // 知らない形の応答は、その回を全部止める
-    for reply in [
+    // 知らない形の応答は、その回を全部止める。ほかの一覧は 0 件にして、注文の一覧だけを替える
+    let read = |reply: &Value| {
+        let mut call = |request: &Request| {
+            Ok::<_, BadReply>(match request.path {
+                "/v2/orders/search" => reply.clone(),
+                _ => json!({}),
+            })
+        };
+        read_new(&mut call, &shop(noon()), None).is_ok()
+    };
+    assert!(read(&json!({})) && read(&json!({ "orders": [] })));
+    let wrong = [
         json!([]),
         json!("x"),
         json!({ "orders": {} }),
@@ -925,11 +998,18 @@ fn test_square_sales_req401_pages() {
         json!({ "orders": [{ "id": "A", "location_id": null }] }),
         json!({ "orders": [{}] }),
         json!({ "orders": [{ "id": "" }] }),
+        json!({ "orders": [null] }),
         json!({ "orders": [], "cursor": 1 }),
-    ] {
-        let mut call = |_: &Request| Ok::<_, BadReply>(reply.clone());
-        assert!(read_new(&mut call, &shop(noon()), None).is_err(), "{reply}");
-    }
+        json!({ "orders": [], "cursor": null }),
+        json!({ "orders": [], "cursor": "" }),
+        json!({ "cursor": null }),
+        json!({ "payments": [] }),
+        json!({ "errors": [{ "code": "X" }] }),
+        json!({ "errors": null }),
+        json!({ "orders": [], "errors": [{ "code": "X" }] }),
+    ];
+    let passed: Vec<_> = wrong.iter().filter(|reply| read(reply)).collect();
+    assert_eq!(passed, Vec::<&Value>::new());
 }
 
 #[test]

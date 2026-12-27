@@ -347,6 +347,9 @@ fn failures() {
     let shape = || status(200, r#"{"payments":{"ひみつ":98765}}"#);
     // 欄の無い `{}` は 0 件でも、`null` は 0 件と読まない。読むと、返金の抜けた額が出る
     let null = || status(200, r#"{"refunds":null}"#);
+    let only_errors = || status(200, r#"{"errors":[{"code":"ひみつ"}]}"#);
+    // 次のページの返金が抜ける
+    let null_cursor = || status(200, r#"{"refunds":[],"cursor":null}"#);
     // 自店の行か分からない
     let shop_is_number = || {
         let paid = payment("ひみつ", "A", 98765, jst("2026-12-22T13:30:00"));
@@ -354,7 +357,7 @@ fn failures() {
         status(200, json!({ "payments": [paid] }).to_string())
     };
     type Answer = fn() -> Reply;
-    let cases: [(&str, &str, Answer, bool, usize); 8] = [
+    let cases: [(&str, &str, Answer, bool, usize); 10] = [
         ("つながらない", PAYMENTS, cut, false, 4),
         ("鍵が断られる", PAYMENTS, || error(401, "NO"), true, 1),
         ("権限が無い", REFUNDS, || error(403, "NO"), true, 1),
@@ -374,6 +377,8 @@ fn failures() {
         ),
         ("形が違う", PAYMENTS, shape, false, 1),
         ("形が違う: 一覧が null", REFUNDS, null, false, 1),
+        ("形が違う: errors だけ", REFUNDS, only_errors, false, 1),
+        ("形が違う: 続きの印が null", REFUNDS, null_cursor, false, 1),
         (
             "形が違う: 店舗の番号が数",
             PAYMENTS,
