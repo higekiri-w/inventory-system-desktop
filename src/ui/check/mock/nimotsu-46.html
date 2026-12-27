@@ -800,7 +800,7 @@ if (more.length) Object.assign(more[2], { count: 6, app: 6, day: "12月21日", a
 if (more.length) Object.assign(more[5], { count: 12, app: 12, day: "12月21日" });
 let dv = deliveries[0] ?? { house: "", day: "", lines: [] }, cur = 0;  // 開いている仕入れと、右に大きく出している商品
 let result = null, last = "";     // 在庫に入れた直後だけ、右に結果を出す
-let missed = [], dayBad = false;  // 足せなかった番号と、届いた日の欄
+let unread = [], dayBad = false;  // 足せなかった番号と、届いた日の欄
 let edit = "", hitsFor = null;    // edit は右で打っている欄（伝票の数か原価、登録しかけの商品の売価）。hitsFor は探している言葉
 
 const $ = id => document.getElementById(id);
@@ -952,7 +952,7 @@ function boxlist() {
 function summary() {
   flush();
   const move = moves(dv), count = move.reduce((n, l) => n + pending(l), 0), finished = ended(dv);
-  $("now").innerHTML = dnow(dv).replace(/\d+/, "<em>$&</em>"); $("bfind").hidden = !!dv.old; dayPaint(); $("bmiss").hidden = !missed.length; $("bmiss").textContent = `足せなかった番号: ${missed.join("、")}`;
+  $("now").innerHTML = dnow(dv).replace(/\d+/, "<em>$&</em>"); $("bfind").hidden = !!dv.old; dayPaint(); $("bmiss").hidden = !unread.length; $("bmiss").textContent = `足せなかった番号: ${unread.join("、")}`;
   const put = dv.lines.some(l => l.put); $("bdel").hidden = !dv.lines.length || put && !!result; $("bdel").textContent = put ? "この仕入れを取り消す" : "この仕入れを消す";
   $("go").hidden = !move.length; $("bye").hidden = !finished;
   $("will").innerHTML = move.length ? `<b>${count > 0 ? "＋" : ""}${both(move.map(l => [pending(l), l.i.unit]), "点")}</b>${move.length}商品` : finished ? (dv === deliveries[0] || !dv.old ? last : "") : dv.lines.length ? "残りはホームに出しておきます。" : "";
@@ -2538,21 +2538,21 @@ document.addEventListener("click", e => {
 }, true);
 const nextOf = () => { const w = dv.lines.findIndex(l => open(l).length); return w < 0 ? Math.max(0, dv.lines.length - 1) : w; };
 function openBox(d) {
-  result = null; dv = d; cur = nextOf(); hitsFor = null; edit = ""; missed = []; dayBad = false; $("bq").value = ""; if (!d.old) last = "";
+  result = null; dv = d; cur = nextOf(); hitsFor = null; edit = ""; unread = []; dayBad = false; $("bq").value = ""; if (!d.old) last = "";
   enter({ go: "box", d }, "in");
   brows(); paint(); (d.old ? $("pane").querySelector("h2") : $("bq")).focus();
 }
 // 商品が1つ入ったら一覧に載せ、なくなったら外す。相手を選んだだけの仕入れは残らない。
 const bkeep = d => { const k = deliveries.indexOf(d); if (d.lines.length && k < 0) deliveries.unshift(d); if (!d.lines.length && k >= 0) deliveries.splice(k, 1); };
 // バーコードは1回読むと1つ増える。名前で選んだときは、数を打つ欄へ移る。
-const miss = no => { if (!missed.includes(no)) missed.push(no); };
+const miss = no => { if (!unread.includes(no)) unread.push(no); };
 function addLine(i, scan, no) {
   let k = dv.lines.findIndex(l => l.i === i);
   if (k < 0) { dv.lines.push(ln(i, scan ? 1 : null)); k = dv.lines.length - 1; bkeep(dv); brows(); }
   else if (scan) { const l = dv.lines[k], { n, why } = amount(String(R2((l.arrived ?? 0) + 1)), i.unit, 9999);
     if (l.typed !== undefined || why) { miss(no); select(k); if (why) paint(k); $("bq").select(); return; }  // 読めない数か、これ以上足せない数の行には足さない
     l.arrived = n; l.choice = null; l.settled = false; qty(k).value = l.arrived; }
-  missed = missed.filter(x => x !== i.no); $("bq").value = ""; select(k); $("rows").children[k].scrollIntoView?.({ block: "nearest" });
+  unread = unread.filter(x => x !== i.no); $("bq").value = ""; select(k); $("rows").children[k].scrollIntoView?.({ block: "nearest" });
   if (scan) $("bq").focus(); else { qty(k).focus(); qty(k).select(); }
 }
 $("bq").addEventListener("input", e => { if (!shutCost()) return; const t = e.target.value.trim(); hitsFor = t && !/^[0-9０-９]+$/.test(t) ? t : null; edit = ""; paint(); });
@@ -2596,7 +2596,7 @@ $("pane").addEventListener("click", e => {
   const act = e.target.dataset.act; if (!act || bsoon(e)) return; bturned = Date.now();
   if (act === "unrecv") { unrecv(); result = null; last = ""; paint(); $("go").focus(); return; }
   if (act === "ungone") { const i = hitsOf(hitsFor).gone; i.gone = false; addLine(i, false); return; }
-  if (act === "addhit") { const q = hitsFor; missed = missed.filter(x => x !== asNo(q)); addLine(hitsOf(q).f[e.target.dataset.k], false); return; }
+  if (act === "addhit") { const q = hitsFor; unread = unread.filter(x => x !== asNo(q)); addLine(hitsOf(q).f[e.target.dataset.k], false); return; }
   if (act === "toreg") { const t = hitsFor; hitsFor = null; /^[0-9０-９]+$/.test(t) ? kadd(dv, digits(t)) : kadd(dv, "", t); return; }
   const l = dv.lines[cur], box = k => $("pane").querySelector(`[data-${k}]`);
   if (act === "slipedit") edit = "slip"; else if (act === "costedit") edit = "cost"; else if (act === "noedit") edit = "";
@@ -2624,7 +2624,7 @@ $("go").addEventListener("click", () => {
   result = kept(boxWin(), "入荷前", "入荷後")[1];  // 窓と同じ順
   moved.forEach(({ who: l, to: { n, add, inYear } }) => { const a = have(l.i), b = R2(a + add); Object.assign(l.i, { draft: false, base: R2(l.i.base + add), moves: [{ w: "今日 仕入れた", n: add, got: n, d: dv, l }, ...l.i.moves] }); Object.assign(l, { put: R2(l.put + n), added: R2(l.added + add), log: [a, b], counted: undefined, inYear }); });
   last = `${t.getHours()}時${String(t.getMinutes()).padStart(2, "0")}分に${n}を入れました。`;
-  back = null; hitsFor = null; edit = ""; missed = []; $("bq").value = ""; paint(); bturned = Date.now(); $("pane").querySelector("h2").focus();
+  back = null; hitsFor = null; edit = ""; unread = []; $("bq").value = ""; paint(); bturned = Date.now(); $("pane").querySelector("h2").focus();
 });
 // 保存する物は、1 つの一覧 list（who 書く相手・no・was 変える前・to 変えた後）に作り、見せる・止める・保存する・もう一度保存で比べる、の 4 つがこれを見る
 // 「合っている」を押した相手と、確かめた値。もう数えたかの答えは仕入れの行に、伝票の日付の答えは仕入れに持つ
