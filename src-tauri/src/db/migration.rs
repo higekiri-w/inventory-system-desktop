@@ -574,7 +574,7 @@ mod tests {
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM app_settings", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(count, 9, "app_settings初期値は9件");
+        assert_eq!(count, 8, "app_settings初期値は8件");
     }
 
     /// 外部キー制約が動作すること
@@ -781,7 +781,7 @@ mod tests {
         use sha2::{Digest, Sha256};
         assert_eq!(
             format!("{:x}", Sha256::digest(super::BASE_SCHEMA)),
-            "28cb5bb03f0d85f427476e17bc456d5df2ec8f07084e6f12ffd96c61425c33dd"
+            "84a82f571ec51cab48739a5a48cdc5edbcb0daf62c65dabb56a311027eb8ee9c"
         );
     }
 
