@@ -1,6 +1,11 @@
 // バックアップの一覧と確かめ、とる、戻す、とる時刻を選ぶ。戻した結果は、窓を読み直しても残る所に置く（UI-RST-D1〜D4・D6）
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { commands, type BackupInfo, type CmdError } from "../../lib/bindings";
+import {
+  commands,
+  type BackupInfo,
+  type BackupScreenState,
+  type CmdError,
+} from "../../lib/bindings";
 import { read } from "./load";
 
 interface Place {
@@ -59,6 +64,8 @@ const or = <T>(ask: Promise<T>, none: T) =>
     (v) => ({ v, no: "" }),
     (e: unknown) => ({ v: none, no: textOf(e) }),
   );
+/** とらなければ空。自動を切ってあれば undefined */
+const timeOf = (s: BackupScreenState) => (s.auto_backup ? (s.backup_time ?? "") : undefined);
 /** 今の内容と、バックアップの決まり。last は最後の記録、mark は戻した後のバックアップの印（MNT-01-D17。空ならまだ、読めなければ undefined）、auto は自動でとれていない理由、
  *  off は毎日の自動を切ってあるか、time は毎日とる時刻（とらなければ空。切ってあるか、読めなければ undefined）、dir はこのパソコンの保存先（読めなければ空） */
 export async function readNow() {
@@ -72,7 +79,7 @@ export async function readNow() {
     mark: s.v?.restored_backup,
     auto: auto.v?.message ?? "",
     off: s.v?.auto_backup === false,
-    time: s.v?.auto_backup ? (s.v.backup_time ?? "") : undefined,
+    time: s.v ? timeOf(s.v) : undefined,
     dir: dir.v,
     bad: s.no || auto.no || dir.no,
   };
@@ -86,9 +93,16 @@ export async function readLists() {
   return { pc: pc.v, usb: usb.v, bad: pc.no || usb.no };
 }
 export const askBackup = () => commands.createBackup();
-/** 毎日とる時刻を書く。time は「16:00」の形 */
+/** 毎日とる時刻を書く。time は「16:00」の形。返事の null は、列では「書けていない」なので、true に替える（UI-WRITE-D11） */
 export const askTime = (time: string) =>
-  commands.updateSetting({ key: "backup_time", value: time });
+  commands
+    .updateSetting({ key: "backup_time", value: time })
+    .then((r) => (r.status === "ok" ? { status: "ok" as const, data: true as const } : r));
+/** 今の、毎日とる時刻。readNow は失敗を飲み込むので、書けたかを見る所では使わない */
+export const readTime = () =>
+  commands
+    .getBackupScreenState()
+    .then((r) => (r.status === "ok" ? { status: "ok" as const, data: timeOf(r.data) } : r));
 
 /** アプリを閉じる。戻せたか分からないときと、戻したのに窓を読み直せないときに使う。どちらも、画面に残った物を書いてはいけないので、閉じる前に何もしない */
 export const quit = () => void getCurrentWindow().destroy();

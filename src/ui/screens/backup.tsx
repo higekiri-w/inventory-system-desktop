@@ -10,6 +10,7 @@ import {
   quit,
   readLists,
   readNow,
+  readTime,
   restore,
   type Bak,
   type Look,
@@ -137,8 +138,21 @@ const hour = (t: string) => `${+t.slice(0, 2)}時${t.endsWith(":00") ? "" : `${t
 function setTime(time: string) {
   said = "";
   backView.patch();
+  stop(); // 待つ間の読取りで、欄が先に新しい時刻にならないように
   send({
+    what: "毎日とる時刻",
     ask: () => askTime(time),
+    look: (reset) =>
+      readTime().then((r) => {
+        if (r.status === "error") return r;
+        const wrote = r.data === time;
+        if (!wrote && reset) {
+          if (now) now.time = r.data;
+          backView.patch();
+          next(loads);
+        }
+        return { status: "ok", data: wrote || null };
+      }),
     done: () => {
       said = `毎日${hour(time)}にとります。`;
       void reload();
@@ -147,6 +161,7 @@ function setTime(time: string) {
     refused: (t) => {
       said = t;
       show();
+      next(loads);
     },
   });
 }
