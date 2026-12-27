@@ -92,6 +92,10 @@ it("打つ数と、表の額・数・決まった言葉が、欄と列に入る�
   await run("node", [path.join(here, "widths.mjs"), app], { cwd: root });
 });
 
+it("刷る紙 4 つの書体は、番号も名も額も、前のまま（D-220）", async () => {
+  await run("node", [path.join(here, "paper.mjs"), app], { cwd: root });
+});
+
 it("CSS は、足した所を除いて下絵のまま", () => {
   // 置いてある next.css でなく、入口から実際に取り込まれたものを見る。足した所も、書いてあるとおりの文だけを許す
   const page = fs.readFileSync(app, "utf8").split("<script>")[0];
@@ -111,8 +115,13 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   );
   expect(page.match(/<style|<link/g)).toHaveLength(1);
   const look = String(css(page));
-  // 書体は 1 つ。下線で押せることを示さない（D-220）
-  expect(look).not.toMatch(/underline|UDGothic/);
+  // 画面の書体は 1 つ。番号だけの書体は、紙に 1 か所だけ在る。下線で押せることを示さない（D-220）
+  expect(look).not.toContain("underline");
+  expect(look.match(/.*UDGothic.*/g)).toEqual([
+    '  :is(#paper, #ppaper) .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; }',
+  ]);
+  // 消す・やめるは、赤い字と薄い赤の枠
+  expect(look).toContain("\n  .drop:not(#_) { color: #b3261e; border-color: #d9a39e; }");
   // Windows に入っている書体の名。どちらかの太さの名を間違えると、その太さだけ控えの書体になる
   expect(look.match(/@font-face \{.*\}/g)).toEqual([
     '@font-face { font-family: "Meiryo UI 106"; font-weight: 400; src: local("Meiryo UI"), local("MeiryoUI"); size-adjust: 106%; }',
@@ -122,7 +131,7 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   const biz = '"BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif;';
   expect(look).toContain(`\n    font: 18px/1.5 "Meiryo UI 106", ${biz}\n`);
   expect(look).toContain(`\n  :is(#paper, #ppaper) { font-family: ${biz} width: 210mm;`);
-  expect(look.match(/font-family:|font: [^i]/g)).toHaveLength(4);
+  expect(look.match(/font-family:|font: [^i]/g)).toHaveLength(5);
   // 字の大きさは 16・18・20・24 だけ。ほかは、画面いっぱいの面の題・窓の合計・数を打つ欄と、大きく見せる額
   const px = (text: string, re: RegExp) => new Set([...text.matchAll(re)].map((m) => Number(m[1])));
   const sizes = px(look, /font(?:-size)?: ?(?:min\()?([\d.]+)px/g);

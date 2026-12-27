@@ -184,7 +184,8 @@
   #steps li[aria-current] { color: var(--ink); font-weight: 700; font-size: 20px; } #steps li[aria-current] b { background: var(--ink); border-color: var(--ink); color: var(--paper); }
   #sleft, #spane { grid-row: 2; } #sales > footer { grid-row: 3; }
   #desk { grid-row: 2; grid-column: 1 / -1; } .desk { flex: 1; min-height: 0; overflow: auto; background: #d3d9e0; padding: 24px; }
-  /* 紙は、枚数が変わらないように、前からの書体を名指しする */
+  /* 紙は、枚数が変わらないように、前からの書体を名指しする。番号だけは、幅の狭い等幅 */
+  :is(#paper, #ppaper) .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; }
   :is(#paper, #ppaper) { font-family: "BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 14mm; background: #fff; color: #000; font-size: 11pt; line-height: 1.25; }
   :is(#paper, #ppaper) h1 { font-size: 20pt; } :is(#paper, #ppaper) h2 { font-size: 12pt; margin: 5mm 0 1mm; }
   :is(#paper, #ppaper) .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 2mm; }
@@ -357,7 +358,6 @@
 
   /* 一覧の列は、窓でなく一覧そのものの幅で決める。720 より狭いとき（下限 640）は、大事でない列を隠し、残りを中身の入る幅まで詰める */
   main:not(#sheet) > .left { container: list / inline-size; }
-  @container list (min-width: 1100px) { .wide { display: table-cell; } col.wide { display: table-column; } }
   @container list (max-width: 719.98px) {
     .sheet { padding: 0 12px 16px; } header, .find, .home { padding-left: 12px !important; padding-right: 12px !important; }
     #box .was, col.b4 { display: none; } #take .find select { max-width: 170px; }
@@ -404,6 +404,7 @@
   /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（広いほうの BIZ UDPゴシックの字の幅から。余白込み）。番号 13 桁は 16px で 158。幅の無い 1 列が、残りを取る ---- */
   col.d1 { width: 200px; } col.d2 { width: 124px; } col.d3 { width: 70px; } col.d4 { width: 170px; }
   col.g1 { width: 150px; } col.g2 { width: 170px; } col.g5 { width: 96px; } col.g6 { width: 140px; } col.g7 { width: 170px; } col.g3 { width: 99px; } col.g4 { width: 116px; }
+  @container list (min-width: 1100px) { .wide { display: table-cell; } col.wide { display: table-column; } col.g2 { width: 120px; } }  /* メーカーと番号が出る間は、大きさを詰めて、状態の場所を残す */
   col.b1 { width: 130px; } col.b2 { width: 100px; } col.b3 { width: 84px; } col.b4, col.b6 { width: 78px; } col.b5 { width: 100px; }
   col.t1 { width: 128px; } col.t2 { width: 92px; } col.t3 { width: 106px; } col.t4, col.t6 { width: 76px; } col.t5 { width: 100px; }
   col.f1 { width: 130px; } col.f2, col.f3 { width: 150px; } col.f4 { width: 106px; }

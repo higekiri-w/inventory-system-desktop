@@ -20,6 +20,8 @@ const values = new Map(
   ),
 );
 const BAR = 15; // Windows の Chrome の、縦の scroll の幅
+/** メニューを畳み、文字「小さい」で、一覧がちょうど 1100 を超える所。メーカーと番号の列が出て、ほかの列がいちばん狭い */
+const SHUT = [1366, 768, 417, true];
 const html = fs.readFileSync(process.argv[2], "utf8");
 const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
 const grow = [...css.matchAll(/size-adjust: ([\d.]+)%/g)].map((m) => m[1] / 100);
@@ -51,6 +53,7 @@ function solve(css, { win, list, pane, z }) {
     .replace(/@container pane (\([^{]*)\{/g, on(pane))
     .replaceAll("var(--k)", ".75") // 「大きい」は、大きい数字の見出しだけが違う
     .replaceAll("var(--z)", z)
+    .replace(/display: table-(cell|column)/g, "display: block") // happy-dom が知らない値。捨てられて、隠れたままになる
     .replace(/([\d.]+)cqi/g, (_, v) => `${(v * pane) / 100}px`);
   for (let was; was !== s; ) {
     was = s;
@@ -137,9 +140,9 @@ const bad = new Map();
 function look() {
   const main = [...d.querySelectorAll("main")].find((m) => !m.hidden);
   const one = main.matches(".one");
-  for (const [win, , want] of SIZES)
+  for (const [win, , want, shut] of [...SIZES, SHUT])
     for (const z of [1, 0.9]) {
-      const nav = win < 1280 ? 0 : 196;
+      const nav = shut || win < 1280 ? 0 : 196;
       const side = Math.min(want, Math.floor(win / z) - nav - (nav ? 720 : 640));
       const list = win / z - nav - (one ? 0 : side);
       const pane = one ? list : side;
@@ -174,8 +177,10 @@ function look() {
         const t = e.textContent.trim();
         if (!t || !shown(e) || style(e).display === "none" || e.querySelector("input")) continue;
         const last = [...e.querySelectorAll("*")].at(-1) ?? e;
-        // 額は 5 桁、数は 4 桁と小数まで。字だけの升は、折らないと決めた所を見る
-        const number = /^[＋−]?(\d{1,2},\d{3}円|\d{1,3}円|\d{1,4}|\d\d?\.\d\d?)$/.test(t);
+        // 額は 5 桁、数は 4 桁と小数まで。番号は 13 桁で、右の枠の比べる表では折ってよい。字だけの升は、折らないと決めた所を見る
+        const number =
+          /^[＋−]?(\d{1,2},\d{3}円|\d{1,3}円|\d{1,4}|\d\d?\.\d\d?)$/.test(t) ||
+          (/^\d{13}$/.test(t) && !e.closest(".vs"));
         if (!number && (/\d/.test(t) || style(last).whiteSpace !== "nowrap")) continue;
         const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
         see(`${table} の升 ${e.cellIndex + 1}`, t, style(last).fontSize, inner(e));
@@ -230,7 +235,7 @@ see("#blist [data-d] td", `#pane ${act("costedit")}`);
 click(one(`#pane ${act("noedit")}`));
 see(`#pane ${act("slipedit")}`, '#rows [data-k="3"] td', `#pane ${act("change")}`);
 go("sales");
-see('#slist [data-no="1047"] td', `#spane ${act("shop")}`, "#smonth");
+see('#slist [data-no="1047"] td', `#spane ${act("shop")}`, "#sgoods", "#stime", "#smonth");
 go("take");
 see("#tall");
 go("config");
@@ -284,6 +289,8 @@ for (const t of [
   "#utime",
   "#rjan",
   "#klist [data-c=jan]",
+  "#list の升 5", // 番号
+  "#slist の升 2", // 商品ごとの番号
 ])
   assert.ok(did.has(t), `計算していない所: ${t}`);
 console.log("OK", did.size);

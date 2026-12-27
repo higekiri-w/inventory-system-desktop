@@ -318,7 +318,9 @@ it("UI-WRITE-D6: 「問屋なし」という名の問屋が前から在っても
 
 it("UI-WRITE-D1: 足している途中に「＋」をもう一度押しても、打った字は残る。保存しないを押した後も同じ", async () => {
   await open();
-  click($("vadd"));
+  press("ほかのメーカーとまとめる");
+  click($("vadd")); // まとめる途中からでも、名前の欄が出る
+  expect([nameBox()?.value, at() === nameBox()]).toEqual(["", true]);
   type(nameBox(), "丙社");
   const again = () => {
     $("vq").focus();
