@@ -274,3 +274,15 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
   );
   expect(await result("", { check: "自己検査 不合格: 見本" })).toBe("ERROR 自己検査が不合格");
 });
+
+it("見本の裏側は、戻した返事に、選んだ物の時刻を入れる", async () => {
+  vi.stubGlobal("window", new Window());
+  const { commands } = await import("./sample/back");
+  const { data } = (await commands.listMediumBackups()) as {
+    data: { file_path: string; created_at: string }[];
+  };
+  const { file_path: backup_path, created_at } = data[1];
+  expect(await commands.restoreBackup({ backup_path })).toMatchObject({
+    data: { backup_created_at: created_at },
+  });
+});
