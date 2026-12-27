@@ -1,6 +1,6 @@
 //! Square の商品・税・単位と、37 の型の間の訳（39、SPEC-RSYNC-D3）
 //!
-//! 番号が在る商品は、必ず訳せる。知らない形の欄は、その欄だけを「無い」にする。
+//! 色の番号が在る商品は、必ず訳せる。知らない形の欄は、その欄だけを「無い」にする。
 
 use crate::io::register_item::{ItemValues, RegisterItem};
 use serde::{Deserialize, Serialize};

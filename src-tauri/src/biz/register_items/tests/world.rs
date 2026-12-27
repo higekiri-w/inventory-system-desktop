@@ -819,11 +819,9 @@ impl World {
                     }
                     self.agreed.insert(key, value);
                 }
-                if !written {
-                    // 書かずに読んだ値は、店の商品と同じ項目だけが、両方が同じだった証拠になる
-                    if let Some(row) = self.find_row(&sending.product_code) {
-                        self.same_now(&i, &row);
-                    }
+                // 送っていない値は、店の商品と同じ項目だけが、両方が同じだった証拠になる
+                if let Some(row) = self.find_row(&sending.product_code) {
+                    self.same_now(&i, &row);
                 }
             }
         }

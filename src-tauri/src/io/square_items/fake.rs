@@ -137,6 +137,11 @@ impl Square {
         self.serial += 1;
         object["version"] = json!(self.serial);
         object["updated_at"] = json!(self.now.to_rfc3339_opts(SecondsFormat::Millis, true));
+        // 添字で引くと、税にも空の `item_data` ができる
+        let colors = object.pointer_mut("/item_data/variations");
+        for color in colors.and_then(Value::as_array_mut).into_iter().flatten() {
+            color["version"] = json!(self.serial);
+        }
         if let Some(name) = object["item_data"]["name"].as_str() {
             object["item_data"]["name"] = json!(name.trim());
         }

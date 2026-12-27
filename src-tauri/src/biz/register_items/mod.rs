@@ -1,6 +1,6 @@
 //! レジの商品との照合（37、SPEC-RITEM-D1〜D8。D-194 の L3a）
 //!
-//! 店の商品とレジの商品を結び、違いを求め、次に送る 1 つを選び、送った結果を受ける。まだどこからも呼ばない。
+//! 店の商品とレジの商品を結び、違いを求め、次に送る 1 つを選び、送った結果を受ける。`register_sync`（39）が呼ぶ。製品の動きからは、まだ呼ばない。
 //! 通信と時計（L3b）・画面（L3c）は、この module の関数を使う側が持つ。
 
 mod judge;
@@ -186,7 +186,7 @@ impl Shelf {
         Self::with(conn, products, load_items(conn, None)?)
     }
 
-    /// 答えを受けるときの、その 1 件だけ。大量に送る間、1 回ごとに全部を読まない。商品は、要るときに読む
+    /// 答えを受けるときの、その 1 件だけ。大量に送る間、1 回ごとに全部を読まない。商品は、`done` が足す
     fn load_one(conn: &DbConnection, external_id: &str) -> Result<Self, BizError> {
         Self::with(conn, Vec::new(), load_items(conn, Some(external_id))?)
     }
@@ -328,7 +328,7 @@ impl Shelf {
         owner.is_some_and(|owner| owner != product_code)
     }
 
-    /// レジが受けた値を写す。返った値が送った値と同じ項目だけ、`base` を進める。新しく結んだか
+    /// レジが受けた値を写す。送った項目は、返った値が送った値と同じときだけ、`base` を進める。新しく結んだか
     fn accept(&mut self, product_code: &str, attempt: &Attempt, item: RegisterItem) -> bool {
         let external_id = item.external_id.clone();
         self.saw(item);
@@ -338,6 +338,11 @@ impl Shelf {
         let linked = row.product_code.is_none();
         row.product_code = Some(product_code.to_string());
         row.register_only = false;
+        // 送った項目は、この後の決まりが優先する
+        self.agree();
+        let Some(row) = self.items.get_mut(&external_id) else {
+            return false;
+        };
         let body = &attempt.body;
         for field in Field::ALL {
             let before = attempt.target.as_ref().map(|(_, seen)| seen);
@@ -766,6 +771,8 @@ pub(crate) fn done(
     // 新しく作る送信の 2 回目からは、前の回が届いたかもしれない
     let surely_not_written = attempt.target.is_some() || attempt.tries == 1;
     let not_sent = answer == Answer::NotSent;
+    // 一致の記録を次の `next` に任せると、その前に回が終わったときに忘れる
+    shelf.products = product_repo::list_register_products(&tx, Some(&product_code))?;
     let mut linked = false;
     match answer {
         Answer::Accepted(item)
@@ -776,8 +783,6 @@ pub(crate) fn done(
         Answer::NotWritten(item) if attempt.target.is_some() => {
             shelf.saw(item);
             shelf.sends.remove(&product_code);
-            // 次の `next` に任せると、その前に回が終わったときに一致を忘れる
-            shelf.products = product_repo::list_register_products(&tx, Some(&product_code))?;
             shelf.agree();
         }
         Answer::Refused if surely_not_written => shelf.stop(&product_code),

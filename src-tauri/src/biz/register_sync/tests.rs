@@ -397,9 +397,7 @@ impl Store {
             for name in FIELDS {
                 let (old, new) = (field(before, name), field(&one.after, name));
                 if old != new {
-                    // 税を消したのと同じ 1 分に、アプリが非課税にすると、気づかずに書く（39 の受け入れる穴）
-                    let unseen = name == "tax" && (old.as_str(), new.as_str()) == ("null", "\"0\"");
-                    let mine = unseen || known.contains(&(name, old));
+                    let mine = known.contains(&(name, old));
                     assert!(mine, "店の直しを、聞かずに上書きした: {name} {one:?}");
                     let grouped = before.shared && ["name", "tax"].contains(&name);
                     assert!(!grouped, "まとまった商品の {name} を替えた: {one:?}");
@@ -684,6 +682,25 @@ fn shop_is_first() {
             "{path}"
         );
     }
+    // 改名だけを書く直前に、店が売価もアプリと同じにし、次を選ぶ前に回が終わる。店が戻した額を、聞かずに書き戻さない
+    let mut s = Store::with(&["p"]);
+    let external_id = s.current("p").unwrap();
+    s.sq().set_price(&external_id, 110);
+    s.reprice("p", 120);
+    s.rename("p", "p2");
+    let color = external_id.clone();
+    s.before(WRITE, 0, move |square| {
+        square.set_price(&color, 120);
+        square.now += MINUTE;
+    });
+    s.minute();
+    s.arrived("p");
+    s.sq().set_price(&external_id, 100);
+    s.minutes(2);
+    assert_eq!(
+        (s.at("p").price_yen, s.state("p").as_str()),
+        (Some(100), "ask")
+    );
 }
 
 fn offline() {
@@ -792,6 +809,15 @@ fn taxes_change() {
         s.minutes(2);
         assert_eq!(s.state("p"), state, "{rate}%");
     }
+    // 読んだ後の同じ 1 分に、店が税を消し、アプリが非課税にすると、気づかずに書く（39 の受け入れる穴）
+    let mut s = Store::with(&["p"]);
+    s.set_tax("p", ProductTaxRate::Rate0);
+    let tax = s.sq().tax("10");
+    s.before(WRITE, 0, move |square| square.delete_tax(&tax));
+    let known = s.known.get_mut("p").unwrap();
+    known.insert(("tax", "null".to_string()));
+    s.minute();
+    s.arrived("p");
 }
 
 fn unusable_tax() {
@@ -818,7 +844,8 @@ fn unusable_tax() {
 }
 
 fn restored_while_reading() {
-    for forget in [true, false] {
+    let cases = [(true, true), (true, false), (false, true), (false, false)];
+    for (forget, opened) in cases {
         let mut s = Store::with(&["p"]);
         let old = s.copy();
         s.add("q", "q", 100, "10");
@@ -845,7 +872,11 @@ fn restored_while_reading() {
             *db.lock().unwrap() = conn.take().unwrap()
         });
         let before = all_tables(&crate::db::init_database(restored.to_str().unwrap()).unwrap());
+        if !opened {
+            s.reopen();
+        }
         assert!(!s.minute(), "保存していない回は、続けない");
+        assert_eq!(s.opened, opened, "保存していない回を、読み終えたとしない");
         assert_eq!(all_tables(&s.db()), before);
         s.mend();
         s.minutes(2);
@@ -1404,7 +1435,8 @@ fn random_shop(square: &mut Square, rng: &mut StdRng, between: bool) {
             let color = format!("色{unique}");
             square.add_color(external_id, &color);
         }
-        16 => {
+        // 読んでから書くまでに税を消し、アプリが非課税にすると、気づかずに書く（同じ穴）
+        16 if between => {
             let tax = square.tax("8");
             square.delete_tax(&tax);
         }

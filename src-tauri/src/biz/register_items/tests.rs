@@ -501,6 +501,25 @@ fn test_register_items_req402_judges_each_field() {
             "印で結ぶ: {by_mark}"
         );
     }
+    // 返事を待つ間に、アプリも返った値に直していた。それでも、`done` は送った項目の一致を残さない
+    let mut w = World::empty();
+    w.add("p", "赤", 100, Some("J1"));
+    let sending = w.take().unwrap();
+    let item = values("赤", 110, Some("J1"), Some("J1"));
+    let external_id = w.put(item.clone(), Some("p"), Some("p"), true, 0);
+    w.reprice("p", 110);
+    w.replace("p");
+    let item = RegisterItem {
+        external_id,
+        mark: Some("p".to_string()),
+        values: Some(item),
+    };
+    w.answered(&sending, Answer::Accepted(item));
+    let base: Value = serde_json::from_str(&w.items()["v001"].base).unwrap();
+    assert_eq!(
+        (&base["name"], &base["price_yen"]),
+        (&json!("赤"), &json!(null))
+    );
 }
 
 #[test]
@@ -546,17 +565,34 @@ fn test_register_items_req402_rename_keeps_the_price_question() {
     w.pull();
     assert_eq!((w.take(), w.state("p").as_str()), (None, "ask"));
 
-    // 送る前に、店がレジも 120 円に直していた。読み直した時に両方が 120 円だったので、次の `next` の前に
+    // 書かずに読み直した値か、改名だけが通った返事で、両方が 120 円だった。次の `next` の前に
     // 回が終わるか、アプリを閉じても、店がレジで 100 円へ戻した値を上書きしない
     let base = |w: &World| -> Value { serde_json::from_str(&w.items()["v001"].base).unwrap() };
-    for between in ["次の送信を選ぶ", "回が終わる", "開き直す"] {
+    let cases = ["次の送信を選ぶ", "回が終わる", "開き直す"];
+    for (between, renamed) in cases.into_iter().flat_map(|at| [(at, false), (at, true)]) {
         let mut w = World::sent();
+        if renamed {
+            w.shop_edit("v001", "price_yen", json!(110));
+            w.calm(1);
+            w.rename("p", "紅");
+        }
         w.reprice("p", 120);
         w.replace("p");
         let sending = w.take().unwrap();
-        w.shop_edit("v001", "price_yen", json!(120));
-        assert!(w.send(&sending, Fate::Ok));
-        assert_eq!(base(&w)["price_yen"], 120, "{between}");
+        if renamed {
+            // 番号で読んだ後、書く直前に、店がレジも 120 円に直す
+            let Answer::Accepted(mut item) = w.deliver(&sending, 0) else {
+                panic!("改名は通る");
+            };
+            w.shop_edit("v001", "price_yen", json!(120));
+            item.values = Some(w.reg["v001"].v.clone());
+            assert!(w.answered(&sending, Answer::Accepted(item)));
+            assert_eq!(base(&w)["name"], "紅");
+        } else {
+            w.shop_edit("v001", "price_yen", json!(120));
+            assert!(w.send(&sending, Fate::Ok));
+        }
+        assert_eq!(base(&w)["price_yen"], 120, "{between}、改名: {renamed}");
         match between {
             "次の送信を選ぶ" => assert_eq!(w.take(), None),
             "回が終わる" => {}
