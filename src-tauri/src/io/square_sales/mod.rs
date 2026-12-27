@@ -284,7 +284,7 @@ fn post(path: &'static str, body: Value) -> Request {
     }
 }
 
-/// 応答の一覧と、続きの印。一覧の欄が無くても 0 件と読むのは、中身が何も無い応答だけ。続きの印は、欄が無ければ終わり。
+/// 応答の一覧と、続きの印。一覧の欄が無くても 0 件と読むのは、中身が何も無い応答だけ。続きの印は、欄が無いか空の文字なら終わり。
 /// よその店舗の行は、ここだけで除く。残すと、自店の日計にも印にも入る
 fn opened(
     reply: &Value,
@@ -306,7 +306,9 @@ fn opened(
             _ => ours.push(row.clone()),
         }
     }
-    Ok((ours, translate::field(reply, "cursor", translate::text)?))
+    let next = translate::field(reply, "cursor", Value::as_str)?;
+    let next = next.filter(|next| !next.is_empty()).map(str::to_string);
+    Ok((ours, next))
 }
 
 fn id_of(row: &Value) -> &str {

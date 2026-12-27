@@ -978,6 +978,21 @@ fn test_square_sales_req401_pages() {
         assert_eq!(stopped, Some(Stop::Cut), "{calls}");
     }
 
+    // 最後のページの続きの印は、欄が無いほかに、空の文字のこともある。行は入り、次のページは頼まない
+    let mut calls = 0;
+    let mut call = |request: &Request| {
+        calls += 1;
+        assert!(calls <= 3, "最後のページの次を頼んだ");
+        let (name, row) = match request.path {
+            "/v2/orders/search" => ("orders", order("O", noon(), vec![], vec![])),
+            "/v2/payments" => ("payments", payment("P", "O", 1, noon())),
+            _ => ("refunds", refund("F", "O", 1, noon())),
+        };
+        Ok::<_, BadReply>(json!({ name: [row], "cursor": "" }))
+    };
+    let last = read_new(&mut call, &shop(utc(START)), None);
+    assert_eq!(ids(&last.unwrap()), ["O", "P", "F"]);
+
     // 知らない形の応答は、その回を全部止める。ほかの一覧は 0 件にして、注文の一覧だけを替える
     let read = |reply: &Value| {
         let mut call = |request: &Request| {
@@ -1001,8 +1016,8 @@ fn test_square_sales_req401_pages() {
         json!({ "orders": [null] }),
         json!({ "orders": [], "cursor": 1 }),
         json!({ "orders": [], "cursor": null }),
-        json!({ "orders": [], "cursor": "" }),
         json!({ "cursor": null }),
+        json!({ "cursor": "" }),
         json!({ "payments": [] }),
         json!({ "errors": [{ "code": "X" }] }),
         json!({ "errors": null }),
