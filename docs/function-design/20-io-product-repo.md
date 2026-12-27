@@ -152,7 +152,7 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 ```
 
 **NewProduct構造体**:
-- product_code, jan_code, instore_code（付いていなければ None）, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, stock_quantity, stock_unit, is_discontinued
+- product_code, jan_code, instore_code（付いていなければ None）, name, department_id, supplier_id, selling_price, cost_price_centi, tax_rate, maker_code, note, stock_quantity, stock_unit, is_discontinued（`is_clearance` は渡さず、既定の 0 で入る）
 
 **処理ステップ**:
 1. INSERT INTO products (...) VALUES (...)を実行
@@ -172,7 +172,7 @@ fn insert_product(conn: &DbConnection, product: &NewProduct) -> Result<(), DbErr
 fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpdates) -> Result<bool, DbError>
 ```
 
-**ProductUpdates構造体**: 全フィールドがOption型。Someのフィールドだけ更新する。NULLableカラム（supplier_id, maker_code, jan_code）は Option\<Option\<T\>\>（None=更新しない、Some(None)=NULLにする、Some(Some(v))=値を更新）
+**ProductUpdates構造体**: 全フィールドがOption型。Someのフィールドだけ更新する。NULLableカラム（supplier_id, maker_code, jan_code, note）は Option\<Option\<T\>\>（None=更新しない、Some(None)=NULLにする、Some(Some(v))=値を更新）
 - jan_code: Option\<Option\<String\>\>
 - instore_code: Option\<String\>（店内コードの無い商品に付ける番号。None は今の番号を保つ）
 - name: Option\<String\>
@@ -182,6 +182,8 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 - cost_price_centi: Option\<i64\>
 - tax_rate: Option\<String\>
 - maker_code: Option\<Option\<String\>\>
+- note: Option\<Option\<String\>\>
+- is_clearance: Option\<bool\>
 - stock_unit: Option\<ProductStockUnit\>（D-119。値の検査〈個数の単位どうし〉は BIZ-01-D8、repo は code の文字列で SET するだけ）
 - is_discontinued: Option\<bool\>
 - old_tag_price: Option\<Option\<i64\>\>（まだ貼ってある、前の売価の値札の額。決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、repo は渡された値を書くだけ）

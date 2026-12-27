@@ -24,7 +24,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 **【データ構造】**
 
 入力データ:
-- 商品登録: name, department_id, selling_price, cost_price_centi, tax_rate, stock_unit, 初期在庫数, jan_code（任意）, maker_code（任意）, supplier_id（任意）
+- 商品登録: name, department_id, selling_price, cost_price_centi, tax_rate, stock_unit, 初期在庫数, jan_code（任意）, maker_code（任意）, note（任意）, supplier_id（任意）
 - 商品修正: product_code（変更不可）, 変更対象フィールド群（jan_code を含む）
 - 廃番切替: product_code, is_discontinued
 - 商品 CSV の読取り: CSVファイルバイト列

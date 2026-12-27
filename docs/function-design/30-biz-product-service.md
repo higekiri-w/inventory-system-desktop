@@ -50,6 +50,7 @@ fn create_product(conn: &mut DbConnection, req: ProductCreateRequest) -> Result<
 - stock_unit: ProductStockUnit（10 個の code。共通規則 SPEC-UNIT-D1）
 - initial_stock: i64（0なら在庫なし）
 - maker_code: Option<String>
+- note: Option<String>（備考。BIZ-01-D20）
 - supplier_id: Option<i64>
 - idempotency_key: String（初回の送信の前に画面が用意した再送の鍵）
 - confirmed_candidate_keys: Option<Vec<String>>（同じ元JAN の商品を足すとき、確かめの画面が見せた商品のキー）
@@ -163,6 +164,7 @@ fn update_product(conn: &mut DbConnection, product_code: &str, req: &ProductUpda
 
 **ProductUpdateRequest構造体**: 全フィールドがOption型
 - name, department_id, selling_price, cost_price_centi, tax_rate, maker_code, supplier_id
+- note と is_clearance（備考と、処分価格の印。BIZ-01-D20）
 - jan_code（null は「JAN がない」）と、同じ JAN のほかの商品を見せて確かめたときの confirmed_candidate_keys（create と同じ意味）
 - stock_unit（通常 field。BIZ-01-D8 の個数の単位どうしの検査）
 
@@ -170,8 +172,8 @@ fn update_product(conn: &mut DbConnection, product_code: &str, req: &ProductUpda
 
 | field群 | JSON omitted | JSON null | JSON value |
 |---|---|---|---|
-| 通常field: `name`, `department_id`, `selling_price`, `cost_price_centi`, `tax_rate`, `stock_unit`、`confirmed_candidate_keys`（照合だけに使い、保存しない） | 更新しない | 更新しない | 値を設定する |
-| clear可能field: `supplier_id`, `maker_code`, `jan_code` | 更新しない | 値をclearする | 値を設定する |
+| 通常field: `name`, `department_id`, `selling_price`, `cost_price_centi`, `tax_rate`, `stock_unit`, `is_clearance`、`confirmed_candidate_keys`（照合だけに使い、保存しない） | 更新しない | 更新しない | 値を設定する |
+| clear可能field: `supplier_id`, `maker_code`, `jan_code`, `note` | 更新しない | 値をclearする | 値を設定する |
 
 Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` とし、後者はmissingとnullを区別するcustom deserializerを維持する。`ProductUpdateRequest` 全体にserde defaultを明示して、tauri-spectaがcommand入力用のgenerated `ProductUpdateRequest_Deserialize`を全property optionalとして生成できるようにする。`ProductUpdateRequest_Serialize` はcommand入力契約ではなく、frontendは `_Deserialize` を直接使う。
 
@@ -204,11 +206,18 @@ transaction の開始と確定のほかは `update_product_in` が行う。レ�
 - バリデーション失敗 → BizError::ValidationFailed
 - DB操作失敗 → ROLLBACK → BizError::DatabaseError
 
-**設計判断（BIZ-01-D7、商品修正の操作ログの detail_json、2026-10-06）**: detail_json は JSON object で、商品のキーを `product_code` に持ち、ほかに、変更した field ごとに key を 1 つ持つ。その値は `{"old": 変更前, "new": 変更後}` とする。key は ProductUpdateRequest の field 名（`name` / `department_id` / `supplier_id` / `selling_price` / `cost_price_centi` / `tax_rate` / `maker_code` / `stock_unit` / `jan_code`）と、JAN を外して店内コードが付いたときの `instore_code`。「変更した」は、request の field が値を持ち（clear 可能 field の JSON null を含む。PRODUCT-PATCH-D1）、更新前の商品の値と違うこと。値を持っても更新前と同じ field は書かない。値の型: `name` は文字列、`maker_code`・`jan_code` は文字列か null（clear）、`instore_code` は文字列（変更前は null）、`department_id`・`selling_price`・`cost_price_centi` は整数、`supplier_id` は整数か null（clear）、`tax_rate` は DB と同じ文字列（`"10"` / `"8"` / `"0"`）、`stock_unit` は code の文字列（`"pcs"` 等）。部門・取引先は products 表が持つ ID のまま書き、名前を引かない。JSON は serde_json で組み立て、文字列を手で連結しない（商品名の `"` や `\` で壊れた JSON を作らない）。key の順序は契約にしない。画面は、この JSON をそのまま出さず、`product_code` を描かない（[40](40-cmd-product.md)）。この形より前に書かれた記録（売価・原価の片方だけが変わっても両方を持つ）は書き換えない。
+**設計判断（BIZ-01-D7、商品修正の操作ログの detail_json、2026-10-06）**: detail_json は JSON object で、商品のキーを `product_code` に持ち、ほかに、変更した field ごとに key を 1 つ持つ。その値は `{"old": 変更前, "new": 変更後}` とする。key は ProductUpdateRequest の field 名（`name` / `department_id` / `supplier_id` / `selling_price` / `cost_price_centi` / `tax_rate` / `maker_code` / `stock_unit` / `jan_code` / `note` / `is_clearance`）と、JAN を外して店内コードが付いたときの `instore_code`。「変更した」は、request の field が値を持ち（clear 可能 field の JSON null を含む。PRODUCT-PATCH-D1）、更新前の商品の値と違うこと。値を持っても更新前と同じ field は書かない。値の型: `name` は文字列、`maker_code`・`jan_code`・`note` は文字列か null（clear）、`is_clearance` は真偽、`instore_code` は文字列（変更前は null）、`department_id`・`selling_price`・`cost_price_centi` は整数、`supplier_id` は整数か null（clear）、`tax_rate` は DB と同じ文字列（`"10"` / `"8"` / `"0"`）、`stock_unit` は code の文字列（`"pcs"` 等）。部門・取引先は products 表が持つ ID のまま書き、名前を引かない。JSON は serde_json で組み立て、文字列を手で連結しない（商品名の `"` や `\` で壊れた JSON を作らない）。key の順序は契約にしない。画面は、この JSON をそのまま出さず、`product_code` を描かない（[40](40-cmd-product.md)）。この形より前に書かれた記録（売価・原価の片方だけが変わっても両方を持つ）は書き換えない。
 - 却下 (a) 売価・原価のどちらかが変わったら両方を書く今の形を残し、他の field だけを足す: field ごとに規則が違い、読む側が key の有無で「変えた field」を判断できない。
 - 却下 (b) request が値を持つ field を、変更の有無に関わらず全部書く: 変えていない値が並び、何を変えたかが読み取りにくい（owner の L3 所感 2026-09-10「更新したのに詳細情報なし」の起点は、何を変えたかが残らないこと）。
 - 却下 (c) 変更後の値だけを書く: step 6 の「変更前後」と `db-design/tracking-system-tables.md` §18 の「商品修正なら変更前後のフィールド名・値」に反する。
 - Revisit: ProductUpdateRequest に field を足すとき（同じ規則で detail に足す）。操作ログ画面に商品修正専用の表示（名前の解決や「旧 → 新」の整形）を作るとき。
+
+**設計判断（BIZ-01-D20、備考と処分価格の印、2026-12-27。D-248）**:
+
+- 備考は、前後の空白を除いてから書く。除いて空になれば NULL にする。登録と直すのとで同じ関数を使う。字の中身は見ない。登録の fingerprint にも入れるので、同じ再送の鍵で備考だけが違う要求は断る。操作ログは、除いた後の字で比べる。
+- 印は、付ける・外すの決めた値で受ける（反転にしない）。同じ要求が 2 度届いても、元へ戻らない。
+- 印を書くときは、`selling_price`・`cost_price_centi`・`old_tag_price`・在庫と、レジの品の表に触れない。値下げは、売価を直す今の道だけでする。印が変える物と変えない物の一覧は [68](68-ui-product-notes.md) の UI-NOTE-D3 が持つ。
+- 登録の要求には、印を入れない。登録してから付ける。まとめて登録・商品 CSV・入庫の新しい商品・レジの値に合わせる処理は、備考なし・印なしで通す。
 
 ---
 
