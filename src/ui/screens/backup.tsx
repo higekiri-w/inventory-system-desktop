@@ -139,7 +139,7 @@ function setTime(time: string) {
   said = "";
   backView.patch();
   stop(); // 待つ間の読取りで、欄が先に新しい時刻にならないように
-  send({
+  send<unknown>({
     what: "毎日とる時刻",
     ask: () => askTime(time),
     look: (reset) =>

@@ -93,11 +93,9 @@ export async function readLists() {
   return { pc: pc.v, usb: usb.v, bad: pc.no || usb.no };
 }
 export const askBackup = () => commands.createBackup();
-/** 毎日とる時刻を書く。time は「16:00」の形。返事の null は、列では「書けていない」なので、true に替える（UI-WRITE-D11） */
+/** 毎日とる時刻を書く。time は「16:00」の形 */
 export const askTime = (time: string) =>
-  commands
-    .updateSetting({ key: "backup_time", value: time })
-    .then((r) => (r.status === "ok" ? { status: "ok" as const, data: true as const } : r));
+  commands.updateSetting({ key: "backup_time", value: time });
 /** 今の、毎日とる時刻。readNow は失敗を飲み込むので、書けたかを見る所では使わない */
 export const readTime = () =>
   commands

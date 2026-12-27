@@ -1180,6 +1180,11 @@ it("UI-RST-D6・UI-WRITE-D11・REQ-901: 返事を失ったら今の時刻を読�
   await set("15時");
   await reply("no", new Error("届かない"));
   expect(took()).toEqual(["update_setting", "update_setting"]);
+  // 送り直した返事を待つ間も、欄は先に替わらない
+  world.time = "15:00";
+  await wait();
+  expect(time()).toBe("12時");
+  world.time = "12:00";
   await reply("no", new Error("届かない"));
   expect([$("lost").hidden, time()]).toEqual([false, "12時"]);
   // 「保存しない」の後は、読めるまで待つ。欄は、読んだ時刻になり、送り直さない

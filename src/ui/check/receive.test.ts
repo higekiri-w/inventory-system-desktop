@@ -526,6 +526,18 @@ it("REQ-201・UI-RCV-D1: 一覧を読めなければ、途中が無いとは言�
   await nav("仕入れ");
   expect(text($("bwill"))).toBe("途中の仕入れはありません。");
 });
+it("REQ-201・UI-RCV-D2・D-220 の 5: 「問屋なし」の相手を選ぶと、そのメーカーから届いた仕入れを残す", async () => {
+  await nav("仕入れ");
+  await click($("bnewbox"));
+  expect(text($("dlist"))).toContain("問屋なし乙社");
+  await press("#dlist", "乙社");
+  took();
+  await scan(NO.red);
+  expect(
+    [...world.drafts.values()].map(({ input: v }) => [v.wholesaler_id, v.supplier_id]),
+  ).toEqual([[null, 2]]);
+});
+
 it("REQ-201・UI-RCV-D2: 積むのは、その時の仕入れの全部。版は、前の返事の値。待つ間も打てる", async () => {
   await newBox();
   await scan(NO.red);
