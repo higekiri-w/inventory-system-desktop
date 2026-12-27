@@ -196,8 +196,7 @@ function* measure(w, fields, found) {
 function selfCheck(win) {
   const d = win.document;
   const box = d.createElement("dialog");
-  box.style.cssText =
-    "position:absolute;left:0;top:0;margin:0;overflow:visible;font:24px 'BIZ UDPGothic'";
+  box.style.cssText = `position:absolute;left:0;top:0;margin:0;overflow:visible;font:24px ${win.getComputedStyle(d.body).fontFamily}`;
   const at = (left, top, more = "") =>
     `style="font:inherit;position:absolute;left:${left}px;top:${top}px;${more}"`;
   const cut = "width:60px;white-space:nowrap";
@@ -223,8 +222,11 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
   );
   while (!all.next().done);
   const pen = d.createElement("canvas").getContext("2d");
-  pen.font = "100px 'BIZ UDPGothic'";
-  const digit = pen.measureText("0").width;
+  // アプリの並びのまま測る。Meiryo UI が無いか、名か倍率を間違えていれば、控えの BIZ UDPゴシックの 76 が出る
+  const digits = [400, 700].map((weight) => {
+    pen.font = `${weight} 100px ${win.getComputedStyle(d.body).fontFamily}`;
+    return pen.measureText("0").width;
+  });
   box.remove();
   const has = (...words) => got.some((g) => words.every((x) => g.includes(x)));
   return [
@@ -244,7 +246,10 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
       has("#out ") && has("#foot ") && !has("#inlist"),
     ],
     ["画面と一覧の、横の scroll を見つける", has("誤り 画面 ") && has("一覧に横の scroll #list")],
-    [`字は BIZ UDPゴシック（数字の幅 ${digit}、76 のはず）`, Math.abs(digit - 76) < 1],
+    [
+      `字は Meiryo UI の 106%（数字の幅は、ふつう ${digits[0]}、太字 ${digits[1]}。65.8 と 71.8 のはず）`,
+      Math.abs(digits[0] - 65.8) < 1 && Math.abs(digits[1] - 71.8) < 1,
+    ],
   ].map(([t, ok]) => `自己検査 ${ok ? "合格" : "不合格"}: ${t}`);
 }
 /** 境目を矢印で動かし、右の枠を want まで広げる。文字の大きさを替えた後の形も、ここで合う */
@@ -427,6 +432,9 @@ async function main(html, fields, made) {
     SIZES.splice(0, SIZES.length, ...at);
     made += `、${only} だけ`;
   }
+  // 太字は page の字に無いので、先に読んでおく
+  for (const weight of [400, 700])
+    await document.fonts?.load(`${weight} 24px "Meiryo UI 106"`, "0");
   const check = selfCheck(window);
   /** 焦点が無いと、browser は focus の event を起こさず、欄を選ばないまま打った形になる */
   const focused = async (why) => {
@@ -505,10 +513,13 @@ const made = `版 ${execFileSync("git", git, { cwd: import.meta.dirname, encodin
 const html = fs
   .readFileSync(from, "utf8")
   .replace("<head>", () => `<head><script>(${watch})()</script>`);
+/** 自己検査が、アプリと同じ書体で測るように、書体の指定だけを写す */
+const face = `${(html.match(/@font-face \{.*\}/g) ?? []).join("\n")}
+body { ${/font: 18px.*;/.exec(html)?.[0]} }`;
 const data = JSON.stringify([html, fields, made]).replaceAll("<", "\\u003c");
 fs.writeFileSync(
   to,
-  `<!doctype html><meta charset="utf-8"><title>欠けを測る ${made}</title><body>
+  `<!doctype html><meta charset="utf-8"><title>欠けを測る ${made}</title><style>${face}</style><body>
 <script>
 ${lib}
 const FACES = ${FACES}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};

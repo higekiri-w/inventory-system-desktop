@@ -20,9 +20,18 @@ const values = new Map(
   ),
 );
 const BAR = 15; // Windows の Chrome の、縦の scroll の幅
-/** BIZ UDPゴシックの太い字の幅（em）。ここに無い字は、いちばん広い 1 で数える */
-const EM = { 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
-const wide = (t) => [...t].reduce((a, c) => a + (EM[c] ?? (/\d/.test(c) ? 0.76 : 1)), 0);
+const html = fs.readFileSync(process.argv[2], "utf8");
+const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
+const grow = [...css.matchAll(/size-adjust: ([\d.]+)%/g)].map((m) => m[1] / 100);
+assert.ok(grow.length === 2 && grow[0] === grow[1], "Meiryo UI の、ふつうと太字の倍率");
+/** 太い字の幅（em）。d は数字。無い字は、いちばん広い 1 で数える。Meiryo UI と、それが無い PC で出る BIZ UDPゴシック */
+const KANA = { れ: 0.84, の: 0.92, と: 0.71, じ: 0.75, ま: 0.81, っ: 0.7, た: 0.84, に: 0.82 };
+const MORE = { は: 0.9, り: 0.68, せ: 0.85, ん: 0.86 };
+const MEIRYO = { d: 0.677, ".": 0.347, ",": 0.347, "−": 0.833, m: 1.026, ...KANA, ...MORE };
+const BIZ = { d: 0.76, 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
+const em = (face, t) => [...t].reduce((a, c) => a + (face[c] ?? (/\d/.test(c) ? face.d : 1)), 0);
+/** どちらの書体でも入るように、広いほう */
+const wide = (t) => Math.max(em(MEIRYO, t) * grow[0], em(BIZ, t));
 
 const OPS = {
   "*": (a, b) => a * b,
@@ -192,8 +201,6 @@ function look() {
     }
 }
 
-const html = fs.readFileSync(process.argv[2], "utf8");
-const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
 const { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
 const one = (css) => {
   const e = d.querySelector(css);
