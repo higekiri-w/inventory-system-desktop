@@ -13,6 +13,7 @@
 | 永続化・migration | [DB_DESIGN.md](DB_DESIGN.md) |
 | アプリの MSI を作る・入れる・更新する・前の版へ戻す管理者の手順 | [msi-distribution-runbook.md](msi-distribution-runbook.md) |
 | 店の PC で本物のデータを入れ始める管理者の手順（初期投入） | [initial-load-runbook.md](initial-load-runbook.md) |
+| 店に入れる前に、店の 1 年を通して確かめる台本（受入台本。今は骨組み） | [acceptance-rehearsal.md](acceptance-rehearsal.md) |
 | 現行の業務フロー | [図面の入口](diagrams/current-system.md) |
 | 画面 | `src/ui/`、[UI_TECH_STACK.md](UI_TECH_STACK.md)、[D-200](decision-log.md) |
 | 環境構築 | [DEV_SETUP_CHECKLIST.md](DEV_SETUP_CHECKLIST.md) |
