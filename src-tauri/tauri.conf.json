@@ -15,8 +15,8 @@
         "title": "在庫管理システム",
         "width": 1280,
         "height": 800,
-        "minWidth": 1024,
-        "minHeight": 680,
+        "minWidth": 960,
+        "minHeight": 600,
         "preventOverflow": true,
         "dragDropEnabled": false,
         "center": true

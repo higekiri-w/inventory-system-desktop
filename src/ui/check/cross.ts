@@ -27,7 +27,7 @@ export function cross(ui: string) {
   const own = new Map<string, string>();
   let cur = "shell";
   const html = fs
-    .readFileSync(path.join(ui, "check/mock/nimotsu-45.html"), "utf8")
+    .readFileSync(path.join(ui, "check/mock/nimotsu-46.html"), "utf8")
     .split("<script>")[0];
   for (const [all, screen, id] of html.matchAll(
     /<(?:main|dialog) id="(\w+)"|<\/(?:main|dialog)>|id="(\w+)"/g,
