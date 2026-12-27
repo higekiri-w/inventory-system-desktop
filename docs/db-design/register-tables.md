@@ -1,6 +1,6 @@
 # テーブル定義（レジの会計と商品）
 
-> [D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯。26〜31）と L3a（商品を送る芯。32・33）。[起点の SQL](../function-design/22-mnt-migration.md) が空の表を作る。書く関数をまだどこからも呼ばないので、表は空のままで、`inventory_movements` にも触れない。
+> [D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯。26〜31）と L3a（商品を送る芯。32・33）。[起点の SQL](../function-design/22-mnt-migration.md) が空の表を作る。会計の表は L10 まで空のままで、商品の表に書く関数もまだどこからも呼ばない。どちらも `inventory_movements` に触れない。
 > **親文書**: [DB_DESIGN.md](../DB_DESIGN.md)
 > **処理**: [34](../function-design/34-biz-sales-service.md)
 

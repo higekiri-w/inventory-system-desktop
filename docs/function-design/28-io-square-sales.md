@@ -171,8 +171,6 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 
 ### SPEC-SQR-D6 1 回分を読んで保存する
 
-> SPEC-SQR-D6・D7 は、L4b の 2 本目で作る（設計済み・未実装）。
-
 `biz/register_sales_sync.rs` の `read_once` が、DB と通信の順だけを決める。呼ぶのは、D7 の時計と command の 2 つ。
 
 ```rust

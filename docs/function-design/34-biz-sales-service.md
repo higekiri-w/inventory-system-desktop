@@ -1,6 +1,6 @@
 ## 19. BIZ-05: レジの会計（D-194 の L4a）
 
-レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。通信・画面・command は持たず、まだどこからも呼ばない。表は [レジの会計](../db-design/register-tables.md)、外の決まりは [SPEC-SQ-D4・D5・D8・D9](../adr/2026-12-18-square-register.md) にある。
+レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。通信・画面・command は持たない。表は [レジの会計](../db-design/register-tables.md)、外の決まりは [SPEC-SQ-D4・D5・D8・D9](../adr/2026-12-18-square-register.md) にある。
 
 ### 置き場所
 

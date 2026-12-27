@@ -69,7 +69,7 @@
 ### BIZ層（ビジネスロジック）
 - [BIZ-01: 商品管理ロジック](function-design/30-biz-product-service.md) — create/update/toggle/search、店内コード、表の登録、商品 CSV の読取り
 - [BIZ-02: 在庫変動ロジック](function-design/31-biz-inventory-service.md) — apply_stock_change, create_receiving/disposal/transfer
-- [BIZ-05: レジの会計](function-design/34-biz-sales-service.md) — receive, answer_line / answer_day / withdraw_answer, sales_between, sale_effects, open_lines（D-194 の L4a。まだどこからも呼ばない）
+- [BIZ-05: レジの会計](function-design/34-biz-sales-service.md) — receive, answer_line / answer_day / withdraw_answer, sales_between, sale_effects, open_lines（D-194 の L4a）
 - [BIZ-06: 棚卸しロジック](function-design/35-biz-stocktake-service.md) — start / cancel / reopen_stocktake, save_stock_count, cancel_stock_count, zero_uncounted_items, read_stocktake_board, preview_completion, complete_stocktake
 - [BIZ-10: レジの商品との照合](function-design/37-biz-register-items.md) — read, next, done, link, choose, retry, differences（D-194 の L3a。製品の動きからは、まだ呼ばない）
 - [BIZ-12・IO-14: 商品をレジへ送り、レジの商品を読む](function-design/39-biz-register-sync.md) — read, send, run_once（D-194 の L3b の 1 本目。まだどこからも呼ばない）、時計と command（2 本目、未実装）
