@@ -399,7 +399,7 @@
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
   td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
   #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; }
-  #klist input { font-size: 18px; } #klist .n { padding: 0 2px; } #klist .jan { padding: 0 5px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 72px; } col.kn { width: 72px; }
+  #klist input { font-size: 18px; } #klist .n { padding: 0 2px; } #klist .jan { padding: 0 3px; } col.k1 { width: 134px; } col.km { width: 134px; } col.k4 { width: 76px; } col.k5 { width: 80px; } col.k6 { width: 72px; } col.kn { width: 72px; }
   .pane .ask input:not(.text) { font-size: 30px; }
   .pane .ask .step input { font-size: 20px; } .pane .two .step { grid-template-columns: 40px minmax(0, 1fr) 40px; }
   /* ---- 一覧の列の幅。ここだけで決める。金額 5 桁・数 4 桁・12.55 が入る（広いほうの BIZ UDPゴシックの字の幅から。余白込み）。幅の無い 1 列が、残りを取る ---- */

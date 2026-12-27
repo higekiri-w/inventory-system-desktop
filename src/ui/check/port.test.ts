@@ -143,6 +143,10 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   expect(Number(col?.[3])).toBeGreaterThanOrEqual(6);
   // 一覧の文は、左の端に付けない（TD-1956）
   expect(look).toContain("\n  .left tbody td[colspan] { padding-left: 10px; }");
+  // 売上の上の帯。窓 960 でも、「12月22日（火）」から「年」までが 1 行に入る
+  expect(look).toContain(
+    "\n    .days { gap: 5px; } .days button { padding: 0 5px; font-size: 16px; } #stitle { font-size: 20px; ",
+  );
   // すぐ読み終えたときに、文字を光らせない（D-220）
   expect(look).toContain("\n  #bootbox.wait { animation: late .3s .5s backwards; }");
   // 保存のたびにちらつかせない（UI-WRITE-D5）

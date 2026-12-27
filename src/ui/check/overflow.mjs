@@ -432,9 +432,9 @@ async function main(html, fields, made) {
     SIZES.splice(0, SIZES.length, ...at);
     made += `、${only} だけ`;
   }
-  // 太字は page の字に無いので、先に読んでおく
+  // 太字は page の字に無いので、先に読んでおく。読めなければ、自己検査の字の幅が合わず、不合格と出る
   for (const weight of [400, 700])
-    await document.fonts?.load(`${weight} 24px "Meiryo UI 106"`, "0");
+    await document.fonts?.load(`${weight} 24px "Meiryo UI 106"`, "0").catch(() => {});
   const check = selfCheck(window);
   /** 焦点が無いと、browser は focus の event を起こさず、欄を選ばないまま打った形になる */
   const focused = async (why) => {

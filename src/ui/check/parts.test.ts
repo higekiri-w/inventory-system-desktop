@@ -253,6 +253,9 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
       }
     };
     const page = base.replace("[1024, 768, 280]", sizes);
+    // 書体が読めなくても止まらず、自己検査まで進む
+    const fonts = { load: () => Promise.reject(new Error("書体が読めない")) };
+    Object.defineProperty(top.document, "fonts", { value: fonts });
     Object.assign(top, { walk, check }).document.write(page);
     const text = () => top.document.querySelector("pre")?.textContent ?? "";
     let waits = 0;

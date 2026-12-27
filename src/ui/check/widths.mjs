@@ -13,9 +13,9 @@ let clock = Date.now();
 Date.now = () => (clock += 1000);
 
 const { 欄 } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "kinds.json"), "utf8"));
-/** 数を打つ欄の名 → 入れる値 */
+/** 数と番号を打つ欄の名 → 入れる値 */
 const values = new Map(
-  ["金額", "数", "知らせる数"].flatMap((k) =>
+  ["金額", "数", "知らせる数", "番号"].flatMap((k) =>
     欄[k].部品.map((name) => [name, 欄[k].測る ?? [欄[k].入れる]]),
   ),
 );
