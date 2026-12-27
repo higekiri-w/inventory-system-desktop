@@ -62,7 +62,7 @@
 | is_discontinued | BOOLEAN | NOT NULL, DEFAULT 0 | 廃番フラグ。1=廃番 |
 | old_tag_price | INTEGER | NULLABLE | まだ貼ってある、前の売価の値札の額。NULL なら、値札は今の売価と同じか、替える値札が無い。在庫が 0 以下の間は使わない。書き方と使い方は [37](../function-design/37-biz-register-items.md) の SPEC-RITEM-D3 |
 | note | TEXT | NULLABLE | 備考。店が自由に書く 1 行の字。無いときは NULL だけで、空の字は入れない（[30](../function-design/30-biz-product-service.md) の BIZ-01-D20） |
-| is_clearance | INTEGER | NOT NULL, DEFAULT 0, CHECK (0, 1) | 処分価格の印。1 なら、売価の一括変更に出さず、少なくなっても知らせない。値段は持たない（同じ BIZ-01-D20） |
+| is_clearance | INTEGER | NOT NULL, DEFAULT 0, CHECK (0, 1) | 処分価格の印。働きは [D-248](../decision-log.md)。値段は持たない（同じ BIZ-01-D20） |
 | created_at | TEXT | NOT NULL | 作成日時（ISO 8601） |
 | updated_at | TEXT | NOT NULL | 更新日時（ISO 8601） |
 
@@ -116,7 +116,7 @@
 
 **背景**: 廃番特価品は約150品。全色値下げが大半、指定色値下げは少数。
 
-**方針**: products.selling_price を特価に変える。特価のための値段の列は持たない。元の正規売価は price_history に残る。下げた商品には `is_clearance` を付け、値上げの一括変更で元へ戻らないようにする（D-248）。指定の色だけを値下げするときは、色ごとの商品の売価を変える。
+**方針**: products.selling_price を特価に変える。特価のための値段の列は持たない。元の正規売価は price_history に残る。下げた商品には `is_clearance` を付け、メーカーで絞って全部を選ぶ値上げに混ざらないようにする（D-248）。指定の色だけを値下げするときは、色ごとの商品の売価を変える。
 
 ---
 
