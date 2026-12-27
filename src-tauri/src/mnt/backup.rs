@@ -600,14 +600,34 @@ fn create_backup_with(
     ops: &dyn RestoreFileOps,
     now: chrono::NaiveDateTime,
 ) -> Result<BackupResult, DbError> {
-    // 0. 書く先を固定して確かめる。以後は実体の path で行う
-    let dir = pin_to_volume(backup_dir)
+    let pinned = pin_for_create(backup_dir)?;
+    let (file_name, size_bytes) = create_in_pinned(conn, &pinned, ops, now)?;
+    // 7. 返す path は今までどおり {backup_dir}/{ファイル名}
+    Ok(BackupResult {
+        file_path: backup_dir.join(&file_name).to_string_lossy().to_string(),
+        file_name,
+        size_bytes,
+    })
+}
+
+/// 0. 書く先を固定して確かめる。以後は実体の path で行う
+fn pin_for_create(backup_dir: &Path) -> Result<PathBuf, DbError> {
+    let pinned = pin_to_volume(backup_dir)
         .map_err(|e| DbError::QueryFailed(format!("バックアップの保存先を固定できません: {e}")))?;
     #[cfg(test)]
-    run_step_hook("pinned", &dir).map_err(DbError::QueryFailed)?;
+    run_step_hook("pinned", &pinned).map_err(DbError::QueryFailed)?;
+    Ok(pinned)
+}
 
+/// §71.4 の手順 1〜6。`pinned` は固定ずみの path だけ（ここでは固定しない）。ファイル名とサイズを返す
+fn create_in_pinned(
+    conn: &DbConnection,
+    pinned: &Path,
+    ops: &dyn RestoreFileOps,
+    now: chrono::NaiveDateTime,
+) -> Result<(String, u64), DbError> {
     // 1. ディレクトリ作成
-    std::fs::create_dir_all(&dir).map_err(|e| {
+    std::fs::create_dir_all(pinned).map_err(|e| {
         DbError::QueryFailed(format!("バックアップディレクトリの作成に失敗: {}", e))
     })?;
 
@@ -618,11 +638,11 @@ fn create_backup_with(
         now.format("%Y%m%d_%H%M%S"),
         BACKUP_EXT
     );
-    let published = dir.join(&file_name);
-    let partial = dir.join(partial_name(&file_name));
+    let published = pinned.join(&file_name);
+    let partial = pinned.join(partial_name(&file_name));
 
     // 3. 前回の残りの作業名を消す
-    remove_stale_partials(ops, &dir);
+    remove_stale_partials(ops, pinned);
 
     // 4. 作業名へ VACUUM INTO（シングルクォートをエスケープ）
     let escaped_path = partial.to_string_lossy().replace('\'', "''");
@@ -698,12 +718,7 @@ fn create_backup_with(
         tracing::warn!(error = %e, "バックアップ操作ログの記録に失敗");
     }
 
-    // 7. 返す path は今までどおり {backup_dir}/{ファイル名}
-    Ok(BackupResult {
-        file_path: backup_dir.join(&file_name).to_string_lossy().to_string(),
-        file_name,
-        size_bytes,
-    })
+    Ok((file_name, size_bytes))
 }
 
 static CLEANUP_EXEMPT: std::sync::Mutex<std::collections::BTreeSet<String>> =
@@ -731,6 +746,7 @@ pub(crate) fn exempt_from_cleanup(backup_path: &Path) {
 /// 保持日数を超えた古いバックアップファイルを削除する
 ///
 /// 71-mnt-backup.md §71.5
+#[cfg_attr(not(test), expect(dead_code))] // 自動の 1 回は、固定ずみの path で cleanup_pinned を直に呼ぶ
 pub fn cleanup_old_backups(backup_dir: &Path, retention_days: u32) -> Result<u32, std::io::Error> {
     // 0. 固定して確かめる（MNT-01-D10）。以後の一覧と削除は実体の path で行う
     let pinned = pin_to_volume(backup_dir).map_err(|e| {
@@ -740,7 +756,12 @@ pub fn cleanup_old_backups(backup_dir: &Path, retention_days: u32) -> Result<u32
     })?;
     #[cfg(test)]
     run_step_hook("pinned", &pinned).map_err(std::io::Error::other)?;
-    let entries = match std::fs::read_dir(&pinned) {
+    cleanup_pinned(&pinned, retention_days)
+}
+
+/// §71.5 の手順 1〜3。`pinned` は固定ずみの path だけ（ここでは固定しない）
+fn cleanup_pinned(pinned: &Path, retention_days: u32) -> Result<u32, std::io::Error> {
+    let entries = match std::fs::read_dir(pinned) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
@@ -939,12 +960,16 @@ where
 }
 
 /// 1 本とり、とれた後にだけ、残す日数を過ぎた物を消す（掃除のエラーは warn のみ）。
-/// 間に保存先の先が替わっても書いた側だけを掃除するよう、1 度だけ固定した path を両方に渡す（MNT-01-D10）
+/// 間に保存先の先が替わっても書いた側だけを掃除するよう、固定は 1 度だけで、その path のまま両方を行う（MNT-01-D10）
 fn create_and_clean_up(conn: &DbConnection, backup_dir: &Path) -> Result<(), DbError> {
-    let pinned = pin_to_volume(backup_dir)
-        .map_err(|e| DbError::QueryFailed(format!("バックアップの保存先を固定できません: {e}")))?;
-    create_backup(conn, &pinned)?;
-    if let Err(e) = cleanup_old_backups(&pinned, RETENTION_DAYS) {
+    let pinned = pin_for_create(backup_dir)?;
+    create_in_pinned(
+        conn,
+        &pinned,
+        &StdRestoreFileOps,
+        chrono::Local::now().naive_local(),
+    )?;
+    if let Err(e) = cleanup_pinned(&pinned, RETENTION_DAYS) {
         tracing::warn!(error = %e, "古いバックアップの削除に失敗");
     }
     Ok(())
@@ -2134,7 +2159,8 @@ mod tests {
         assert_eq!(snapshot(&old_register), before, "写しに触れない");
     }
 
-    /// `{tmp}/E` を `{tmp}/vol-a` への link にし、手順 `at` の直後に `{tmp}/other` への link へ替える
+    /// `{tmp}/E` を `{tmp}/vol-a` への link にし、手順 `at` の直後に `{tmp}/other` への link へ替える。
+    /// 固定が 2 度目なら落とす（Windows の正規化は、名の終わりの空白とピリオドを落として、別の folder を指しうる）
     #[cfg(unix)]
     fn swap_drive_at(at: &'static str, root: &Path) -> (PathBuf, StepHookGuard) {
         let vol_a = root.join("vol-a");
@@ -2144,7 +2170,11 @@ mod tests {
         let drive = root.join("E");
         std::os::unix::fs::symlink(&vol_a, &drive).unwrap();
         let swapped = drive.clone();
+        let mut pinned = false;
         let guard = set_step_hook(move |step, _| {
+            if step == "pin_to_volume" {
+                assert!(!std::mem::replace(&mut pinned, true), "もう一度固定した");
+            }
             if step == at {
                 std::fs::remove_file(&swapped).unwrap();
                 std::os::unix::fs::symlink(&other, &swapped).unwrap();
@@ -2199,9 +2229,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn test_check_auto_backup_req901_d10_cleans_only_where_it_wrote() {
-        // REQ-901 / MNT-01-D3・D10 / 71 §71.8 手順 4・5f: 1 本とれた後に保存先の先が別の媒体へ替わっても、書いた側だけを掃除する
+        // REQ-901 / MNT-01-D3・D10 / 71 §71.8 手順 4・5f: 固定の直後か、1 本とれた後に、保存先の先が別の媒体へ替わっても、
+        // 固定した側にだけ書き、そこだけを掃除する
         wait_out_midnight();
-        for time_passed in [false, true] {
+        for (time_passed, at) in [
+            (false, "pinned"),
+            (false, "sync_parent"),
+            (true, "pinned"),
+            (true, "sync_parent"),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let (_db_dir, conn) = setup_test_db();
             let written = dir.path().join("vol-a/backups");
@@ -2215,7 +2251,7 @@ mod tests {
                 left = 2;
             }
             let before = snapshot(&other);
-            let (backup_dir, _hook) = swap_drive_at("sync_parent", dir.path());
+            let (backup_dir, _hook) = swap_drive_at(at, dir.path());
 
             assert!(check_auto_backup(&conn, &backup_dir).unwrap());
 
@@ -2227,7 +2263,7 @@ mod tests {
             assert_eq!(
                 snapshot(&other),
                 before,
-                "替わった先に触れた（時刻を過ぎた道: {time_passed}）"
+                "替わった先に触れた（時刻を過ぎた道: {time_passed}、替えた所: {at}）"
             );
             assert!(!expired.exists(), "書いた側を掃除していない");
             assert_eq!(names_in(&written).len(), left);
@@ -2278,11 +2314,8 @@ mod tests {
         } else {
             assert_eq!(pinned, expected);
         }
-        // 71 §71.8: 自動の 1 回は、固定ずみの path をもう一度固定する。folder を作る前も後も同じ path
-        assert_eq!(pin_to_volume(&pinned).unwrap(), pinned);
 
         let result = create_backup(&conn, &configured).unwrap();
-        assert_eq!(pin_to_volume(&pinned).unwrap(), pinned);
         assert_eq!(names_in(&root.join("a/c/d")), vec![result.file_name]);
         assert!(!root.join("a/b").exists(), "正規化の前の folder を作らない");
     }

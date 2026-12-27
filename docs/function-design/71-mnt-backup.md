@@ -72,7 +72,7 @@ fn create_backup(
 ```
 
 **処理ステップ**:
-0. 書く先を固定して確かめる（MNT-01-D10）: `pin_to_volume(backup_dir)`（下の「書く先の固定」）で実体の path を得る。固定できなければ書かずに `DbError::QueryFailed`。手順 1〜5（folder の作成・作業名の掃除・`VACUUM INTO`・検査・公開・親 directory の sync・metadata の取得）は全部この実体の path で行う。返す `BackupResult.file_path` は今までどおり `{backup_dir}/{ファイル名}`（wire の値は変えない）
+0. 書く先を固定して確かめる（MNT-01-D10）: `pin_to_volume(backup_dir)`（下の「書く先の固定」）で実体の path を得る。固定できなければ書かずに `DbError::QueryFailed`。手順 1〜5（folder の作成・作業名の掃除・`VACUUM INTO`・検査・公開・親 directory の sync・metadata の取得）は全部この実体の path で行う。返す `BackupResult.file_path` は今までどおり `{backup_dir}/{ファイル名}`（wire の値は変えない）。自動の 1 回（§71.8 手順 4）は、固定ずみの path で手順 1 から始める
 1. `backup_dir` が存在しなければ `std::fs::create_dir_all` で作成
 2. 現在日時からファイル名を生成: `inventory_backup_{YYYYMMDD}_{HHMMSS}.db`
 3. バックアップ先パスを構築: `{backup_dir}/{ファイル名}`。書込みは作業名 `{ファイル名}.partial` へ行う（MNT-01-D7）。`backup_dir` に残った作業名（前回の中断の残り）は先に消す。消すのは `.partial` を除いた名前が §71.3 の規約に完全に合う file（`extract_datetime_from_backup` が日時を返す名前に `.partial` を付けた名前）だけで、ほかの `*.partial`（別用途の file）は消さない（失敗は `tracing::warn!` で続行）
@@ -157,7 +157,7 @@ fn cleanup_old_backups(
 戻り値: 削除したファイル数
 
 **処理ステップ**:
-0. §71.4 手順 0 と同じ `pin_to_volume` を通す（MNT-01-D10）。固定できなければ何も消さずに `io::Error`。以後の一覧と削除は実体の path で行う
+0. §71.4 手順 0 と同じ `pin_to_volume` を通す（MNT-01-D10）。固定できなければ何も消さずに `io::Error`。以後の一覧と削除は実体の path で行う。自動の 1 回（§71.8 手順 4）は、固定ずみの path で手順 1 から始める
 1. `backup_dir` 内のファイル一覧を `std::fs::read_dir` で取得
    - ディレクトリが存在しない → `Ok(0)` を返す
 2. 各ファイルについて:
@@ -384,7 +384,7 @@ fn check_auto_backup(
    - directory iterator の個別 entry error → 「entryなし」に変換せず
      `DbError::QueryFailed` を返し、backup作成・cleanup判定へ進まない
 4. 今日のバックアップが1件もない場合:
-   - `pin_to_volume`（§71.4）で `backup_dir` を 1 度だけ固定し、その path を `create_backup` と `cleanup_old_backups`（30 日。**MNT-01-D3**）の両方に渡す。間に保存先の先が別の媒体へ替わっても、書いた側だけを掃除する（MNT-01-D10）。固定できなければ、どちらもせずに `DbError::QueryFailed`
+   - `pin_to_volume`（§71.4）で `backup_dir` を 1 度だけ固定し、その path のまま、§71.4 の作成（手順 1〜6）と §71.5 の掃除（手順 1〜3。30 日。**MNT-01-D3**）を行う。間に保存先の先が別の媒体へ替わっても、書いた側だけを掃除する（MNT-01-D10）。もう一度固定しないのは、Windows の正規化が名の終わりの空白とピリオドを落とし、固定ずみの path が別の folder を指しうるため。固定できなければ、どちらもせずに `DbError::QueryFailed`
    - `Ok(true)` を返す
 5. 今日のバックアップがある場合:
    a. `system_repo::get_setting(conn, "backup_time")` を取得（初めの値は `16:00`。店がパソコンを切る時刻より前にする、[D-221](../decision-log.md)）
@@ -587,7 +587,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | MNT-01-D7 作業名 | `VACUUM INTO` の失敗・検査の失敗を注入し、正式名の file が無く、作業名の file が消え、成功の操作ログが無い。作業名の削除の失敗も注入すると `tracing::warn!` で、次の `create_backup` の手順 3 が消す（中断の残りと同じ）。前回の作業名の掃除は規約に合う名前の `.partial` だけを消し、`notes.db.partial` 等を残す |
 | MNT-01-D7 公開 | 同じ名前の正式名が既にあるとき、既存の file の bytes が前後で同じで、作業名が消え、`DbError::QueryFailed`（§71.4.1）。注入した file 操作の記録で `sync_file` → 上書きしない公開 → `sync_parent` の順。sync・公開・親 directory の sync の各点の失敗で、成功の操作ログが無い |
 | MNT-01-D7 今日の判定 | 作業名 `inventory_backup_{今日}_{HHMMSS}.db.partial` だけ、または規約外の `inventory_backup_{今日}_manual.db` だけがある dir で `check_auto_backup` が backup を作る（今日の backup と数えない） |
-| MNT-01-D10 | 固定の後に `backup_dir` の途中の link の指す先を別の folder へ替える注入で、作成も掃除も、替えた先の一覧と bytes が前後で同じ。自動の 1 回（§71.8）は、作成の公開の後に替えても同じ。別の folder への link を含む保存先は実体の folder に作る。`..`・`.` を含む保存先は判定と作成が同じ folder。固定できない保存先では、何も書かず・消さない。祖先か媒体の root に関係の無い folder が在っても、作成・掃除・写し・一覧は変わらない |
+| MNT-01-D10 | 固定の後に `backup_dir` の途中の link の指す先を別の folder へ替える注入で、作成も掃除も、替えた先の一覧と bytes が前後で同じ。自動の 1 回（§71.8）は、固定の直後に替えても、作成の公開の後に替えても同じで、固定は 1 度だけ。別の folder への link を含む保存先は実体の folder に作る。`..`・`.` を含む保存先は判定と作成が同じ folder。固定できない保存先では、何も書かず・消さない。祖先か媒体の root に関係の無い folder が在っても、作成・掃除・写し・一覧は変わらない |
 | MNT-01-D8 用意 | 取外し可能でない root を拒む。目印が既にある媒体は同じ `medium_id` を使い、写しの file を消さない |
 | MNT-01-D8 写し | 用意していない（`NotPrepared`）・媒体が見えない（`MediumMissing`）ときは何も書かず `last_success` を変えない。写しの成功で正式名の file・`last_success`（hash を含む）が残る。同じ名前・同じ size が既にあれば写さない。写す元が共有の検査に通らない（壊れた・空の・このアプリのものでない正式名）と、媒体に何も書かず `last_failure` が `source_unverified`、`last_success` は前後で同じ |
 | MNT-01-D8 中断 | 公開の前（copy・`sync_all`・公開そのもの）の失敗の注入: 正式名が無い、`last_success` が前後で同じ、`last_failure` が `io` / `storage_full`、次の呼出しで作業名が消えて写り `Copied`。公開の後（親 directory の sync）の失敗の注入: 検査済みの正式名が残り、`last_success` は前後で同じ、`last_failure` が `io`、次の呼出しは `UpToDate`（状態を変えない）、PC の中に新しい backup を置いた後の呼出しで `Copied` と `last_success` の更新 |
