@@ -14,7 +14,14 @@ const VERSION: &str = "2026-12-16";
 const LOCATIONS: &str = "/v2/locations";
 
 /// 送ってよい操作の全部。ここに無い組は送れない（SPEC-LINK-D5）
-const ALLOWED: &[(&str, &str)] = &[("GET", LOCATIONS)];
+const ALLOWED: &[(&str, &str)] = &[
+    ("GET", LOCATIONS),
+    ("POST", "/v2/catalog/search"),
+    ("POST", "/v2/catalog/batch-retrieve"),
+    // 製品の build からは、まだ書けない。書けるようにするのは、守りをそろえる 2 本目（39 の SPEC-RSYNC-D6）
+    #[cfg(test)]
+    ("POST", "/v2/catalog/object"),
+];
 
 /// 宛先は build で決まる（SPEC-LINK-D4）
 pub(crate) fn host(release: bool) -> &'static str {
@@ -150,14 +157,15 @@ impl Client {
     }
 
     /// 2xx の本文を返す。429・5xx・つながらない・応答が来ないときだけ、3 回まで送り直す。
-    /// `within` を渡すと、その間だけ出す
+    /// `within` を渡すと、`now` がその間だけ出す
     pub(crate) fn call(
         &self,
         request: &Request,
         within: Option<RangeInclusive<DateTime<Utc>>>,
+        now: &dyn Fn() -> DateTime<Utc>,
     ) -> Result<serde_json::Value, CallError> {
         assert_allowed(request);
-        self.send(request, within, &self.waits.retries, Utc::now)
+        self.send(request, within, &self.waits.retries, now)
     }
 
     /// この鍵で見える、営業中の店舗。人が待っているか、次の回が自分で試し直すので、送り直さない
@@ -326,12 +334,13 @@ fn assert_allowed(request: &Request) {
     );
 }
 
-/// PC の中の偽の Square。決めた応答を順に返し、届いた要求を残す。応答が尽きたら閉じるので、その後はつながらない
+/// PC の中の偽の Square。決めた応答を順に返すか、届いた要求を見て答え、届いた要求を残す
 #[cfg(test)]
 pub(crate) mod fake {
     use super::Waits;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -348,17 +357,55 @@ pub(crate) mod fake {
     pub(crate) struct FakeSquare {
         pub host: String,
         received: Arc<Mutex<Vec<String>>>,
+        /// `answering` の thread を終わらせる合図と、起こす宛先
+        stop: Option<(Arc<AtomicBool>, SocketAddr)>,
+    }
+
+    impl Drop for FakeSquare {
+        fn drop(&mut self) {
+            if let Some((stop, address)) = &self.stop {
+                stop.store(true, Ordering::SeqCst);
+                let _ = TcpStream::connect(address);
+            }
+        }
     }
 
     impl FakeSquare {
+        /// 届いた要求の頭と中身を見て、捨てられるまで答える
+        pub(crate) fn answering(mut answer: impl FnMut(&str) -> Reply + Send + 'static) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stopped = Arc::clone(&stop);
+            std::thread::spawn(move || loop {
+                let (mut stream, _) = listener.accept().unwrap();
+                if stopped.load(Ordering::SeqCst) {
+                    return;
+                }
+                let reply = answer(&read_request(&stream));
+                reply(&mut stream);
+            });
+            Self {
+                host: format!("http://{address}"),
+                received: Arc::default(),
+                stop: Some((stop, address)),
+            }
+        }
+
+        /// 決めた応答を順に返す。尽きたら閉じるので、その後はつながらない
         pub(crate) fn start(replies: Vec<Reply>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let host = format!("http://{}", listener.local_addr().unwrap());
             let received = Arc::new(Mutex::new(Vec::new()));
+            let stop = None;
             if replies.is_empty() {
                 // 返す前に閉じる。thread に任せると、閉じる前につながることがある
                 drop(listener);
-                return Self { host, received };
+                return Self {
+                    host,
+                    received,
+                    stop,
+                };
             }
             let log = Arc::clone(&received);
             std::thread::spawn(move || {
@@ -369,7 +416,11 @@ pub(crate) mod fake {
                     reply(&mut stream);
                 }
             });
-            Self { host, received }
+            Self {
+                host,
+                received,
+                stop,
+            }
         }
 
         /// 届いた要求の頭と中身
@@ -503,19 +554,31 @@ mod tests {
     #[test]
     fn test_req905_square_operations_are_listed() {
         // REQ-905 / 45 SPEC-LINK-D5: 送れる操作は、この一覧の組だけ。path が在っても、組が違えば送らない
-        assert_eq!(ALLOWED, [("GET", "/v2/locations")]);
+        // 品を消す操作と、まとめて送る操作は無い（39）。1 点を書く操作は、まだ試験の build だけに在る
+        let listed = [
+            ("GET", "/v2/locations"),
+            ("POST", "/v2/catalog/search"),
+            ("POST", "/v2/catalog/batch-retrieve"),
+            ("POST", "/v2/catalog/object"),
+        ];
+        assert_eq!(ALLOWED, listed);
         let square = FakeSquare::start(vec![shops(&[])]);
         let client = client(&square.host, &QUICK);
         let post = Request {
             body: Some(serde_json::json!({})),
             ..get("/v2/locations")
         };
-        for request in [post, get("/v2/payments"), update()] {
-            let sent = catch_unwind(AssertUnwindSafe(|| client.call(&request, None)));
+        for request in [
+            post,
+            get("/v2/payments"),
+            get("/v2/catalog/object"),
+            update(),
+        ] {
+            let sent = catch_unwind(AssertUnwindSafe(|| client.call(&request, None, &Utc::now)));
             assert!(sent.is_err(), "{} {}", request.method(), request.path);
         }
         assert_eq!(square.received(), Vec::<String>::new());
-        client.call(&get("/v2/locations"), None).unwrap();
+        client.call(&get("/v2/locations"), None, &Utc::now).unwrap();
         assert!(square.received()[0].starts_with("GET /v2/locations HTTP/1.1\r\n"));
     }
 
