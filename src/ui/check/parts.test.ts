@@ -11,6 +11,7 @@ import { Btn, Field, Stepper } from "../parts";
 import { read } from "./code";
 import { build } from "./compare";
 
+type Keep = (walk: () => Promise<void>) => Promise<void>;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parts-"));
 
 // UI-01b・UI-10・UI-14 ほか、全部の画面を見本のデータで開く（D-200）。REQ を満たした印ではない
@@ -176,22 +177,27 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
   const [app, out] = [path.join(tmp, "small.html"), path.join(tmp, "page.html")];
   const script = `if (window.location.hash === "bad") throw new Error("開き終わる前");`;
   const table = `<table class="res tall"><tr><td>99,999円</td></tr></table>`;
-  const body = `<div id="grip" aria-valuenow="280"></div>
+  const body = `<div id="grip" aria-valuenow="280" aria-valuemax="480"></div>
 <main id="a"><p></p><div id="gpane">${table}</div><div id="lpane">${table}</div><div id="kdone">${table}</div></main>
 <main id="b" hidden></main><dialog id="c">窓</dialog>`;
   fs.writeFileSync(app, `<html><head></head><body>${body}<script>${script}</script></body></html>`);
   await promisify(execFile)("node", [path.join(import.meta.dirname, "overflow.mjs"), app, out]);
   const swap =
     "\nWINS.length = 0; SIZES.splice(0, 9, [1024, 768, 280]); selfCheck = () => [window.check]; tour = window.walk;\nmain(";
-  const page = fs.readFileSync(out, "utf8").replace("\nmain(", () => swap);
-  const lost = "ERROR 測っている間に、ほかの窓か番地の欄を押した";
+  const base = fs.readFileSync(out, "utf8").replace("\nmain(", () => swap);
   const result = async (
     scene: string,
     {
       at = "",
+      mid = "", // この画面を測っている途中で外れる
       focus = true,
       ids = "abc",
+      again = "", // 焦点が外れてやり直した道が通る画面。空なら ids
+      sizes = "[1024, 768, 280]",
       stop = false,
+      times = 1, // 焦点が外れる回数
+      flash = false, // 「在庫より多い」が、page が手を離すとすぐ変わる
+      hash = "",
       check = "自己検査 合格: 見本",
       edit = undefined as ((d: Document) => void) | undefined,
     } = {},
@@ -200,51 +206,102 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
       enableJavaScriptEvaluation: true,
       suppressInsecureJavaScriptEnvironmentWarning: true,
     };
-    const top = new Window({ settings });
+    const top = new Window({ settings, url: `http://localhost/${hash}` });
     type Visit = (w: Window, id: string) => Promise<void>;
-    const walk = async (open: (scene: string) => Promise<Window>, _: unknown, visit: Visit) => {
+    type Open = (scene: string) => Promise<Window>;
+    let flashed = 0; // 「在庫より多い」の間に測った字
+    let late = 0; // 焦点が外れたまま測り終えた面
+    let turns = 0; // 2 周を通した、歩いた回数
+    const walk = (open: Open, _: unknown, visit: Visit, { keep }: { keep: Keep }) =>
+      keep(() => once(open, visit, turns++ < times));
+    const once = async (open: Open, visit: Visit, first: boolean) => {
       const frame = await open(scene);
       // 本物の browser では、場面どうしが page の sessionStorage を共用する
       if (top.sessionStorage.length) throw new Error("前の場面の値が残っている");
       top.sessionStorage.setItem("restored", "戻した結果");
       const w = at === "page" ? top : frame;
-      top.document.hasFocus = () => focus;
-      if (at) w.dispatchEvent(new w.Event("blur"));
-      top.document.hasFocus = () => true; // 結果が出る前に戻る
-      if (stop) throw new Error("道の途中");
+      const blur = () => {
+        if (!first) return;
+        top.document.hasFocus = () => focus;
+        w.dispatchEvent(new w.Event("blur"));
+      };
+      if (at && !mid) blur();
+      if (stop && (first || focus)) throw new Error("道の途中");
       const d = frame.document;
       const box = { left: 0, top: 0, right: 9, bottom: 9 };
-      (frame as unknown as typeof globalThis).Range.prototype.getClientRects = () =>
-        [box] as unknown as DOMRectList;
+      let now = "";
+      (frame as unknown as typeof globalThis).Range.prototype.getClientRects = () => {
+        if (mid && now === mid) blur(); // 面を測っている途中
+        if (flash && d.querySelector("p")?.textContent === "在庫より多い") {
+          flashed++;
+          for (const from = Date.now(); Date.now() - from < 45; ); // 手を離すまで待たせる
+        }
+        return [box] as unknown as DOMRectList;
+      };
       edit?.(d as unknown as Document);
-      for (const id of ids) {
+      for (const id of first ? ids : again || ids) {
+        now = id;
         for (const m of d.querySelectorAll("main")) m.hidden = m.id !== id;
         d.querySelector("dialog")?.toggleAttribute("open", id === "c");
         for (const text of id === "a" ? ["", "在庫より多い", "あと1個", "あと2個"] : [""]) {
-          if (text) d.querySelectorAll("p")[0].textContent = text;
+          const p = d.querySelectorAll("p")[0];
+          if (text) p.textContent = text;
+          if (flash && text === "在庫より多い") setTimeout(() => (p.textContent = "変わった"));
           await visit(frame, id);
+          if (!top.document.hasFocus()) late++;
         }
       }
     };
+    const page = base.replace("[1024, 768, 280]", sizes);
     Object.assign(top, { walk, check }).document.write(page);
     const text = () => top.document.querySelector("pre")?.textContent ?? "";
-    const said = await vi.waitUntil(() => /^(DONE|ERROR .*)$/m.exec(text())?.[0]);
+    let waits = 0;
+    const said = await vi.waitUntil(
+      () => {
+        if (text().includes("この page を押してください")) {
+          waits++;
+          top.document.hasFocus = () => true;
+        }
+        return /^(DONE|ERROR .*)$/m.exec(text())?.[0];
+      },
+      { timeout: 20000 },
+    );
     const faces = /測った面 (\d+)/.exec(text())?.[1];
+    const redo = /測り直した回数 (\d+)/.exec(text())?.[1];
+    const left = top.document.body.children.length; // 終わったら、結果だけが残る
     await top.happyDOM.close();
-    return said === "DONE" ? `DONE ${faces}` : said;
+    expect(waits > 0).toBe(!!at && !focus);
+    expect(late).toBe(0);
+    if (flash) expect(flashed).toBeGreaterThanOrEqual(2 * 3 * 4); // 2 周、文字 3 段、字 4 つ
+    if (said !== "DONE") return said;
+    expect(left).toBe(1);
+    return `DONE ${faces}${redo === "0" ? "" : `、測り直し ${redo}`}`;
   };
   const done = "DONE 10"; // a の「知らせ無し・多い・あと9個」と、b と c を、2 周
   expect(await result("bad")).toBe("ERROR 画面の中で例外 Error: 開き終わる前");
-  expect(await result("", { at: "page", focus: false })).toBe(lost);
-  expect(await result("", { at: "frame", focus: false })).toBe(lost);
-  // 焦点が外れて道が止まったら、そちらを先に言う
-  const stop = { focus: false, stop: true };
-  expect(await result("", { at: "page", ...stop })).toBe(`${lost}。その後、Error: 道の途中`);
-  expect(await result("", stop)).toBe("ERROR Error: 道の途中");
+  // 焦点が外れたら、戻るのを待って測り直す。測った面は、数え直さない
+  const away = { focus: false };
+  for (const at of ["page", "frame"]) {
+    expect(await result("", { at, ...away })).toBe(`${done}、測り直し 1`);
+    expect(await result("", { at, ...away, mid: "c" })).toBe(`${done}、測り直し 1`);
+    expect(await result("", { at, ...away, times: 3 })).toBe(`${done}、測り直し 3`);
+    expect(await result("", { at, ...away, stop: true })).toBe(`${done}、測り直し 1`); // 外れたせいで止まった道
+  }
+  expect(await result("", { stop: true })).toBe("ERROR Error: 道の途中");
+  // 画面に順番を返すと変わる面も、全部の大きさで測る
+  expect(await result("", { flash: true })).toBe(done);
   expect(await result("", { at: "page" })).toBe(done); // page と中の画面の間の移動
   expect(await result("", { at: "frame" })).toBe(done);
   expect(await result("", { ids: "ac" })).toBe("ERROR 測れなかった画面と窓: b");
   expect(await result("", { ids: "ab" })).toBe("ERROR 測れなかった画面と窓: c");
+  // 測っている途中で外れ、やり直した道が通らなかった画面は、測ったことにならない
+  const tables = (d: Document) => {
+    d.querySelector("#a p")?.replaceChildren("a の初めの字"); // 字が無いと、測る途中が無い
+    d.querySelector("#b")?.append(...d.querySelectorAll("#a > div"));
+  };
+  expect(await result("", { at: "page", ...away, mid: "a", again: "bc", edit: tables })).toBe(
+    "ERROR 測れなかった画面と窓: a",
+  );
   // 決めた後の結果（D-215）は、画面を開いただけでは測ったことにならない。右の枠の表は、幅 280 と 5 桁の額も要る
   const [tag, reg, bulk] = ["値札の結果", "レジ合わせの結果", "まとめて登録の結果"];
   const miss = (css: string) => (d: Document) => d.querySelector(css)?.remove();
@@ -259,10 +316,6 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     [text("#gpane td", "999,999円"), tag],
     [text("#lpane td", "9,999円"), reg],
     [text("#lpane td", "999,999円"), reg],
-    [
-      (d: Document) => d.querySelector("#grip")?.setAttribute("aria-valuenow", "281"),
-      `${tag}、${reg}`,
-    ],
   ] as const)
     expect(await result("", { edit })).toBe(`ERROR 測れなかった画面と窓: ${lost}`);
   // 結果が窓の後ろに在るだけでは、測ったことにならない
@@ -273,6 +326,24 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     `ERROR 測れなかった画面と窓: ${bulk}、${tag}、${reg}、a、b`,
   );
   expect(await result("", { check: "自己検査 不合格: 見本" })).toBe("ERROR 自己検査が不合格");
+  // 大きさを 1 つだけ測る
+  expect(await result("", { hash: "#1024x768-280" })).toBe(done);
+  expect(await result("", { hash: "#1024x768-360" })).toBe(
+    "ERROR 番地の終わりの大きさ「1024x768-360」が無い",
+  );
+  // 右の枠が、指定と、出せる上限の小さいほうの幅にならなければ ERROR
+  const sizes = "[1024, 768, 280], [1024, 768, 360]";
+  const grip = (now: number, max: number) => (d: Document) => {
+    d.querySelector("#grip")?.setAttribute("aria-valuenow", String(now));
+    d.querySelector("#grip")?.setAttribute("aria-valuemax", String(max));
+  };
+  const stuck = (want: number) => `ERROR 右の枠の幅が ${want} にならない`;
+  const hash = "#1024x768-360";
+  expect(await result("", { edit: grip(281, 480) })).toBe(stuck(280));
+  expect(await result("", { sizes })).toBe(stuck(360));
+  expect(await result("", { sizes, hash })).toBe(stuck(360));
+  expect(await result("", { sizes, hash, edit: grip(360, 480) })).toBe(done);
+  expect(await result("", { sizes, hash, edit: grip(320, 320) })).toBe(done);
 });
 
 it("見本の裏側は、戻した返事に、選んだ物の時刻を入れる", async () => {
