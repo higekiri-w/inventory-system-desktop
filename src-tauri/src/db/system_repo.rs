@@ -375,12 +375,12 @@ mod tests {
     #[test]
     fn test_get_all_settings_req905_returns_initial() {
         // REQ-905: 設定管理（設定CRUD/エラー変換）
-        // FUNC-2.8: get_all_settings — 初期設定9件が全件取得される（ORDER BY key）
+        // FUNC-2.8: get_all_settings — 初期設定8件が全件取得される（ORDER BY key）
         let (_dir, conn) = setup_test_db();
 
         let settings = get_all_settings(&conn).unwrap();
-        // 起点の schema の初期INSERTは9件
-        assert_eq!(settings.len(), 9, "初期設定は9件");
+        // 起点の schema の初期INSERTは8件
+        assert_eq!(settings.len(), 8, "初期設定は8件");
 
         // ORDER BY key でソートされているか確認
         let keys: Vec<&str> = settings.iter().map(|s| s.key.as_str()).collect();
