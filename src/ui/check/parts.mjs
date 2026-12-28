@@ -34,6 +34,14 @@ async function open(scene) {
   return w;
 }
 const seen = new Set();
+// ボタンの地の色を決める CSS の選び方。乗せた時の色と、全部のボタンに当たる物は、形を決めないので除く。
+// ponytail: happy-dom は `:is(.a, .b .c) button` を、.c の外でも当たると答える。その形で background を書くと見逃す
+const css = /<style>([\s\S]*?)<\/style>/.exec(page)[1].replace(/\/\*[\s\S]*?\*\//g, "");
+const shapes = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .filter(([, , body]) => /(?<![\w-])background(-color)?:/.test(body))
+  .flatMap(([, all]) => all.match(/(?:\((?:[^()]|\([^()]*\))*\)|[^,()])+/g))
+  .map((x) => x.trim())
+  .filter((x) => !/:hover|::|^(button|\*)$/.test(x));
 /** 新しい物を作り始めるボタン */
 const ADD =
   /^#(bnewbox|bnew|more|vadd|ksame|kmore)$|\[data-act=(toreg|rnew|rnext|ragain|cadd)\]$|\[data-(new|treg)\]$/;
@@ -67,6 +75,8 @@ const visit = ({ document: d }, at) => {
     if (ADD.test(name) !== /^＋ ./.test(word))
       bad.add(`${name}「${word}」は、「＋ 」を${ADD.test(name) ? "付ける" : "外すか、ADD に足す"}`);
     if (ADD.test(name) && !e.matches(".go, .main")) bad.add(`${name}「${word}」は、青い塗りにする`);
+    if (e.tagName === "BUTTON" && !shapes.some((x) => e.matches(x)))
+      bad.add(`${name}「${word}」に、形の決まりが 1 つも当たらない。class を直す`);
     const label = e.getAttribute("aria-label") ?? e.closest("label")?.textContent ?? "";
     note(
       `${GROUP[e.tagName]} ${name}`,
