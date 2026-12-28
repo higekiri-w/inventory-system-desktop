@@ -40,7 +40,7 @@ import {
   useMark,
   view,
 } from "../parts";
-import { $, NAV, focusIn, sign, stock, typedIn } from "../shared";
+import { $, NAV, focusIn, sign, soon, stock, typedIn } from "../shared";
 import { S, on } from "../state";
 import { MAX_COUNT, choose, forget, numbers, showGone } from "./goods";
 import { bchoose, openDay } from "./sales";
@@ -90,12 +90,6 @@ let denied = "";
 let bad = "";
 /** 右の面が替わった時。素早い 2 回目を、替わった中身で受けない（UI-WRITE-D1） */
 let turned = 0;
-/** 捨てる押しは、document が受ける −＋ へも伝えない */
-const soon = (e: MouseEvent) => {
-  const hit = !!e.detail && Date.now() - turned < 500;
-  if (hit) e.stopPropagation();
-  return hit;
-};
 const listView = view(); // 件数と、期間の欄も
 const paneView = view();
 const list = reader(() => {
@@ -542,7 +536,7 @@ const Detail = () => (
     id="wpane"
     aria-label="選んでいる記録"
     onClick={(ev) => {
-      if (soon(ev)) return;
+      if (soon(ev, turned)) return;
       const act = dataOf(ev)?.act;
       if (act === "wredo" && face) redo(face);
       else if (act === "wseen" && face) seen(face);

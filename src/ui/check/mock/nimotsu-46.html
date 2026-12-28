@@ -2283,7 +2283,7 @@ $("wlist").addEventListener("click", e => { if (e.target.dataset.act === "wall")
 $("wpane").addEventListener("input", e => err(e.target, typedIn(e.target).why));
 $("wpane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return; e.preventDefault(); $("wpane").querySelector("[data-act=wredo]").focus(); });
 $("wpane").addEventListener("click", e => {
-  const act = e.target.dataset.act, x = wpick; if (!act || e.detail && Date.now() - wturned < 500) return;
+  const act = e.target.dataset.act, x = wpick; if (soon(e, wturned) || !act) return;
   if (act === "wredo") {
     const box = $("wpane").querySelector("[data-redo]"), { n, why } = typedIn(box), { i, day } = wface, a = have(i); if (why || !n) { err(box, why || "数を打つ"); return; }
     i.base = R2(i.base - n); i.moves = [{ w: `${day} 廃棄・破損`, n: -n }, ...i.moves]; wafter(i, `廃棄・破損の${n}${i.unit}を入れ直しました`, a); return;

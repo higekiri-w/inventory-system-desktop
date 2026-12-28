@@ -1198,6 +1198,27 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal(qty(), String(Number(was) + 1));
 }
 {
+  // 履歴の右の面でも、取り消した押しの 2 回目は、入れ直す数の −＋ に届かない
+  const { w, d, $, click, nav, press, put } = await open();
+  nav("商品");
+  press("gpane", "廃棄・破損");
+  put($("gpane").querySelector("[data-job]"), 1);
+  click($("ggo"));
+  press("gpane", "在庫の履歴を見る");
+  const qty = () => $("wpane").querySelector("[data-redo]").value;
+  const plus = () => click($("wpane").querySelector('[data-step="1"]'));
+  d.addEventListener("twice", () => {
+    // この中の操作は、record.mjs の時計が進まない
+    press("wpane", "この記録を取り消す");
+    plus();
+    assert.equal(qty(), "1", "続けて押した 2 回目が、入れ直す数の ＋ に届いた");
+  });
+  d.dispatchEvent(new w.Event("twice"));
+  click($("wpane").querySelector("h2")); // 時計を進めるだけ
+  plus();
+  assert.equal(qty(), "2");
+}
+{
   // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る
   const { w, $, click, nav, put, press, row } = await open();
   nav("商品を登録");
