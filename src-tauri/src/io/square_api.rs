@@ -21,6 +21,11 @@ const ALLOWED: &[(&str, &str)] = &[
     // 製品の build からは、まだ書けない。書けるようにするのは、守りをそろえる 2 本目（39 の SPEC-RSYNC-D6）
     #[cfg(test)]
     ("POST", "/v2/catalog/object"),
+    // 会計は読むだけ（28）。支払いと返金は、POST なら作るので、GET だけを入れる
+    ("POST", "/v2/orders/search"),
+    ("POST", "/v2/orders/batch-retrieve"),
+    ("GET", "/v2/payments"),
+    ("GET", "/v2/refunds"),
 ];
 
 /// 宛先は build で決まる（SPEC-LINK-D4）
@@ -560,17 +565,23 @@ mod tests {
             ("POST", "/v2/catalog/search"),
             ("POST", "/v2/catalog/batch-retrieve"),
             ("POST", "/v2/catalog/object"),
+            ("POST", "/v2/orders/search"),
+            ("POST", "/v2/orders/batch-retrieve"),
+            ("GET", "/v2/payments"),
+            ("GET", "/v2/refunds"),
         ];
         assert_eq!(ALLOWED, listed);
         let square = FakeSquare::start(vec![shops(&[])]);
         let client = client(&square.host, &QUICK);
-        let post = Request {
+        let post = |path| Request {
             body: Some(serde_json::json!({})),
-            ..get("/v2/locations")
+            ..get(path)
         };
         for request in [
-            post,
-            get("/v2/payments"),
+            post("/v2/locations"),
+            // 支払いを作る、返金する
+            post("/v2/payments"),
+            post("/v2/refunds"),
             get("/v2/catalog/object"),
             update(),
         ] {

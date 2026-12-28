@@ -137,19 +137,26 @@ fn test_register_sales_req401_x17() {
 fn test_register_sales_req401_read_is_all_or_nothing() {
     // REQ-401 / SPEC-REG-D1: 読取りの途中で失敗したら、その回の記録も印も残らない。前の回は残る
     let mut shop = Shop::new();
-    let end = |mark: &str, unreadable| ReadEnd {
+    let end = |mark: &str, unreadable, read_at: &str| ReadEnd {
         mark: mark.to_string(),
         unreadable,
+        read_at: read_at.to_string(),
     };
     let unreadable = [(Some("2026-12-01"), "2026-12-03"), (None, "2026-11-30")];
     let unreadable = unreadable.map(|(from, to)| DaySpan {
         from: from.map(date),
         to: date(to),
     });
-    let first = end("H1", unreadable.to_vec());
+    let first = end("H1", unreadable.to_vec(), "2026-12-22T12:00:00+09:00");
     assert_eq!(last_read(&shop.conn).unwrap(), None);
     receive(&mut shop.conn, paid(vec![red(100)]), &first, &shop.links).unwrap();
     assert_eq!(last_read(&shop.conn).unwrap().as_ref(), Some(&first));
+
+    // 保存する形（register-tables の「6 つの表に分ける理由」の下）
+    let saved = system_repo::get_setting(&shop.conn, repo::LAST_READ_KEY).unwrap();
+    let form =
+        r#"["H1",[["2026-12-01","2026-12-03"],[null,"2026-11-30"]],"2026-12-22T12:00:00+09:00"]"#;
+    assert_eq!(saved.as_deref(), Some(form));
 
     // 12/31 にオフラインで売り、1/1 につながった会計。支払いを保存する所で止まる
     let docs = vec![
@@ -171,7 +178,7 @@ fn test_register_sales_req401_read_is_all_or_nothing() {
              WHEN NEW.external_id = 'F' BEGIN SELECT RAISE(ABORT, 'わざと止める'); END;",
         )
         .unwrap();
-    let second = end("H2", vec![]);
+    let second = end("H2", vec![], "2027-01-01T12:00:00+09:00");
     let stopped = receive(&mut shop.conn, docs.clone(), &second, &shop.links);
     assert!(matches!(stopped, Err(BizError::DatabaseError(_))));
     assert_eq!(everything(&shop), before);
@@ -188,7 +195,7 @@ fn test_register_sales_req401_read_is_all_or_nothing() {
 
     // 設定の更新からは、印を書き換えられない
     let key = repo::LAST_READ_KEY;
-    let changed = crate::biz::system_service::upsert_setting(&shop.conn, key, r#"["H9",[]]"#);
+    let changed = crate::biz::system_service::upsert_setting(&shop.conn, key, r#"["H9",[],""]"#);
     refused_quietly(changed, "設定の更新");
     assert_eq!(last_read(&shop.conn).unwrap(), Some(second));
 }

@@ -85,6 +85,13 @@ export function afterShut(e: MouseEvent) {
   e.preventDefault();
   e.stopImmediatePropagation();
 }
+/** 右の面が at に替わってから 0.5 秒の押し。替わった中身のボタンに当たらないように捨てる（UI-WRITE-D1）。
+ *  −＋ と、ほかの画面へ移るボタンは document が受けるので、そこへも伝えない。detail が 0 なのは、キーボードと検査 */
+export function soon(e: Pick<MouseEvent, "detail" | "stopPropagation">, at: number) {
+  const hit = e.detail > 0 && Date.now() - at < 500;
+  if (hit) e.stopPropagation();
+  return hit;
+}
 /** 左の目次のボタン */
 export function NAV(go: string) {
   const b = document.querySelector<HTMLElement>(`nav [data-go="${go}"]`);

@@ -499,6 +499,10 @@ it("REQ-103: 絞り込みで外れた商品の番号を読むと、別の商品�
   // 読んだ後に絞っても、甲へは移らない
   set("nstock", "zero");
   expect([names(), text($("gpane"))]).toEqual([["甲"], "絞り込みで外れています乙222円"]);
+  // 手で絞り込みを外すと、番号の全部が合う乙を選び直す
+  set("nstock", "");
+  expect(head()).toBe("乙");
+  set("nstock", "zero");
   // 出した商品を押しても、Enter と同じ
   click($("gpane").querySelector("button"));
   expect([head(), cur(), $("nstock").value]).toEqual(["乙", "乙", ""]);
@@ -517,8 +521,8 @@ it("REQ-103: 同じ番号の廃番は、ほかに無いときだけ見る。廃�
   back([
     product(1, { name: "己 1", ...gone }),
     product(2, { name: "己 2", jan_code: gone.jan_code }),
-    product(3, { name: "庚 1", ...old }),
-    product(4, { name: "庚 2", ...old }),
+    product(3, { name: "庚", selling_price: 111, ...old }),
+    product(4, { name: "庚", selling_price: 222, ...old }),
   ]);
   await open();
   find(gone.jan_code);
@@ -527,12 +531,14 @@ it("REQ-103: 同じ番号の廃番は、ほかに無いときだけ見る。廃�
   // 2 つ在れば、押したほうを出す。名が同じでも取り違えない
   find(old.jan_code);
   click($("gpane").querySelectorAll("button")[1]);
-  expect([names(), head()]).toEqual([["庚 1", "庚 2"], "庚 2廃番"]);
+  expect([names(), head()]).toEqual([["庚", "庚"], "庚廃番"]);
+  expect(text($("gpane"))).toContain("222円");
+  expect(rows("list").map((r) => r.classList.contains("cur"))).toEqual([false, true]);
   set("ngone", "");
   find("");
   find(old.jan_code);
   key("Enter");
-  expect([names(), text($("gpane")), $("ngone").value]).toEqual([["庚 1", "庚 2"], "", "all"]);
+  expect([names(), text($("gpane")), $("ngone").value]).toEqual([["庚", "庚"], "", "all"]);
   find(gone.jan_code);
   key("Enter");
   expect([names(), head()]).toEqual([["己 1", "己 2"], "己 2"]);

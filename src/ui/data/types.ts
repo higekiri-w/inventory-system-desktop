@@ -14,7 +14,7 @@ export interface Stop {
 }
 export type Answer = "yes" | "no";
 export interface Item {
-  /** 商品のキー。店の版だけが持つ。裏側へ送り返すだけで、画面に出さない */
+  /** 商品のキー。裏側へ送り返すだけで、画面に出さない */
   key?: string;
   name: string;
   group: string;
