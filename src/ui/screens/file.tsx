@@ -335,7 +335,7 @@ function Detail() {
               />
               {undo && (
                 <p className="bare">
-                  <Btn act="iundo" cls="undo">
+                  <Btn act="iundo" cls="undo drop">
                     取り込みを取り消す
                   </Btn>
                 </p>

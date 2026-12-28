@@ -92,6 +92,10 @@ it("打つ数と、表の額・数・決まった言葉が、欄と列に入る�
   await run("node", [path.join(here, "widths.mjs"), app], { cwd: root });
 });
 
+it("刷る紙 4 つの書体は、番号も名も額も、前のまま（D-220）", async () => {
+  await run("node", [path.join(here, "paper.mjs"), app], { cwd: root });
+});
+
 it("CSS は、足した所を除いて下絵のまま", () => {
   // 置いてある next.css でなく、入口から実際に取り込まれたものを見る。足した所も、書いてあるとおりの文だけを許す
   const page = fs.readFileSync(app, "utf8").split("<script>")[0];
@@ -110,6 +114,50 @@ it("CSS は、足した所を除いて下絵のまま", () => {
     `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,
   );
   expect(page.match(/<style|<link/g)).toHaveLength(1);
+  const look = String(css(page));
+  // 画面の書体は 1 つ。番号だけの書体は、紙に 1 か所だけ在る。下線で押せることを示さない（D-220）
+  expect(look).not.toContain("underline");
+  expect(look.match(/.*UDGothic.*/g)).toEqual([
+    '  :is(#paper, #ppaper) .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; }',
+  ]);
+  // 消す・やめるは、赤い字と薄い赤の枠
+  expect(look).toContain("\n  .drop:not(#_) { color: #b3261e; border-color: #d9a39e; }");
+  // Windows に入っている書体の名。どちらかの太さの名を間違えると、その太さだけ控えの書体になる
+  expect(look.match(/@font-face \{.*\}/g)).toEqual([
+    '@font-face { font-family: "Meiryo UI 106"; font-weight: 400; src: local("Meiryo UI"), local("MeiryoUI"); size-adjust: 106%; }',
+    '@font-face { font-family: "Meiryo UI 106"; font-weight: 700; src: local("Meiryo UI Bold"), local("MeiryoUI-Bold"); size-adjust: 106%; }',
+  ]);
+  // 画面は Meiryo UI、無ければ BIZ UDPゴシック。紙は、枚数を変えないように、前からの BIZ UDPゴシック
+  const biz = '"BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif;';
+  expect(look).toContain(`\n    font: 18px/1.5 "Meiryo UI 106", ${biz}\n`);
+  expect(look).toContain(`\n  :is(#paper, #ppaper) { font-family: ${biz} width: 210mm;`);
+  expect(look.match(/font-family:|font: [^i]/g)).toHaveLength(5);
+  // 字の大きさは 16・18・20・24 だけ。ほかは、画面いっぱいの面の題・窓の合計・数を打つ欄と、大きく見せる額
+  const px = (text: string, re: RegExp) => new Set([...text.matchAll(re)].map((m) => Number(m[1])));
+  const sizes = px(look, /font(?:-size)?: ?(?:min\()?([\d.]+)px/g);
+  expect([...sizes].sort((x, y) => x - y)).toEqual([16, 18, 20, 24, 28, 30, 34, 36]);
+  for (const f of ["", "screens"].flatMap((d) =>
+    fs.readdirSync(path.join(root, "src/ui", d)).map((x) => path.join("src/ui", d, x)),
+  ))
+    if (f.endsWith(".tsx"))
+      for (const n of px(fs.readFileSync(path.join(root, f), "utf8"), /fontSize: ?"?([\d.]+)/g))
+        expect([f, [16, 18, 20, 24].includes(n)]).toEqual([f, true]);
+  // 額が 2 つ並ぶ結果の表。列の幅は、中の字の大きさから出す。太字の「99,999円」は字の 5.13 倍（Meiryo UI の 106% なら 5.02 倍）で、左に 6 空ける
+  const col = /\.res col\.r2 \{ width: calc\((min\(\S+ \S+\)) \* ([\d.]+) \+ ([\d.]+)px\); \}/.exec(
+    look,
+  );
+  expect([...look.matchAll(/\.res td \{ font-size: ([^;]+); \}/g)].at(-1)?.[1]).toBe(col?.[1]);
+  expect(look.match(/col\.r2/g)).toHaveLength(1);
+  expect(Number(col?.[2])).toBeGreaterThan(5.13);
+  expect(Number(col?.[3])).toBeGreaterThanOrEqual(6);
+  // 一覧の文は、左の端に付けない（TD-1956）
+  expect(look).toContain("\n  .left tbody td[colspan] { padding-left: 10px; }");
+  // 売上の上の帯。窓 960 でも、「12月22日（火）」から「年」までが 1 行に入る
+  expect(look).toContain(
+    "\n    .days { gap: 5px; } .days button { padding: 0 5px; font-size: 16px; } #stitle { font-size: 20px; ",
+  );
+  // すぐ読み終えたときに、文字を光らせない（D-220）
+  expect(look).toContain("\n  #bootbox.wait { animation: late .3s .5s backwards; }");
   // 保存のたびにちらつかせない（UI-WRITE-D5）
   expect(css(page)).toContain("\n  [inert] { opacity: .45; transition: opacity 0s .5s; }");
 });

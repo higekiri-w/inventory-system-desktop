@@ -100,6 +100,28 @@ function Kind({ id, on, children }: { id: string; on: boolean; children: string 
     </button>
   );
 }
+/** 一覧の上の右端の、足すボタン */
+function Add() {
+  const n = vendorView.useKey();
+  return (
+    <button
+      type="button"
+      id="vadd"
+      className="go add"
+      onClick={() => {
+        // 足している途中なら、打った字を残して、欄へ戻るだけにする
+        if (!S.vnew) {
+          close();
+          S.vnew = true;
+          vpaint();
+        }
+        focusIn("vpane", "input");
+      }}
+    >
+      {n > 0 && `＋ 新しい${kind()}`}
+    </button>
+  );
+}
 function Heads() {
   const n = vendorView.useKey();
   return (
@@ -107,7 +129,7 @@ function Heads() {
       {n > 0 && (
         <Fragment key={n}>
           <th>{brand ? "メーカー" : "問屋"}</th>
-          <th>{brand ? "いつもの問屋" : "締め日"}</th>
+          <th>{brand ? "問屋" : "締め日"}</th>
           <th className="num">{brand ? "商品" : "メーカー"}</th>
         </Fragment>
       )}
@@ -164,7 +186,7 @@ const New = () => (
       <Btn act="vsave" cls="main">
         足す
       </Btn>
-      <Btn act="vstop" cls="undo">
+      <Btn act="vstop" cls="undo drop">
         やめる
       </Btn>
     </div>
@@ -180,12 +202,12 @@ const Merge = ({ name, to }: { name: string; to: string }) => (
     <H2>{`${name}をまとめる`}</H2>
     {to ? (
       <div className="ask">
-        <strong style={{ fontSize: 22 }}>{`${to}にまとめますか`}</strong>
+        <strong style={{ fontSize: 20 }}>{`${to}にまとめますか`}</strong>
         <p>{`${uses(name)}${got(name)}が${to}に移り、${name}はなくなります。`}</p>
         <Btn act="vjoin" cls="main">
           まとめる
         </Btn>
-        <Btn act="vnojoin" cls="undo">
+        <Btn act="vnojoin" cls="undo drop">
           やめる
         </Btn>
       </div>
@@ -201,7 +223,7 @@ const Merge = ({ name, to }: { name: string; to: string }) => (
             </button>
           ))}
         <p className="bare">
-          <Btn act="vnojoin" cls="undo">
+          <Btn act="vnojoin" cls="undo drop">
             やめる
           </Btn>
         </p>
@@ -210,21 +232,20 @@ const Merge = ({ name, to }: { name: string; to: string }) => (
   </>
 );
 const One = ({ name }: { name: string }) => {
-  const tie = brand
-    ? houseOf(name) || DIRECT
-    : closeOf(houses.find((h) => h.name === name)?.cut ?? null);
+  // メーカーでは、結び先なしが ""
+  const tie = brand ? houseOf(name) : closeOf(houses.find((h) => h.name === name)?.cut ?? null);
   // 選ぶ物に無い締め日も、今の値として並べる
   const ties = brand
-    ? [...houses.map((h) => h.name), DIRECT]
+    ? [...houses.map((h) => h.name), ""]
     : [...new Set([...Object.keys(CLOSE), tie])];
   return (
     <>
       <H2>{name}</H2>
       <div className="ask">
-        <strong style={{ fontSize: 20 }}>{brand ? "いつもの問屋" : "締め日"}</strong>
+        <strong style={{ fontSize: 20 }}>{brand ? "問屋" : "締め日"}</strong>
         {ties.map((n) => (
           <button type="button" data-act="vset" data-name={n} aria-pressed={n === tie} key={n}>
-            {n}
+            {n || DIRECT}
           </button>
         ))}
       </div>
@@ -263,14 +284,11 @@ function Body() {
       )}
       {S.vundo && (
         <p className="bare">
-          <Btn act="vback" cls="undo">
+          <Btn act="vback" cls="undo drop">
             まとめたのを取り消す
           </Btn>
         </p>
       )}
-      <div className="ask">
-        <Btn act="vadd" cls="sub2">{`＋ ${brand ? "メーカー" : "問屋"}を足す`}</Btn>
-      </div>
     </>
   );
 }
@@ -304,7 +322,7 @@ function typed(taken: string, own?: Partner) {
   const n = nameKey($("vpane").querySelector("input")?.value ?? "");
   if (!n) deny("名前を打つ");
   else if (list().some((y) => y !== own && nameKey(y.name) === n)) deny(taken);
-  // 問屋を通さない「直接」と、見分けられなくなる
+  // 「問屋なし」と、見分けられなくなる
   else if (!brand && n === DIRECT) deny("この名前は使えません");
   else return n;
   return undefined;
@@ -393,16 +411,15 @@ function add() {
     },
   );
 }
-/** 結び先か締め日を決める */
+/** 結び先か締め日を決める。結び先なしは "" */
 function set(x: Partner, n: string) {
   const cut = "cut" in x && !(n in CLOSE) ? x.cut : CLOSE[n]; // 選ぶ物に無い今の締め日を押したら、そのまま
-  const house = n === DIRECT ? "" : n;
   write<unknown>(
-    () => ("cut" in x ? askHouseSave(x, { cut }) : askBrandHouse(x, house)),
+    () => ("cut" in x ? askHouseSave(x, { cut }) : askBrandHouse(x, n)),
     () => {
       if ("cut" in x) saveHouse(x, { cut });
-      else saveBrand(x, { house });
-      return [x, `${x.name}を「${n}」にしました。`];
+      else saveBrand(x, { house: n });
+      return [x, `${x.name}を「${n || DIRECT}」にしました。`];
     },
   );
 }
@@ -420,7 +437,6 @@ function press(act: string, name = "") {
   if (act === "vmerge") S.vmerge = "";
   if (act === "vto") S.vmerge = name;
   if (act === "vnojoin") S.vmerge = null;
-  if (act === "vadd") S.vnew = true;
   if (act === "vstop") S.vnew = false;
   vpaint();
   turn(S.vnew ? "input" : "h2");
@@ -471,6 +487,7 @@ export const Vendor = () => (
             問屋
           </Kind>
         </div>
+        <Add />
       </div>
       <div className="sheet">
         <table>

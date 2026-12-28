@@ -13,16 +13,27 @@ let clock = Date.now();
 Date.now = () => (clock += 1000);
 
 const { 欄 } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "kinds.json"), "utf8"));
-/** 数を打つ欄の名 → 入れる値 */
+/** 数と番号を打つ欄の名 → 入れる値 */
 const values = new Map(
-  ["金額", "数", "知らせる数"].flatMap((k) =>
+  ["金額", "数", "知らせる数", "番号"].flatMap((k) =>
     欄[k].部品.map((name) => [name, 欄[k].測る ?? [欄[k].入れる]]),
   ),
 );
 const BAR = 15; // Windows の Chrome の、縦の scroll の幅
-/** BIZ UDPゴシックの太い字の幅（em）。ここに無い字は、いちばん広い 1 で数える */
-const EM = { 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
-const wide = (t) => [...t].reduce((a, c) => a + (EM[c] ?? (/\d/.test(c) ? 0.76 : 1)), 0);
+/** メニューを畳み、文字「小さい」で、一覧がちょうど 1100 を超える所。メーカーと番号の列が出て、ほかの列がいちばん狭い */
+const SHUT = [1366, 768, 417, true];
+const html = fs.readFileSync(process.argv[2], "utf8");
+const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
+const grow = [...css.matchAll(/size-adjust: ([\d.]+)%/g)].map((m) => m[1] / 100);
+assert.ok(grow.length === 2 && grow[0] === grow[1], "Meiryo UI の、ふつうと太字の倍率");
+/** 太い字の幅（em）。d は数字。無い字は、いちばん広い 1 で数える。Meiryo UI と、それが無い PC で出る BIZ UDPゴシック */
+const KANA = { れ: 0.84, の: 0.92, と: 0.71, じ: 0.75, ま: 0.81, っ: 0.7, た: 0.84, に: 0.82 };
+const MORE = { は: 0.9, り: 0.68, せ: 0.85, ん: 0.86 };
+const MEIRYO = { d: 0.677, ".": 0.347, ",": 0.347, "−": 0.833, m: 1.026, ...KANA, ...MORE };
+const BIZ = { d: 0.76, 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
+const em = (face, t) => [...t].reduce((a, c) => a + (face[c] ?? (/\d/.test(c) ? face.d : 1)), 0);
+/** どちらの書体でも入るように、広いほう */
+const wide = (t) => Math.max(em(MEIRYO, t) * grow[0], em(BIZ, t));
 
 const OPS = {
   "*": (a, b) => a * b,
@@ -42,6 +53,7 @@ function solve(css, { win, list, pane, z }) {
     .replace(/@container pane (\([^{]*)\{/g, on(pane))
     .replaceAll("var(--k)", ".75") // 「大きい」は、大きい数字の見出しだけが違う
     .replaceAll("var(--z)", z)
+    .replace(/display: table-(cell|column)/g, "display: block") // happy-dom が知らない値。捨てられて、隠れたままになる
     .replace(/([\d.]+)cqi/g, (_, v) => `${(v * pane) / 100}px`);
   for (let was; was !== s; ) {
     was = s;
@@ -128,9 +140,9 @@ const bad = new Map();
 function look() {
   const main = [...d.querySelectorAll("main")].find((m) => !m.hidden);
   const one = main.matches(".one");
-  for (const [win, , want] of SIZES)
+  for (const [win, , want, shut] of [...SIZES, SHUT])
     for (const z of [1, 0.9]) {
-      const nav = win < 1280 ? 0 : 196;
+      const nav = shut || win < 1280 ? 0 : 196;
       const side = Math.min(want, Math.floor(win / z) - nav - (nav ? 720 : 640));
       const list = win / z - nav - (one ? 0 : side);
       const pane = one ? list : side;
@@ -165,20 +177,31 @@ function look() {
         const t = e.textContent.trim();
         if (!t || !shown(e) || style(e).display === "none" || e.querySelector("input")) continue;
         const last = [...e.querySelectorAll("*")].at(-1) ?? e;
-        // 額は 5 桁、数は 4 桁と小数まで。字だけの升は、折らないと決めた所を見る
-        const number = /^[＋−]?(\d{1,2},\d{3}円|\d{1,3}円|\d{1,4}|\d\d?\.\d\d?)$/.test(t);
+        // 額は 5 桁、数は 4 桁と小数まで。番号は 13 桁で、右の枠の比べる表では折ってよい。字だけの升は、折らないと決めた所を見る
+        const number =
+          /^[＋−]?(\d{1,2},\d{3}円|\d{1,3}円|\d{1,4}|\d\d?\.\d\d?)$/.test(t) ||
+          (/^\d{13}$/.test(t) && !e.closest(".vs"));
         if (!number && (/\d/.test(t) || style(last).whiteSpace !== "nowrap")) continue;
         const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
         see(`${table} の升 ${e.cellIndex + 1}`, t, style(last).fontSize, inner(e));
       }
-      // 結果の表の名。切れ目の無い 7 桁の品番が 1 行に入るか、折れるか。折れれば行が高くなり、額には掛からない
-      for (const e of main.querySelectorAll(".res tbody th")) {
+      // 結果の表の名の、切れ目の無い 7 桁の品番と、大きさの 1 語。1 行に入るか、折れるか。折れれば行が高くなり、となりには掛からない
+      for (const e of main.querySelectorAll(".res tbody th, tbody td:not(.num) .nw")) {
         if (!shown(e)) continue;
         const { overflowWrap, whiteSpace } = style(e);
         const folds = /anywhere|break-word/.test(overflowWrap) && !/nowrap|^pre$/.test(whiteSpace);
-        const t = folds ? "9" : "9999999";
-        see(`${nameOf(e.closest("table"))} の名`, t, style(e).fontSize, inner(e));
+        const [what, long] = e.matches("th") ? ["名", "9999999"] : ["大きさ", e.textContent];
+        const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
+        see(
+          `${table} の${what}`,
+          folds ? "9" : long,
+          style(e).fontSize,
+          inner(e.closest("th, td")),
+        );
       }
+      // 在庫の履歴の日付。となりの時刻に左の余白が無いので、太い字で数えても 2px は空ける
+      for (const e of main.querySelectorAll("#wlist tr td:first-child"))
+        see("#wlist の日付", e.textContent, style(e).fontSize, inner(e) - 2);
       // 毎日とる時刻の、出る言葉の全部。24 は、browser が「▼」に使う幅の見込み
       for (const o of main.querySelectorAll("#utime option")) {
         const e = o.parentElement;
@@ -192,8 +215,6 @@ function look() {
     }
 }
 
-const html = fs.readFileSync(process.argv[2], "utf8");
-const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
 const { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
 const one = (css) => {
   const e = d.querySelector(css);
@@ -223,7 +244,7 @@ see("#blist [data-d] td", `#pane ${act("costedit")}`);
 click(one(`#pane ${act("noedit")}`));
 see(`#pane ${act("slipedit")}`, '#rows [data-k="3"] td', `#pane ${act("change")}`);
 go("sales");
-see('#slist [data-no="1047"] td', `#spane ${act("shop")}`, "#smonth");
+see('#slist [data-no="1047"] td', `#spane ${act("shop")}`, "#sgoods", "#stime", "#smonth");
 go("take");
 see("#tall");
 go("config");
@@ -232,16 +253,24 @@ see("#clist [data-c=low]", `#cpane ${act("cone")}`, `#cpane ${act("con")}`);
 click(one("nav [data-add]"));
 see("#gpane [data-go=regist]");
 click($("rnojan"));
-for (const [id, v] of Object.entries({ rname: "新しい糸", rprice: 500, rcost: 200, rqty: 9999 }))
+const sized = { rname: "新しい布", rsize: "900×600mm", rcolor: "赤" }; // 切れ目の無い長い大きさの、となりに色
+for (const [id, v] of Object.entries({ ...sized, rprice: 500, rcost: 200, rqty: 9999 }))
   put($(id), v);
 $("rdept").value = $("rdept").options[1].value;
 click($("rgo"));
+go("goods");
+assert.match($("list").textContent, /900×600mm赤/);
+look();
 go("hist");
 look();
 // 売価を変えた結果の、「前」と「新しい」
 go("reprice");
 put($("xq"), "ファスナー 20cm 紺");
 see("#xhits button");
+// 今の売価を打つと、状態に「今と同じ」が出る
+put(one("#xlist [data-f=price]"), one("#xlist td:nth-child(4)").textContent.replace(/\D/g, ""));
+assert.match($("xlist").textContent, /今と同じ/);
+look();
 put(one("#xlist [data-f=price]"), 99998);
 click($("xgo"));
 yes($, 1);
@@ -274,8 +303,14 @@ for (const t of [
   "#cal の 1 日",
   "#xdone table.res の升 2",
   "#xdone table.res の名",
+  "#list の大きさ",
+  "#wlist の日付",
   "#utime",
+  "#rjan",
+  "#klist [data-c=jan]",
+  "#list の升 5", // 番号
+  "#slist の升 2", // 商品ごとの番号
 ])
-  assert.ok(did.has(t), `計算していない升: ${t}`);
+  assert.ok(did.has(t), `計算していない所: ${t}`);
 console.log("OK", did.size);
 process.exit(0);

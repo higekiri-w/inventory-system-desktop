@@ -26,7 +26,7 @@ import {
   unmove,
 } from "../data/goods";
 import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
-import { dealer, houseOf } from "../data/regist";
+import { DIRECT, dealer, houseKey, houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import type { Item, Move } from "../data/types";
 import {
@@ -205,7 +205,7 @@ const FIELDS = Object.keys(NARROW) as (keyof typeof NARROW)[];
 const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
 const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
 const orderTo = (i: Item) =>
-  houseOf(i.supplier) || (i.supplier ? `${i.supplier}（直接）` : "仕入れ先なし");
+  houseOf(i.supplier) || (i.supplier ? `${i.supplier}（${DIRECT}）` : "仕入れ先なし");
 /** 在庫なし。範囲で出す商品は、多いほうも 0 のときだけ */
 const soldOut = (i: Item) => (i.range?.[1] ?? have(i)) <= 0;
 function found() {
@@ -225,7 +225,7 @@ export function shown(g = $("ngone").value): Item[] {
   const f = found().filter(
     (i) =>
       goneOk(i, g) &&
-      (!house || dealer(i.supplier) === house) &&
+      (!house || houseKey(i.supplier) === house) &&
       (!maker || plain(i.supplier).includes(plain(maker))) &&
       (!dept || deptName(i) === dept) &&
       (!stock || (stock === "low" ? few(i) : soldOut(i))) &&
@@ -266,7 +266,7 @@ export function narrow(): void {
   const one = (v: string[]) => [...new Set(v)].filter(Boolean);
   const [house, dept] = [$("nhouse").value, $("ndept").value];
   lists = {
-    house: one(all().map((i) => dealer(i.supplier))),
+    house: one(all().map((i) => houseKey(i.supplier))),
     dept: one(all().map(deptName)),
     maker: one(all().map((i) => i.supplier)),
   };
@@ -470,7 +470,7 @@ const nset = (on: boolean) => {
   gpaint();
   focusIn(on ? "npane" : "gpane", "h2");
 };
-/** 探す欄の右の「＋ 商品を登録」 */
+/** 探す欄の右の「＋ 新しい商品」 */
 export function addNew() {
   done = null;
   S.adding = true;
@@ -573,7 +573,7 @@ function Chips() {
         {chips.length > 1 && (
           <button
             type="button"
-            className="undo"
+            className="undo drop"
             data-off="all"
             onClick={() => {
               off(FIELDS);
@@ -814,7 +814,7 @@ const Ways = () =>
             まとめて登録<small>表に打つ、貼り付ける</small>
           </span>
         </button>
-        <button className="link" data-go="file">
+        <button className="link to" data-go="file">
           CSVから取り込む
         </button>
       </div>
@@ -909,10 +909,10 @@ const Cuts = ({ i, s }: { i: Item; s: Split }) => (
         </Cut>
       </Fragment>
     ))}
-    <Btn act="cutedit" cls="undo">
+    <Btn act="cutedit" cls="undo to">
       増える商品を変える
     </Btn>
-    <Btn act="cutstop" cls="undo">
+    <Btn act="cutstop" cls="undo drop">
       やめる
     </Btn>
   </div>
@@ -946,7 +946,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
           {err}
         </div>
       )}
-      <Btn act="stop" cls="undo">
+      <Btn act="stop" cls="undo drop">
         やめる
       </Btn>
     </Ask>
@@ -954,12 +954,12 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
 }
 const Note = ({ i }: { i: Item }) => (
   <div className="ask">
-    <strong style={{ fontSize: 22 }}>備考</strong>
+    <strong style={{ fontSize: 20 }}>備考</strong>
     <Field cls="text" data-note="" first={i.note ?? ""} autoComplete="off" aria-label="備考" />
     <Btn act="noteok" cls="main">
       この備考にする
     </Btn>
-    <Btn act="noteno" cls="undo">
+    <Btn act="noteno" cls="undo drop">
       やめる
     </Btn>
   </div>
@@ -969,7 +969,7 @@ function Low({ i }: { i: Item }) {
   const n = mates(i).length;
   return (
     <div className="ask">
-      <strong style={{ fontSize: 22 }}>在庫がこの数以下で知らせる</strong>
+      <strong style={{ fontSize: 20 }}>在庫がこの数以下で知らせる</strong>
       <Stepper>
         <Field
           cls={useMark(!!bad, "bad")}
@@ -996,7 +996,7 @@ function Low({ i }: { i: Item }) {
         おまかせは、この3か月に売れた{pace(i)}
         {i.unit}から見積もります。
       </p>
-      <Btn act="lowstop" cls="undo">
+      <Btn act="lowstop" cls="undo drop">
         やめる
       </Btn>
     </div>
@@ -1011,7 +1011,7 @@ function Recent({ i }: { i: Item }) {
     <>
       <div className="mv">
         <h3>最近の動き</h3>
-        <button type="button" className="tlink2" data-go="hist" data-name={i.name}>
+        <button type="button" className="tlink2 to" data-go="hist" data-name={i.name}>
           在庫の履歴を見る
         </button>
       </div>
@@ -1037,7 +1037,7 @@ function Facts({ i }: { i: Item }) {
   const v: [string, ReactNode][] = [[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`]];
   if (!i.clash && on("link")) v.push(["レジの売価", regPrice(i)]);
   v.push(["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`]);
-  if (i.once) v.push(["いつもの原価", `${i.once.cost}円`]);
+  if (i.once) v.push(["元の原価", `${i.once.cost}円`]);
   if (!i.gone && !i.sale && on("list")) v.push(["知らせる数", ruleText(i)]);
   if (coming(i)) v.push(["次の入荷", "仕入れの途中"]);
   if (i.supplier) v.push(["問屋", dealer(i.supplier)]);
@@ -1063,7 +1063,7 @@ const Asks = ({ i }: { i: Item }) => (
     )}
     {onceDue(i) && (
       <Ask title="原価を戻しますか">
-        <Btn act="oncego" cls="main">{`いつもの${i.once?.cost}円に戻す`}</Btn>
+        <Btn act="oncego" cls="main">{`元の${i.once?.cost}円に戻す`}</Btn>
         <Btn act="oncekeep" cls="sub2">{`${i.cost}円のままにする`}</Btn>
       </Ask>
     )}
@@ -1075,7 +1075,7 @@ const Asks = ({ i }: { i: Item }) => (
     )}
     {S.back?.item === i && (
       <p className="ask bare">
-        <Btn act="back" cls="undo">
+        <Btn act="back" cls="undo drop">
           今の変更を取り消す
         </Btn>
       </p>
@@ -1481,7 +1481,9 @@ function Names({ id, label, of }: { id: string; label: string; of: "house" | "de
     <Sel id={id} label={label}>
       {lists && <option value="">すべて</option>}
       {lists?.[of].map((n) => (
-        <option key={n}>{n}</option>
+        <option key={n} value={n}>
+          {of === "dept" ? n : n === "-" ? DIRECT : n.slice(1)}
+        </option>
       ))}
     </Sel>
   );
@@ -1545,7 +1547,7 @@ export const Goods = () => (
           when={(at) => at.go === "goods" && !S.adding && on("regist")}
           onClick={addNew}
         >
-          ＋ 商品を登録
+          ＋ 新しい商品
         </Add>
         <Chips />
       </div>

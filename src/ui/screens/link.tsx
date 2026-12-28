@@ -157,7 +157,7 @@ function One({ y }: { y: Row | undefined }) {
               ホームへ
             </Btn>
           )}
-          <Btn act="lundo" cls="undo">
+          <Btn act="lundo" cls="undo drop">
             取り消す
           </Btn>
         </div>

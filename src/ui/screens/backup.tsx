@@ -367,10 +367,10 @@ const Step = ({ b }: { b: Bak }) => {
           ? "この後に入れた物は、全部消えます。今の内容は、戻す前に自動で残します。"
           : "このまま戻すと、今の内容は取り返せません。"}
       </p>
-      <Btn act={step === "ask" ? "urun" : "ugone"}>
+      <Btn act={step === "ask" ? "urun" : "ugone"} cls={step === "ask" ? "" : "drop"}>
         {step === "ask" ? `${when(b.at)}に戻す` : "残さずに戻す"}
       </Btn>
-      <Btn act="ustop" cls="undo">
+      <Btn act="ustop" cls="undo drop">
         やめる
       </Btn>
     </>

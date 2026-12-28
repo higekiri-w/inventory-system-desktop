@@ -353,7 +353,7 @@
       "#ipane [data-act=inext]",
       "#tpane [data-act=tpaper]",
       "#vpane [data-act=vmerge]",
-      "#vpane [data-act=vadd]",
+      "#vadd",
       "#vpane [data-act=vto]",
       "#clist [data-c=size]",
       "#clist [data-c=low]",
