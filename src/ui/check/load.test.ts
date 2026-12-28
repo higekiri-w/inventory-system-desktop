@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // 店の版を、裏側の返事だけを偽の物にして開く（D-200）
+import fs from "node:fs";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProductSearchQuery, ProductWithRelations } from "../../lib/bindings";
@@ -188,6 +189,7 @@ it.each([
     await open(".ng");
     expect(state.waiting).toBe("開いています wait");
     expect($("bootbox").className).toBe("");
+    expect(document.querySelector("main")?.id).toBe("boot"); // 窓の真ん中に出す印（D-220 の 6）
     expect(text(document.body)).toBe(`データを読めませんでした${why}もう一度読む`);
     state.fail = 0;
     state.waiting = "";
@@ -745,7 +747,13 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     ["WBR", "", ""],
     ["SPAN", "nw", "120.75m"],
   ]);
-  // 字の幅（em）は、控えの BIZ UDPゴシックと、Meiryo UI の太字の 106%。空きと字の大きさは next.css の td.stock・.u・td.num・.word
+  // 字の幅（em）は、控えの BIZ UDPゴシックと、Meiryo UI の太字の 106%。空きと字の大きさは next.css から読む
+  const css = fs.readFileSync("src/ui/next.css", "utf8");
+  const px = (re: RegExp) => Number(re.exec(css)?.[1]);
+  const body = px(/\n {4}font: (\d+)px/);
+  const size = px(/td\.stock \{ font-size: (\d+)px/);
+  const [gap, small] = [px(/\.u \{ margin-left: (\d+)px/), px(/\.u \{ [^}]*font-size: (\d+)px/)];
+  const side = px(/td\.num, thead \.num \{ padding-right: (\d+)px/);
   const BIZ: { [c: string]: number | undefined; d: number } = {
     d: 0.76,
     ".": 0.33,
@@ -758,7 +766,7 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     const [, n, unit] = /^([\d.]+〜?)(.*)$/.exec(t) ?? [];
     const all = [BIZ, MEIRYO].map((EM) => {
       const em = (v: string) => Array.from(v, (c) => EM[c] ?? EM.d).reduce((a, b) => a + b, 0);
-      return em(n) * 22 + (unit ? 3 + em(unit) * 15 : 0) + 10;
+      return em(n) * size + (unit ? gap + em(unit) * small : 0) + side;
     });
     return Math.max(...all);
   };
@@ -766,15 +774,17 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
   const [stock, state] = [-3, -1].map((k) => parseFloat(cols.at(k)?.style.width ?? ""));
   for (const t of [text(cells[0]), text(parts[0]), text(parts[2]), text(cells[2])])
     expect(stock).toBeGreaterThan(wide(t));
-  expect(state).toBeGreaterThan(24 + 3.87 * 18); // 太い「在庫なし」
+  expect(state).toBeGreaterThan(px(/\n {2}\.word \{ padding-left: (\d+)px/) + 3.87 * body); // 太い「在庫なし」
   expect(state).toBeGreaterThan(24 - 10 + (1.34 + 3.83) * 16 + 10); // 太い「✓ 」と、枠と余白の在る「取り消す」
-  // 残りは全部、3 列に渡る品名へ。1280 の窓（一覧は 679px、売価は 80px）でも、350px は残す
+  // 残りは全部、3 列に渡る品名へ。いちばん狭い一覧（640、D-208 の 3）でも、品名の場所がいちばん広い。15 は縦の scroll
   expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
     "3",
     "",
     "",
   ]);
-  expect(679 - 80 - stock - state).toBeGreaterThan(350);
+  const price = px(/col\.g4 \{ width: (\d+)px/);
+  const pad = 2 * px(/719\.98px\) \{\n {4}\.sheet \{ padding: 0 (\d+)px/);
+  expect(640 - pad - 15 - price - stock - state).toBeGreaterThan(Math.max(price, stock, state));
 });
 
 it("REQ-103: 1 商品も無い店でも開く", async () => {

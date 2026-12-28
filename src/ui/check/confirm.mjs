@@ -343,6 +343,9 @@ const SCENES = {
     click($("go"));
     left(1);
     assert.match(text("cyr"), /11月30日まで/);
+    // 1 行を取るのは答えの文だけで、「はい・いいえ」は問いと並ぶ（D-220 の 5）
+    const whole = [...$("cyr").children].map((e) => /100%/.test(w.getComputedStyle(e).flex));
+    eq(whole, [false, false, true]);
     say("year", "yes");
     assert.match(text("cyr"), /11月までの分なので、年内払いです。年末の棚卸しの金額に入れます。$/);
     say("year", "no");

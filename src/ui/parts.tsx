@@ -353,7 +353,7 @@ export const Stepper = ({ children }: { children: ReactNode }) => (
     </button>
   </span>
 );
-/** 大きさは言葉の切れ目でだけ折る */
+/** 大きさは言葉の切れ目で折る。列に入り切らない 1 語だけは、語の途中で折る */
 export const Words = ({ t }: { t?: string }) =>
   (t ?? "").split(" ").map((x, k) => (
     <Fragment key={k}>

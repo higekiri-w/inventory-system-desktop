@@ -274,8 +274,6 @@ export const commands = {
 	resetOffsiteState: () => typedError<OffsiteCheckResult, CmdError>(__TAURI_INVOKE("reset_offsite_state")),
 	// PC の外の控えをやめる。DB を使わない（§43.8.7）
 	stopOffsiteBackup: () => typedError<null, CmdError>(__TAURI_INVOKE("stop_offsite_backup")),
-	// 保存先に選ぼうとする folder を確かめる。DB を使わず、保存しない（§43.8.8）
-	checkBackupDirChoice: (request: BackupDirChoiceRequest) => typedError<null, CmdError>(__TAURI_INVOKE("check_backup_dir_choice", { request })),
 	// バックアップから復元する（§43.9）
 	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
 	// 貼られた鍵を確かめ、つなげる店舗を返す。何も保存しない
@@ -332,11 +330,6 @@ export type AutoBackupFailure = {
 	since: string,
 	// 最後の失敗の、画面に出せる文
 	message: string,
-};
-
-// §43.8.8
-export type BackupDirChoiceRequest = {
-	selected_path: string,
 };
 
 /**
@@ -890,7 +883,7 @@ export type OffsiteBackupStatus = {
 export type OffsiteCheckResult = { kind: "not_prepared" } | { kind: "no_local_backup" } | { kind: "medium_missing" } | { kind: "up_to_date" } | { kind: "copied"; file_name: string; labels: string[] };
 
 // 最後の確認の失敗の種類（wire は snake_case）
-export type OffsiteFailureKind = "register_sd" | "not_removable" | "storage_full" | "verify_mismatch" | "io" | "state_unreadable" | "source_unverified" | "backup_dir_is_medium_folder";
+export type OffsiteFailureKind = "not_removable" | "storage_full" | "verify_mismatch" | "io" | "state_unreadable" | "source_unverified" | "backup_dir_is_medium_folder";
 
 // 用意した媒体の見え方（§71.11.2）
 export type OffsiteMediumView = {
