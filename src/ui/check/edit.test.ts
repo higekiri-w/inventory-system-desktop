@@ -1100,6 +1100,16 @@ it("UI-READ-D7: 丸付きの数字を含む品名は、番号とみなさない�
     retype($("q"), "");
   }
 });
+it("UI-READ-D7: 数字で終わらない字は、番号とみなさない。品名の始まりを打っても、別の商品に決まらない", async () => {
+  set("K-5", { name: "49012347-白" });
+  set("K-6", { jan_code: "49012347" });
+  await open();
+  for (const v of ["49012347-", "49012347"]) {
+    retype($("q"), v);
+    $("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect([v, head()]).toEqual([v, v.endsWith("-") ? "49012347-白" : "紐6"]);
+  }
+});
 it("UI-WRITE-D1: 絞り込みの「閉じる」を続けて押しても、2 回目は、現れた面のボタンに当たらない", async () => {
   await open();
   pick(1);

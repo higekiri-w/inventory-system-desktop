@@ -570,6 +570,18 @@ const SCENES = {
     eq(missed(), "足せなかった番号: 29000000000、4999999999999、2900000000014");
     eq([$("bq").selectionStart, $("bq").selectionEnd], [0, 13]);
     assert.match(text("pane"), /^廃番の商品です/);
+    // 丸付きの数字は、番号と読まない。空白とハイフンは外して読む
+    scan("②900000000002");
+    eq([$("rows").children.length, qty(1).value], [n, "5"]);
+    assert.match(text("pane"), /^店にない商品です②900000000002/);
+    scan("2900000000002-");
+    assert.match(text("pane"), /^店にない商品です2900000000002-/);
+    scan("29-0000000 0002");
+    eq(qty(1).value, "6");
+    // 行の名を押しても、欄を押しても、中の数を全部選ぶ
+    click($("rows").children[1].firstElementChild);
+    eq([d.activeElement === qty(1), qty(1).selectionStart, qty(1).selectionEnd], [true, 0, 1]);
+    put(qty(1), 5);
     put(qty(2), 9999);
     scan("2900000000003"); // これ以上は足せない
     eq([qty(2).value, word(2)], ["9999", "数が大きすぎる"]);

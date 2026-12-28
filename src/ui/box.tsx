@@ -98,8 +98,12 @@ import {
   dlgopen,
   focusIn,
   have,
+  into,
   neg,
+  noOf,
+  pickAll,
   plain,
+  seek,
   sign,
   soon,
   stock,
@@ -199,13 +203,11 @@ export const dnow = (d: Delivery) =>
         : `残りは${waits(d).length}つです。`;
 // 足す商品の候補。押したときも同じ一覧から、押した所の商品を選ぶ。名前と番号は、2 つの商品で同じことがある
 const bmatch = (t: string) => {
-  const words: string[] = plain(t).split(/\s+/).filter(Boolean);
-  return items().filter(
-    (i) => !i.gone && words.every((x) => plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x)),
-  );
+  const has = seek(t);
+  return items().filter((i) => !i.gone && has(`${i.name} ${i.code ?? ""}`, i.no));
 };
 const gmatch = (t: string) =>
-  items().find((i) => i.gone && (i.no === digits(t) || plain(i.name).includes(plain(t))));
+  items().find((i) => i.gone && (i.no === noOf(t) || plain(i.name).includes(plain(t))));
 /** 番号の全部が合う商品。登録しかけの商品も、この仕入れの分は見る。番号でなければ undefined（UI-RCV-D3） */
 const exact = (t: string) =>
   same(t, [
@@ -216,11 +218,10 @@ const exact = (t: string) =>
   ]);
 /** 打った字に合う、足せる商品と、廃番の商品 */
 const hits = (t: string) => {
-  const v = exact(asNo(t));
+  const v = exact(noOf(t));
   const f = v?.filter((i) => !i.gone) ?? bmatch(t);
   return { f, gone: f.length ? undefined : v ? v.at(0) : gmatch(t) };
 };
-const asNo = (t: string) => t.normalize("NFKC").trim();
 /** 選び直す行の候補。読んだ番号に合う商品か、数え方が替わった商品そのもの */
 const again = (l: Line) =>
   l.auto?.length ? [...new Set(l.auto.flatMap((n) => hits(n).f))] : l.i.gone ? [] : [l.i];
@@ -259,6 +260,7 @@ const PriceBox = ({ l }: { l: Line }) => (
   <Entry box="price" label unit=" 円">
     {(c) => (
       <input
+        {...pickAll}
         data-price=""
         className={c}
         inputMode="numeric"
@@ -280,6 +282,7 @@ function Asks({ l }: { l: Line }) {
         <Entry box="slip">
           {(c) => (
             <input
+              {...pickAll}
               data-slip=""
               data-u={u}
               className={c}
@@ -303,6 +306,7 @@ function Asks({ l }: { l: Line }) {
         <Entry box="cost" label unit=" 円">
           {(c) => (
             <input
+              {...pickAll}
               data-cost=""
               className={c}
               inputMode="decimal"
@@ -658,6 +662,7 @@ function keep() {
       edit = "";
       brows();
       paint();
+      turned = Date.now();
       crumbs();
     }),
   );
@@ -708,7 +713,7 @@ function paneClick(e: MouseEvent) {
   }
   if (act === "addhit") {
     const q = hitsFor ?? "";
-    const no = asNo(q);
+    const no = noOf(q);
     // 番号の全部が合う候補なら、番号を読んだ時と同じに 1 つ足す。手で選んだので、番号は行に残さない
     $("bq").focus();
     addLine(hits(q).f[Number(t.dataset.k)], !!exact(no), no, "");
@@ -717,8 +722,8 @@ function paneClick(e: MouseEvent) {
   if (act === "toreg") {
     const q = hitsFor ?? "";
     hitsFor = null;
-    if (/^[0-9０-９]+$/.test(q)) kadd(dv(), digits(q));
-    else kadd(dv(), "", q);
+    const no = noOf(q);
+    kadd(dv(), no, no ? "" : q);
     return;
   }
   const l = dv().lines[cur()];
@@ -750,7 +755,7 @@ function paneClick(e: MouseEvent) {
     keep();
     brows();
     paint();
-    qty(cur())?.focus();
+    into(qty(cur()));
     return;
   } else if (act === "drop") {
     dropLine(dv(), cur());
@@ -815,6 +820,7 @@ function Arrived({ l }: { l: Line }) {
   const [name] = useState(l.i.name);
   return (
     <Field
+      {...pickAll}
       cls={useMark(l.arrived === null, "blank")}
       inputMode="numeric"
       autoComplete="off"
@@ -884,7 +890,12 @@ function rowFocus(e: FocusEvent) {
 }
 function rowClick(e: MouseEvent) {
   const tr = at(e);
-  if (select(Number(tr.dataset.k))) tr.querySelector("input")?.focus();
+  const k = Number(tr.dataset.k);
+  const box = tr.querySelector("input");
+  // 押したのが欄そのものなら pickAll に任せる。読めない字は、打ちかけのまま直せるようにする
+  if (!select(k) || box === document.activeElement) return;
+  if (dv().lines[k].typed === undefined) into(box);
+  else box?.focus();
 }
 function rowInput(e: ReactInputEvent) {
   const k = Number(at(e).dataset.k);
@@ -1000,15 +1011,12 @@ function addLine(i: Item, scan: boolean, no = "", auto = no) {
   const row = $("rows").children[k];
   if ("scrollIntoView" in row) row.scrollIntoView({ block: "nearest" });
   if (scan) $("bq").focus();
-  else {
-    qty(k)?.focus();
-    qty(k)?.select();
-  }
+  else into(qty(k));
 }
 function find(e: ReactInputEvent<HTMLInputElement>) {
   if (!shutCost()) return;
   const t = e.currentTarget.value.trim();
-  hitsFor = t && !/^[0-9０-９]+$/.test(t) ? t : null;
+  hitsFor = t && !noOf(t) ? t : null;
   edit = "";
   paint();
 }
@@ -1017,14 +1025,13 @@ function findKey(e: KeyboardEvent<HTMLInputElement>) {
   e.preventDefault();
   const t = e.currentTarget.value.trim();
   if (!t || !shutCost()) return;
-  const no = asNo(t);
-  const num = /^\d+$/.test(no);
+  const no = noOf(t);
   const { f } = hits(t);
   // 番号は、全部が合う 1 商品だけに足す。名前は、1 つに決まれば足す
-  if (f.length === 1 && exact(no)) addLine(f[0], true, num ? no : "");
-  else if (f.length === 1 && !num) addLine(f[0], false);
+  if (f.length === 1 && exact(no)) addLine(f[0], true, no);
+  else if (f.length === 1 && !no) addLine(f[0], false);
   else {
-    if (num) miss(no);
+    if (no) miss(no);
     hitsFor = t;
     paint();
     $("bq").select(); // 次に読む番号で置き換わる

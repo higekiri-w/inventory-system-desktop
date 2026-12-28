@@ -869,12 +869,11 @@ const stock = i => { const [a, b] = inOut(i); return b === null ? cap("入荷前
 const table = (heads, rows) => heads.length > 3 ? `<table class="res tall"><thead><tr>${heads.slice(1).map(h => `<th>${h}</th>`).join("")}</tr></thead>${rows.map(([n, ...v]) => `<tbody><tr><th scope="rowgroup" colspan="${v.length}">${n}</th></tr><tr>${v.map(x => `<td>${x}</td>`).join("")}</tr></tbody>`).join("")}</table>` : `<table class="res"><colgroup><col>${heads.slice(1).map(() => `<col class="r2">`).join("")}</colgroup><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(([n, ...v]) => `<tr><th scope="row">${n}</th>${v.length < heads.length - 1 ? `<td colspan="${heads.length - 1}">${v[0]}</td>` : v.map(x => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
 // 足す商品を探す。番号が合えば1つ足し、名前なら候補を右に出して選んでもらう。
-const bmatch = t => { const words = plain(t).split(/\s+/).filter(Boolean); return all().filter(i => !i.gone && words.every(x => plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x))); };
-const asNo = t => t.normalize("NFKC").trim();
+const bmatch = t => { const has = seek(t); return all().filter(i => !i.gone && has(`${i.name} ${i.code ?? ""}`, i.no)); };
 // 番号の全部が合う商品。登録しかけの商品も、この仕入れの分は見る。番号でなければ undefined
 const exact = no => { const hit = [...all(), ...dv.lines.map(l => l.i).filter(i => i.draft)].filter(i => no && i.no === no); if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined; const live = hit.filter(i => !i.gone); return live.length ? live : hit; };
-const hitsOf = t => { const v = exact(asNo(t)), f = v?.filter(i => !i.gone) ?? bmatch(t); return { f, gone: f.length ? undefined : v ? v[0] : gmatch(t) }; };
-const gmatch = t => all().find(i => i.gone && (i.no === digits(t) || plain(i.name).includes(plain(t))));
+const hitsOf = t => { const v = exact(noOf(t)), f = v?.filter(i => !i.gone) ?? bmatch(t); return { f, gone: f.length ? undefined : v ? v[0] : gmatch(t) }; };
+const gmatch = t => all().find(i => i.gone && (i.no === noOf(t) || plain(i.name).includes(plain(t))));
 const bigOf = l => { const [a, b] = inOut(l); return b === null ? cap("入荷前", a) : `${cap("入荷前", a, "from")}<span class="ar" aria-hidden="true">→</span>${cap("入荷後", b)}`; };
 // 確認の窓で答えると変わる「入荷後」だけを描き直す。打ちかけの欄は作り直さない
 const stocks = () => { dv.lines.forEach((l, k) => { const tr = $("rows").children[k]; if (tr) tr.querySelector(".stock").textContent = `${inOut(l)[1] ?? "—"}`; }); const big = $("pane").querySelector(".big"); if (big) big.innerHTML = bigOf(dv.lines[cur]); };
@@ -1002,11 +1001,10 @@ function write(i, at, put, text, undo) {  // undo が在れば、直した所に
 }
 const setGone = i => { const gone = !i.gone, to = (v, undo) => write(i, "gone", () => { i.gone = v; }, () => i.gone ? `${i.name}を廃番にしました。` : `${i.name}の廃番をやめました。`, undo); to(gone, () => to(!gone)); };
 
-// 打った字の全部が番号の形なら、その番号。plain を通すと、丸付きの数字も番号になるので、打った字のまま見る
-const typedNo = () => /^\d+$/.exec(half($("q").value).replace(/[\s-]/g, ""))?.[0];
+const typedNo = () => noOf($("q").value);
 function found() {
-  const words = $("q").value.split(/\s+/), no = typedNo();
-  return all().filter(i => no && i.no === no || words.every(x => plain(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`).includes(plain(x)) || i.no.includes(half(x))))
+  const has = seek($("q").value), no = typedNo();
+  return all().filter(i => no && i.no === no || has(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`, i.no))
     .sort((a, b) => a.group.localeCompare(b.group, "ja", { numeric: true }) || (a.size ?? "").localeCompare(b.size ?? "", "ja", { numeric: true }) || (a.color ?? "").localeCompare(b.color ?? "", "ja", { numeric: true }));
 }
 const jobs = {
@@ -1193,9 +1191,9 @@ $("gpane").addEventListener("input", e => {
 $("gpane").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); if ("cut" in e.target.dataset) { (splitOk() ? $("ggo") : [...$("gpane").querySelectorAll("[data-cut]")].find(b => !b.value) ?? e.target).focus(); return; } if ("note" in e.target.dataset) { gpaneFocus("noteok"); return; } if ("lown" in e.target.dataset) { $("gpane").querySelector("[data-act=lowone]").focus(); return; } if (ready()) $("ggo").focus(); else if (job.v === null && !e.target.value.trim()) err(e.target, "数を打つ"); } });
 // 数の欄に入ったら、中の数を全部選ぶ（shared.ts の pickAll と同じ）
 let entered = null;  // 欄に入った時の字。1 度押したら null
-const isNum = b => b.matches("[data-job], [data-cut], [data-lown]");
-$("gpane").addEventListener("focusin", e => { const b = e.target; if (!isNum(b)) return; entered = b.value; if (b.value === b.defaultValue) b.select(); });
-$("gpane").addEventListener("click", e => { const b = e.target; if (!isNum(b)) return; if (b.value === entered) b.select(); entered = null; });
+const isNum = b => b.matches?.("#gpane :is([data-job], [data-cut], [data-lown]), #rows input, #pane input");
+document.addEventListener("focusin", e => { const b = e.target; if (!isNum(b)) return; entered = b.value; if (b.value === b.defaultValue) b.select(); });
+document.addEventListener("click", e => { const b = e.target; if (!isNum(b)) return; if (b.value === entered) b.select(); entered = null; }, true);
 $("gpane").addEventListener("click", e => {
   if (soon(e, turnedAt)) return;
   const { un, act } = e.target.dataset;
@@ -2521,6 +2519,11 @@ document.addEventListener("keydown", e => { if (e.target.closest?.(".step") && e
 // 数の欄の字を読む（shared.ts の amount と同じ）
 const R2 = x => Math.round(x * 100) / 100;
 const half = v => v.replace(/[０-９．－]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));  // 丸付きの数字などは替えない
+const noOf = v => { const t = half(v).trim(); return /^\d([\d\s-]*\d)?$/.test(t) ? t.replace(/[\s-]/g, "") : ""; };  // 探す欄に打った番号。数字で始まり数字で終わる時だけ
+// 探す字の全部の語が、名など（text）か番号（nos）に入っているか。番号と比べる語は、丸付きの数字を読み替えない
+const seek = v => { const words = v.split(/\s+/); return (text, nos) => words.every(x => plain(text).includes(plain(x)) || nos.includes(half(x))); };
+// 数の欄へ code で移り、中の字を全部選ぶ
+const into = b => { b.focus(); b.select(); };
 // 単位「原価」は、小数 2 桁までの円
 const amount = (v, u, max) => {
   const t = half(v.trim()), m = u === "m" || u === "原価", [, a, b = ""] = (m ? /^(\d+)(?:\.(\d{1,2}))?$/ : /^(\d+)$/).exec(t) ?? [];
@@ -2564,14 +2567,14 @@ function addLine(i, scan, no) {
     if (l.typed !== undefined || why) { miss(no); select(k); if (why) paint(k); $("bq").select(); return; }  // 読めない数か、これ以上足せない数の行には足さない
     l.arrived = n; l.choice = null; l.settled = false; qty(k).value = l.arrived; }
   unread = unread.filter(x => x !== i.no && x !== no); $("bq").value = ""; select(k); $("rows").children[k].scrollIntoView?.({ block: "nearest" });
-  if (scan) $("bq").focus(); else { qty(k).focus(); qty(k).select(); }
+  if (scan) $("bq").focus(); else into(qty(k));
 }
-$("bq").addEventListener("input", e => { if (!shutCost()) return; const t = e.target.value.trim(); hitsFor = t && !/^[0-9０-９]+$/.test(t) ? t : null; edit = ""; paint(); });
+$("bq").addEventListener("input", e => { if (!shutCost()) return; const t = e.target.value.trim(); hitsFor = t && !noOf(t) ? t : null; edit = ""; paint(); });
 $("bq").addEventListener("keydown", e => {
   if (e.key !== "Enter" || e.isComposing) return;
   e.preventDefault(); const t = e.target.value.trim(); if (!t || !shutCost()) return;
-  const no = asNo(t), num = /^\d+$/.test(no), { f } = hitsOf(t);  // 番号は、全部が合う 1 商品だけに足す。名前は、1 つに決まれば足す
-  if (f.length === 1 && exact(no)) addLine(f[0], true, no); else if (f.length === 1 && !num) addLine(f[0], false); else { if (num) miss(no); hitsFor = t; paint(); $("bq").select(); }
+  const no = noOf(t), { f } = hitsOf(t);  // 番号は、全部が合う 1 商品だけに足す。名前は、1 つに決まれば足す
+  if (f.length === 1 && exact(no)) addLine(f[0], true, no); else if (f.length === 1 && !no) addLine(f[0], false); else { if (no) miss(no); hitsFor = t; paint(); $("bq").select(); }
 });
 $("bnew").addEventListener("click", () => kadd(dv));
 let bgone = null;  // 最後に消した仕入れと、その場所。次の 1 件を消すまで、画面を移っても残る
@@ -2591,7 +2594,7 @@ $("dstop").addEventListener("click", () => dlgopen("dlg", false));
 $("dlist").addEventListener("click", e => { if (e.target.dataset.new) { dlgopen("dlg", false); goTo(NAV("vendor"), "in"); $("vh").click(); $("vadd").click(); return; } const n = e.target.dataset.house; if (!n) return; dlgopen("dlg", false); openBox({ house: n, day: "12月22日", lines: [] }); });
 $("blist").addEventListener("click", e => { const k = e.target.closest("tr")?.dataset.d; if (k) openBox(deliveries[+k]); });
 $("rows").addEventListener("focusin", e => { const k = +e.target.closest("tr").dataset.k; if (k !== cur || result || hitsFor !== null || edit === "cost") select(k); });
-$("rows").addEventListener("click", e => { const tr = e.target.closest("tr"); if (tr && select(+tr.dataset.k)) tr.querySelector("input").focus(); });
+$("rows").addEventListener("click", e => { const tr = e.target.closest("tr"); if (!tr || !select(+tr.dataset.k)) return; const b = tr.querySelector("input"); if (b === document.activeElement) return; dv.lines[+tr.dataset.k].typed === undefined ? into(b) : b.focus(); });
 $("rows").addEventListener("input", e => {
   const k = +e.target.closest("tr").dataset.k, l = dv.lines[k]; if (dv.old) return;
   const { n, why } = amount(e.target.value, l.i.unit, 9999); l.arrived = why ? null : n; l.typed = why ? e.target.value : undefined; l.choice = null; l.settled = false;
@@ -2606,8 +2609,8 @@ $("pane").addEventListener("click", e => {
   const act = e.target.dataset.act; if (soon(e, bturned) || !act) return; bturned = Date.now();
   if (act === "unrecv") { unrecv(); result = null; last = ""; paint(); $("go").focus(); return; }
   if (act === "ungone") { const i = hitsOf(hitsFor).gone; i.gone = false; addLine(i, false); return; }
-  if (act === "addhit") { const no = asNo(hitsFor); $("bq").focus(); addLine(hitsOf(hitsFor).f[e.target.dataset.k], !!exact(no), no); return; }  // 番号の全部が合う候補なら、番号を読んだ時と同じに 1 つ足す
-  if (act === "toreg") { const t = hitsFor; hitsFor = null; /^[0-9０-９]+$/.test(t) ? kadd(dv, digits(t)) : kadd(dv, "", t); return; }
+  if (act === "addhit") { const no = noOf(hitsFor); $("bq").focus(); addLine(hitsOf(hitsFor).f[e.target.dataset.k], !!exact(no), no); return; }  // 番号の全部が合う候補なら、番号を読んだ時と同じに 1 つ足す
+  if (act === "toreg") { const t = hitsFor, no = noOf(t); hitsFor = null; kadd(dv, no, no ? "" : t); return; }
   const l = dv.lines[cur], box = k => $("pane").querySelector(`[data-${k}]`);
   if (act === "slipedit") edit = "slip"; else if (act === "costedit") edit = "cost"; else if (act === "noedit") edit = "";
   else if (act === "slipok") {

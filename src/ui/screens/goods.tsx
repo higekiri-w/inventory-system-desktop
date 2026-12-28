@@ -70,7 +70,7 @@ import {
   digits,
   flash,
   focusIn,
-  half,
+  noOf,
   have,
   inst,
   plain,
@@ -79,6 +79,7 @@ import {
   stock,
   yenOr,
   pickAll,
+  seek,
   typedIn,
 } from "../shared";
 import { S, on, type State } from "../state";
@@ -252,28 +253,20 @@ const NARROW = {
 };
 const FIELDS = Object.keys(NARROW) as (keyof typeof NARROW)[];
 const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
-/** 打った字の全部が番号の形なら、その番号。plain を通すと、丸付きの数字も番号になるので、打った字のまま見る */
-const typedNo = () => /^\d+$/.exec(half($("q").value).replace(/[\s-]/g, ""))?.[0];
-const hasNo = (i: Item, no?: string) => !!no && (i.no === no || i.inst === no);
+const typedNo = () => noOf($("q").value);
+const hasNo = (i: Item, no: string) => !!no && (i.no === no || i.inst === no);
 const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
 const orderTo = (i: Item) =>
   houseOf(i.supplier) || (i.supplier ? `${i.supplier}（${DIRECT}）` : "仕入れ先なし");
 /** 在庫なし。範囲で出す商品は、多いほうも 0 のときだけ */
 const soldOut = (i: Item) => (i.range?.[1] ?? have(i)) <= 0;
 function found() {
-  const words = $("q")
-    .value.split(/\s+/)
-    .map((x) => ({ word: plain(x), part: half(x) }));
+  const has = seek($("q").value);
   const no = typedNo();
   return all()
     .filter(
       (i) =>
-        hasNo(i, no) ||
-        words.every(
-          ({ word, part }) =>
-            plain(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`).includes(word) ||
-            `${i.no} ${i.inst ?? ""}`.includes(part),
-        ),
+        hasNo(i, no) || has(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`, `${i.no} ${i.inst ?? ""}`),
     )
     .sort((a, b) => byText(a.group, b.group) || byText(a.size, b.size) || byText(a.color, b.color));
 }
@@ -499,7 +492,7 @@ export const choose = (i: Item, keep = false): void => {
 /** 選んでいない印。S.pick の型には出していない */
 const none = undefined as unknown as Item;
 /** 番号 no と全部が同じ商品（UI-READ-D7 の 1）。初めは、探す欄に打った番号を、絞り込みに関わらず店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
-export function same(no = typedNo() ?? "", list = all()) {
+export function same(no = typedNo(), list = all()) {
   const hit = list.filter((i) => hasNo(i, no));
   if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined;
   const live = hit.filter((i) => !i.gone);

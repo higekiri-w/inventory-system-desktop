@@ -24,6 +24,18 @@ export function digits(v: string) {
 /** 全角の数字と「．」「－」だけを半角にする。丸付きの数字などは替えない。別の数になるため */
 export const half = (v: string) =>
   v.replace(/[０-９．－]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+/** 探す欄に打った番号（UI-READ-D7 の 1）。数字で始まり数字で終わり、間も数字・空白・ハイフンだけの時に、数字だけを返す。違えば ""。
+ *  plain を通すと「④9012347」が、終わりのハイフンを捨てると「49012347-」が、別の商品の番号 49012347 になる */
+export const noOf = (v: string) => {
+  const t = half(v).trim();
+  return /^\d([\d\s-]*\d)?$/.test(t) ? t.replace(/[\s-]/g, "") : "";
+};
+/** 探す字の全部の語が、名など（text）か番号（nos）に入っているかを見る。番号と比べる語は、丸付きの数字を読み替えない */
+export const seek = (v: string) => {
+  const words = v.split(/\s+/).map((x) => ({ word: plain(x), part: half(x) }));
+  return (text: string, nos: string) =>
+    words.every(({ word, part }) => plain(text).includes(word) || nos.includes(part));
+};
 /** 数の欄の字を読む（SPEC-UNIT-D3、UI-WRITE-D7）。n は画面の数、whole は裏側へ送る整数（m は cm、単位「原価」は 1/100円）、why は受けない訳。空なら n だけが無い。max を渡せば、それを越える数と、読んだ番号とみなす 8 桁から上（頭が 0 でも）を断る */
 export function amount(v: string, unit?: string, max?: number) {
   const t = half(v.trim());
@@ -57,6 +69,12 @@ export const pickAll = {
     if (box.value === entered) box.select();
     entered = null;
   },
+};
+/** 数の欄へ code で移り、中の字を全部選ぶ。書いた後も作り直さない一覧の欄は、作った時の字と違うので、pickAll だけでは選ばれない */
+export const into = (box?: HTMLInputElement | null) => {
+  box?.focus();
+  box?.select();
+  return !!box;
 };
 /** 店の在庫 */
 export function have(i: Item) {
