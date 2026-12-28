@@ -199,7 +199,7 @@ function One({ e }: { e: Happened }) {
           この商品を見る
         </Btn>
         {own && (
-          <Btn act="wcancel" cls="undo">
+          <Btn act="wcancel" cls="undo drop">
             この記録を取り消す
           </Btn>
         )}
