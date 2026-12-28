@@ -587,7 +587,11 @@ fn test_square_sales_req401_translates_every_field() {
                 json!({ "quantity_unit": unit(json!({ "custom_unit": { "name": "玉" } })) }),
             ),
         ],
-        vec![returns("r", "S", vec![back("d", "RED", 100, "s")])],
+        vec![returns(
+            "r",
+            "S",
+            vec![back("d", "RED", 100, "s"), back("e", "", 100, "")],
+        )],
     );
     let every_payment = offline(gift_card(payment("P", "O", 100, noon())), device_at);
     let every_refund = with(
@@ -609,7 +613,7 @@ fn test_square_sales_req401_translates_every_field() {
             line_items/2/quantity_unit/measurement_unit/custom_unit/name
             returns returns/0 returns/0/uid returns/0/source_order_id returns/0/return_line_items
             returns/0/return_line_items/0 returns/0/return_line_items/0/source_line_item_uid
-            returns/0/return_line_items/0/item_type",
+            returns/0/return_line_items/1/item_type",
         ),
         (
             Kind::Payment,
@@ -639,9 +643,36 @@ fn test_square_sales_req401_translates_every_field() {
 
     // 使わない欄は、null でも読まない
     let mut memo = with(line("a", "", 100), json!({ "note": "毛糸 3 玉" }));
-    memo["variation_name"] = Value::Null;
-    let cases = vec![("メモの行の、色の名", json!({}), named("毛糸 3 玉"))];
+    (memo["name"], memo["variation_name"]) = (Value::Null, Value::Null);
+    let cases = vec![("メモの行の、名と色の名", json!({}), named("毛糸 3 玉"))];
     check(Kind::Order, &in_order(memo), cases);
+    // 戻った行の種類は、元の番号が欠けて、商品の番号でも決まらないときだけ使う
+    let mut known = back("b", "RED", 100, "s1");
+    known["item_type"] = Value::Null;
+    let mut only_item = back("c", "RED", 100, "");
+    only_item["item_type"] = Value::Null;
+    let nowhere = with(
+        returns("r2", "", vec![only_item]),
+        json!({ "source_order_id": null }),
+    );
+    let record = order(
+        "O",
+        noon(),
+        vec![],
+        vec![returns("r1", "S", vec![known]), nowhere],
+    );
+    let want = sale_of(
+        "O",
+        vec![
+            gave_back(r#"["r1","b"]"#, "RED", 100, "S", "s1"),
+            LineBody {
+                original: None,
+                ..gave_back(r#"["r2","c"]"#, "RED", 100, "", "")
+            },
+        ],
+    );
+    let cases = vec![("戻った行の種類", json!({}), Ok(want))];
+    check(Kind::Order, &record, cases);
 }
 
 #[test]
@@ -670,6 +701,8 @@ fn test_square_sales_req401_cases() {
         );
         made(vec![], vec![one])
     };
+    let mut null_memo = back("b", "", 20, "");
+    null_memo["note"] = Value::Null;
     let discount = |yen, off| {
         with(
             line("a", "RED", yen),
@@ -705,6 +738,13 @@ fn test_square_sales_req401_cases() {
                 "S",
                 with(back("b", "", 20, ""), json!({ "note": "ひみつ" })),
             ),
+            lines(vec![only_sale(only_money(gave_back(
+                back_id, "", 20, "S", "",
+            )))]),
+        ),
+        (
+            "金額だけの返金。メモが null でも読まない",
+            back_from("S", null_memo),
             lines(vec![only_sale(only_money(gave_back(
                 back_id, "", 20, "S", "",
             )))]),

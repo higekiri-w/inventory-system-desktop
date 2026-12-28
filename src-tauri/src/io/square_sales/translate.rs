@@ -221,13 +221,14 @@ fn returned(back: &Value, line: &Value) -> Result<LineBody, Bad> {
     let body = shared(line, Direction::Returned)?;
     let sale_id = field(back, "source_order_id", text)?;
     let line_id = field(line, "source_line_item_uid", text)?;
-    let only_money = field(line, "item_type", Value::as_str)? == Some("CUSTOM_AMOUNT");
+    let goods =
+        || field(line, "item_type", Value::as_str).map(|kind| kind != Some("CUSTOM_AMOUNT"));
     let original = match (sale_id, line_id) {
-        (Some(_), None) if !only_money => return Err("source_line_item_uid"),
+        (Some(_), None) if goods()? => return Err("source_line_item_uid"),
         (Some(sale_id), line_id) => Some(OriginalLine { sale_id, line_id }),
         (None, Some(_)) => return Err("source_order_id"),
         // 品の返品を金額だけの返金として渡すと、品が戻らないことに誰も気づけない
-        (None, None) if !only_money && body.item_id.is_none() => return Err("catalog_object_id"),
+        (None, None) if body.item_id.is_none() && goods()? => return Err("catalog_object_id"),
         (None, None) => None,
     };
     Ok(LineBody {
@@ -237,12 +238,9 @@ fn returned(back: &Value, line: &Value) -> Result<LineBody, Bad> {
     })
 }
 
-/// 名の欄のうち、空でない文字だけ
-fn filled(line: &Value, names: [Bad; 2]) -> Result<Vec<&str>, Bad> {
-    let names = names.into_iter();
-    let names = names.map(|name| field(line, name, Value::as_str));
-    let names = names.collect::<Result<Vec<_>, _>>()?.into_iter().flatten();
-    Ok(names.filter(|name| !name.is_empty()).collect())
+/// 名の欄。空の文字は、無いとみなす
+fn word(line: &Value, name: Bad) -> Result<Option<&str>, Bad> {
+    Ok(field(line, name, Value::as_str)?.filter(|word| !word.is_empty()))
 }
 
 /// 渡した行と戻った行で同じ欄
@@ -250,10 +248,13 @@ fn shared(line: &Value, direction: Direction) -> Result<LineBody, Bad> {
     let item_id = field(line, "catalog_object_id", text)?;
     let name = if direction == Direction::HandedOver && item_id.is_none() {
         // 商品を選ばずに渡した行だけは、レジで打ったメモを名として残す（TD-1927）
-        let names = filled(line, ["note", "name"])?;
-        names.first().copied().unwrap_or_default().to_string()
+        match word(line, "note")? {
+            Some(memo) => memo.to_string(),
+            None => word(line, "name")?.unwrap_or_default().to_string(),
+        }
     } else {
-        filled(line, ["name", "variation_name"])?.join(" ")
+        let names = [word(line, "name")?, word(line, "variation_name")?];
+        names.into_iter().flatten().collect::<Vec<_>>().join(" ")
     };
     Ok(LineBody {
         line_id: need(line, "uid", text)?,
