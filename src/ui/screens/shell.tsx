@@ -487,6 +487,7 @@ export function init(all: Record<Go, Route>) {
   document.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement;
     if (!(e.key === "ArrowUp" || e.key === "ArrowDown") || !t.matches(".step input")) return;
+    if (e.isComposing) return; // 変換の候補を選んでいる
     e.preventDefault();
     bump(t as HTMLInputElement, e.key === "ArrowUp" ? 1 : -1);
   });

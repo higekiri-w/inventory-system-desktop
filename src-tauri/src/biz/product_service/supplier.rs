@@ -186,7 +186,7 @@ pub fn update_wholesaler(
     Ok(updated)
 }
 
-/// 同じメーカーか問屋の重複を、残す側へまとめる（30 §4.7.5）
+/// 同じメーカーか問屋の重複を、残す側へ統合する（30 §4.7.5）
 pub fn merge_partners(
     conn: &mut DbConnection,
     kind: PartnerKind,
@@ -216,7 +216,7 @@ pub fn merge_partners(
     Ok(())
 }
 
-/// 直前のまとめを取り消す（30 §4.7.5）
+/// 直前の統合を取り消す（30 §4.7.5）
 pub fn undo_partner_merge(conn: &mut DbConnection) -> Result<(), BizError> {
     let refuse = |message: &str| BizError::ValidationFailed(message.to_string());
     let tx = conn.transaction().map_err(DbError::from)?;

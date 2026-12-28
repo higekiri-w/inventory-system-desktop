@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProductSearchQuery, ProductWithRelations } from "../../lib/bindings";
+import { face } from "./fonts";
 
 const product = (k: number, o: Partial<ProductWithRelations> = {}): ProductWithRelations => ({
   product_code: `P${String(k).padStart(5, "0")}`,
@@ -753,7 +754,7 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     ["WBR", "", ""],
     ["SPAN", "nw", "120.75m"],
   ]);
-  // 字の幅（em）は、控えの BIZ UDPゴシックと、Meiryo UI の太字の 106%。空きと字の大きさは next.css から読む
+  // 字の幅（em）は、控えの BIZ UDPゴシックと、同梱の書体の太字。空きと字の大きさは next.css から読む
   const css = fs.readFileSync("src/ui/next.css", "utf8");
   const px = (re: RegExp) => Number(re.exec(css)?.[1]);
   const body = px(/\n {4}font: (\d+)px/);
@@ -767,11 +768,11 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     "〜": 1,
     本: 1,
   };
-  const MEIRYO: typeof BIZ = { d: 0.72, ".": 0.37, m: 1.09, "〜": 1.06, 本: 1.06 };
+  const noto = face("NotoSansJP-Bold.woff").em;
   const wide = (t: string) => {
     const [, n, unit] = /^([\d.]+〜?)(.*)$/.exec(t) ?? [];
-    const all = [BIZ, MEIRYO].map((EM) => {
-      const em = (v: string) => Array.from(v, (c) => EM[c] ?? EM.d).reduce((a, b) => a + b, 0);
+    const all = [(c: string) => BIZ[c] ?? BIZ.d, noto].map((one) => {
+      const em = (v: string) => Array.from(v, one).reduce((a, b) => a + b, 0);
       return em(n) * size + (unit ? gap + em(unit) * small : 0) + side;
     });
     return Math.max(...all);
@@ -780,8 +781,11 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
   const [stock, state] = [-3, -1].map((k) => parseFloat(cols.at(k)?.style.width ?? ""));
   for (const t of [text(cells[0]), text(parts[0]), text(parts[2]), text(cells[2])])
     expect(stock).toBeGreaterThan(wide(t));
-  expect(state).toBeGreaterThan(px(/\n {2}\.word \{ padding-left: (\d+)px/) + 3.87 * body); // 太い「在庫なし」
-  expect(state).toBeGreaterThan(24 - 10 + (1.34 + 3.83) * 16 + 10); // 太い「✓ 」と、枠と余白の在る「取り消す」
+  const bold = (t: string) => Array.from(t, noto).reduce((a, b) => a + b, 0);
+  expect(state).toBeGreaterThan(
+    px(/\n {2}\.word \{ padding-left: (\d+)px/) + bold("在庫なし") * body,
+  );
+  expect(state).toBeGreaterThan(24 + bold("✓ 取り消す") * 16); // 24 は、ボタンの枠・余白と、欄の余白
   // 残りは全部、3 列に渡る品名へ。いちばん狭い一覧（640、D-208 の 3）でも、品名の場所がいちばん広い。15 は縦の scroll
   expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
     "3",

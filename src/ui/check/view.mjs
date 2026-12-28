@@ -4,9 +4,11 @@
 // headless では --headless=new --virtual-time-budget=600000 --window-size=2000,2300 --dump-dom を付ける。
 import fs from "node:fs";
 import path from "node:path";
+import { embed } from "./fonts.ts";
 
 const mock = path.join(import.meta.dirname, "mock/nimotsu-46.html");
-const quote = (f) => fs.readFileSync(f, "utf8").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+const quote = (f) =>
+  embed(fs.readFileSync(f, "utf8")).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
 /* global document, DataTransfer -- 次の関数だけは、出力の page の中で動く。外の名は使えない */
 async function compare() {
@@ -20,6 +22,12 @@ async function compare() {
     );
   const name = (e) =>
     `<${e.tagName.toLowerCase()}${e.id && ` #${e.id}`}> ${e.textContent.trim().slice(0, 20)}`;
+  // 書体は、使う字が出てから読まれる。先に読み、控えの書体で比べない
+  for (const d of docs())
+    for (const weight of [400, 700]) {
+      const got = await d.fonts.load(`${weight} 18px "Bundled Noto Sans JP"`);
+      if (!got.length) throw new Error(`太さ ${weight} の書体が無い`);
+    }
   const out = ["DONE"];
   for (const [w, h] of [
     [1366, 768],

@@ -1,5 +1,5 @@
-// 刷る紙の書体（D-198 の 4、D-220 の 4）。画面の書体を替えても、紙は前のまま。番号は幅の狭い BIZ UDゴシックで、替えると紙が増える
-// 使い方: node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/paper.mjs <アプリ.html>
+// 刷る紙の書体（D-251 の 3）。画面の書体を替えても、紙は前のまま。番号は幅の狭い BIZ UDゴシックで、替えると紙が増える
+// 使い方: LINK=1 node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/paper.mjs <アプリ.html>
 import assert from "node:assert";
 import { open } from "./open.mjs";
 import { yes } from "./yes.mjs";
