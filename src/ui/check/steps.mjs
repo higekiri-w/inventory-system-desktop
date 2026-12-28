@@ -864,6 +864,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.match($("wpane").textContent, /^数を直した記録（32本）を取り消しました.*前32→後31本$/);
   press("trail", "商品");
   assert.doesNotMatch($("gpane").textContent, /32/);
+  assert.match($("gwill").textContent, /^\d+商品/); // 取り消す前の「32本になりました」を残さない
   nav("売上");
   click($("sgoods"));
   row("slist", "かぎ針 3号");

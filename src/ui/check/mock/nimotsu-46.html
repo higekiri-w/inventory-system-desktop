@@ -2276,7 +2276,7 @@ function wafter(i, title, a, stay, day, n) {
 }
 $("wkind").innerHTML = `<option value="">すべて</option>` + KINDS.map(k => `<option>${k}</option>`).join("") + `<option value="back">返品・交換</option><option value="etc">そのほか</option>`;
 $("wq").addEventListener("input", () => { wonly = null; wpaint(); }); for (const id of ["wkind", "wspan"]) $(id).addEventListener("change", wpaint);
-$("wlist").addEventListener("click", e => { if (e.target.dataset.act === "wall") { $("wspan").value = "all"; $("wspan").focus(); wpaint(); return; } const k = e.target.closest("tr")?.dataset.k; if (k === undefined) return; wpick = wfound()[+k]; wface = null; wpaint(); $("wpane").querySelector("h2").focus(); });
+$("wlist").addEventListener("click", e => { if (e.target.dataset.act === "wall") { $("wspan").value = "all"; $("wspan").focus(); wpaint(); return; } const k = e.target.closest("tr")?.dataset.k; if (k === undefined) return; wpick = wfound()[+k]; wface = null; wturned = 0; wpaint(); $("wpane").querySelector("h2").focus(); });
 $("wpane").addEventListener("input", e => err(e.target, typedIn(e.target).why));
 $("wpane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return; e.preventDefault(); $("wpane").querySelector("[data-act=wredo]").focus(); });
 $("wpane").addEventListener("click", e => {
@@ -2833,7 +2833,10 @@ function crumbs() {
   $("more").hidden = at.go !== "goods" || adding; $("bnewbox").hidden = at.go !== "boxes"; $("bnew").hidden = at.go !== "box" || !!at.d.old; fit();
 }
 function enter(x, way, by) {
-  wface = null;  // 取り消した後の面は、画面を離れるまで
+  // 画面を離れると、読んだ物と結果の文は消える。選んだ記録と条件、「取り消す」は残る
+  const from = trail.at(-1)?.go; wface = null;
+  if (from === "goods") said = "";
+  if (from === "hist") { $("wlist").innerHTML = $("wpane").innerHTML = ""; $("wwill").textContent = ""; }
   const k = trail.findIndex(y => y.go === x.go && y.d === x.d); trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];
   for (const id of SCREENS) $(id).hidden = id !== x.go;
   const on = by ?? document.querySelector(`nav ${NAVOF[x.go] ?? `[data-go="${x.go}"]`}`); document.querySelectorAll("nav button").forEach(b => b === on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));

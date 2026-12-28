@@ -109,7 +109,11 @@ export function reader(slow?: () => void) {
     stop,
     ask: (q: Query, got: (a: Answer) => void) => {
       want = { q, got };
-      if (slow) timer ??= setTimeout(slow, 500);
+      if (slow)
+        timer ??= setTimeout(() => {
+          timer = undefined; // 次に頼まれた時に、また計る
+          slow();
+        }, 500);
       start();
     },
   };

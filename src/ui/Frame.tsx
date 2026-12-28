@@ -2,7 +2,7 @@
 import { arrive as boxesAt, Box, Boxes, boxesBack, Dlg, take as boxTake } from "./box";
 import { Confirm } from "./confirm";
 import { arrive as homeAt, Home, summary } from "./screens/home";
-import { arrive as goodsAt, Goods, gpaint } from "./screens/goods";
+import { arrive as goodsAt, Goods, gpaint, leave as goodsLeave } from "./screens/goods";
 import { arrive as takeAt, Take, tfind, tpaint } from "./screens/take";
 import { arrive as fileAt, File, ipaint } from "./screens/file";
 import { arrive as salesAt, Sales, spaint } from "./screens/sales";
@@ -37,6 +37,7 @@ const ROUTES: Record<Go, Route> = {
     View: Goods,
     arrive: goodsAt,
     back: gpaint,
+    leave: goodsLeave,
   },
   take: {
     title: "2026年の棚卸し",

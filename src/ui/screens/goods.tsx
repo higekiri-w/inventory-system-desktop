@@ -403,37 +403,47 @@ function gpane() {
   recent = null;
   if (typing) paneView.patch();
   else paneView.redraw();
-  readRecent();
+  readMoves();
 }
 /** 新しい 2 件。lost は読めなかった、null はまだ */
 let recent: Happened[] | "lost" | null = null;
+/** 「在庫数を直す」の間に出す、今日の出入り。null なら、次に描く時に読む。ok になるまで、数を決めさせない */
+let today: { ok: boolean; text: string } | null = null;
 const recents = reader();
-/** 右の面を作り直すたびに読む。前の商品と、書く前の返事は出さない（UI-HIST-D7） */
-function readRecent() {
-  recents.stop();
-  const i = S.pick as Item | undefined;
-  if (!i || done || S.ser || S.adding || busy()) return;
-  recents.ask({ product_codes: [key(i)], date_from: null, group: null, per_page: 2 }, (a) => {
-    recent = "why" in a ? "lost" : a.items.map(toRow);
-    paneView.patch();
-  });
-}
-/** 「在庫数を直す」の間に出す、今日の出入り。ok になるまで、数を決めさせない（UI-HIST-D7） */
-let today = { ok: false, text: "" };
 const todays = reader(() => {
-  today.text = "今日の出入りを読んでいます";
+  today = { ok: false, text: "今日の出入りを読んでいます" };
   paneView.patch();
 });
-function readToday(i: Item) {
-  todays.ask({ product_codes: [key(i)], date_from: now(), group: null, per_page: 200 }, (a) => {
-    const known = !("why" in a) && a.total_count <= 200;
-    today = { ok: true, text: known ? todayText(a.items) : "今日の出入りを読めませんでした。" };
-    paneView.patch();
-    gfoot();
-  });
+/** 右の面に出す動きを読む。前の商品と、書く前の返事は出さない（UI-HIST-D7） */
+function readMoves() {
+  recents.stop();
+  const i = S.pick as Item | undefined;
+  if (!i || done || S.ser || S.adding) return;
+  const q = { product_codes: [key(i)], group: null };
+  if (S.job?.type === "count") {
+    if (today) return;
+    today = { ok: false, text: "" };
+    todays.ask({ ...q, date_from: now(), per_page: 200 }, (a) => {
+      const known = !("why" in a) && a.total_count <= 200;
+      today = { ok: true, text: known ? todayText(a.items) : "今日の出入りを読めませんでした。" };
+      paneView.patch();
+      gfoot();
+    });
+  } else if (!busy())
+    recents.ask({ ...q, date_from: null, per_page: 2 }, (a) => {
+      recent = "why" in a ? "lost" : a.items.map(toRow);
+      paneView.patch();
+    });
+}
+/** 画面を離れるとき。読みかけの返事と、直した結果の文を捨てる。直した所の「取り消す」と、打ちかけの数は残る */
+export function leave(): void {
+  recents.stop();
+  todays.stop();
+  today = null;
+  S.said = "";
 }
 /** 数を決めてよい */
-const may = () => S.job?.type !== "count" || today.ok;
+const may = () => S.job?.type !== "count" || !!today?.ok;
 /** 右の面で、数や字を打っている */
 const busy = () => !!S.job || !!S.split || noteEdit || lowEdit;
 /** 下の帯が「全部の値札を替えた」を出している。1 商品の操作を開いている間は、打った値で決められなくても出さない */
@@ -1073,7 +1083,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
   const err = bad && <Err>{bad}</Err>;
   return (
     <Ask title={ask}>
-      {type === "count" && today.text && <p className="quiet">{today.text}</p>}
+      {type === "count" && today?.text && <p className="quiet">{today.text}</p>}
       {type === "price" ? (
         <>
           <label>
@@ -1432,6 +1442,7 @@ function write<T>(
     ask,
     done: ({ v, now }) => {
       saveItem(i, now);
+      if (at === "stock" && i === S.pick) today = null; // 今日の出入りが替わった
       drop(i);
       S.back = null;
       if (undo) {
@@ -1475,6 +1486,7 @@ function shownAgain(i: Item, at: At) {
     // 残した字を、今の在庫で確かめ直す
     const box = $("gpane").querySelector("[data-job], [data-cut]");
     box?.dispatchEvent(new window.Event("input", { bubbles: true }));
+    readMoves();
   } else gpane();
   gfoot();
   crumbs();
@@ -1643,11 +1655,10 @@ function press(act: string) {
   if (act === "lowone" && !saveLow([i], i.name)) return;
   if (act === "lowname" && !saveLow(mates(i), serName(i))) return;
   if (act in jobs) S.job = { type: act, v: null, whole: 0 };
-  today = { ok: false, text: "" };
+  today = null;
   ACTS[act]?.(i);
   if (act.startsWith("low") && act !== "lowedit") lowEdit = false;
   gpaint();
-  if (act === "count") readToday(i);
   paint();
   const field = "[data-job], [data-note], [data-cut]";
   if (act === "sale" && i.sale) focusIn("gpane", "[data-act=price]");

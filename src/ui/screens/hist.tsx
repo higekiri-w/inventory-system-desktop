@@ -90,7 +90,12 @@ let denied = "";
 let bad = "";
 /** 右の面が替わった時。素早い 2 回目を、替わった中身で受けない（UI-WRITE-D1） */
 let turned = 0;
-const soon = (e: MouseEvent) => !!e.detail && Date.now() - turned < 500;
+/** 捨てる押しは、document が受ける −＋ へも伝えない */
+const soon = (e: MouseEvent) => {
+  const hit = !!e.detail && Date.now() - turned < 500;
+  if (hit) e.stopPropagation();
+  return hit;
+};
 const listView = view(); // 件数と、期間の欄も
 const paneView = view();
 const list = reader(() => {
@@ -177,12 +182,14 @@ export function arrive(t: HTMLElement) {
 }
 /** 取り消した後に、今の在庫を読めていない */
 const unread = () => !!face && face.b === null;
-/** 画面を離れるとき。読みかけの返事は捨てる。在庫を読めないままなら、ほかの画面に前の数を残さない（UI-HIST-D6） */
+/** 画面を離れるとき。読んだ物は全部捨て、選んだ記録と条件だけを残す。戻った直後に、前の一覧と在庫を見せない（UI-HIST-D3）。
+ *  在庫を読めないままなら、ほかの画面に前の数を残さない（UI-HIST-D6） */
 export function leave() {
   list.stop();
   if (unread()) window.location.reload();
   face = null;
-  denied = bad = "";
+  denied = bad = will = "";
+  show([], "wait");
 }
 
 const Day = ({ t }: { t: string }) => {
@@ -268,6 +275,7 @@ function listClick(ev: MouseEvent) {
   S.wpick = rows[+k];
   face = null;
   denied = bad = "";
+  turned = 0; // 左の押しで替わったので、右の面の押しは、すぐ受ける
   listView.redraw();
   paneView.redraw();
   focusIn("wpane", "h2");
@@ -403,7 +411,7 @@ function After({ f }: { f: Face }) {
 function Body() {
   const n = paneView.useKey();
   const e = S.wpick;
-  if (!n || (!face && (state === "slow" || state === "lost"))) return null;
+  if (!n || (!face && state !== "ok" && !rows.length)) return null; // まだ、見せる物を読めていない
   const head = face?.title ?? e?.i.name ?? "記録がありません";
   return (
     <Fragment key={n}>
@@ -464,6 +472,7 @@ function cancel({ i, n, after, group, what, record }: Happened) {
     },
     refused: (why) => {
       send<Partial<Item>>({
+        read: true,
         ask: () => askNow(i),
         done: (now) => {
           saveItem(i, now);
