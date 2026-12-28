@@ -1818,7 +1818,7 @@ function Foot() {
     </footer>
   );
 }
-/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（135px）と、折った「100.25〜」（123px）、状態は「在庫なし」（94px）と「✓ 取り消す」（107px）が入り、残りが品名 */
+/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「在庫なし」（96px）と「✓ 取り消す」（103px）が入り、残りが品名 */
 const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
