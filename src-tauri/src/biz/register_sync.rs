@@ -6,13 +6,12 @@
 #[cfg(test)]
 mod tests;
 
-use super::register_link::{self, Link, LinkError, LinkState};
-use super::{register_items, BizError};
-use crate::db::{DbConnection, DbError};
+use super::register_items;
+use super::register_link::{self, with_db, LinkError, LinkState};
+use crate::db::DbConnection;
 use crate::io::square_api::Request;
 use crate::io::square_items::{self, Reading, Within};
 use chrono::{DateTime, TimeDelta, Utc};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 
 /// 続けて送る長さ。大量に送っている間も、レジの側の直しを 1 分ごとに読む
@@ -70,31 +69,4 @@ pub(crate) fn run_once(
         }
     }
     Ok(true)
-}
-
-/// DB を持つ間だけの仕事。通信をしない。DB の店舗がつないだ時と違えば、何もせずに None
-fn with_db<T>(
-    db: &Mutex<DbConnection>,
-    link: &Link,
-    work: impl FnOnce(&mut DbConnection) -> Result<T, BizError>,
-) -> Result<Option<T>, LinkError> {
-    let mut conn = register_link::lock(db)?;
-    // lock の内側で受ける。外で受けると Mutex が poison になり、DB を使う画面が全部止まる（71 の MNT-01-D16）
-    catch_unwind(AssertUnwindSafe(|| {
-        if !link.is_current(&conn)? {
-            return Ok(None);
-        }
-        work(&mut conn).map(Some).map_err(db_error)
-    }))
-    .unwrap_or_else(|_| {
-        let error = "レジの商品の処理が途中で止まりました".to_string();
-        Err(DbError::QueryFailed(error).into())
-    })
-}
-
-fn db_error(error: BizError) -> LinkError {
-    LinkError::Db(match error {
-        BizError::DatabaseError(error) => error,
-        error => DbError::QueryFailed(error.to_string()),
-    })
 }

@@ -58,7 +58,7 @@
 - [IO-01: 商品・部門・取引先リポジトリ](function-design/20-io-product-repo.md) — product_repo, system_repo, stocktake_repo + 棚卸しリポジトリ拡張(BIZ-06用)
 - [IO-01 追加: 在庫変動リポジトリ](function-design/21-io-inventory-repo.md) — 入庫/廃棄/振替repos、計数、在庫の動きの履歴
 - [IO-03: 商品マスタCSVインポーター](function-design/26-io-product-csv-importer.md) — parse_product_csv（純関数、DB非依存）
-- [IO: Square の会計を読む](function-design/28-io-square-sales.md) — read_new, read_older と、会計の芯への訳（D-194 の L4b。まだどこからも呼ばない）
+- [IO・BIZ-13・CMD-15: Square の会計を読む](function-design/28-io-square-sales.md) — read_new, read_older と会計の芯への訳、1 回分の読取りと保存、時計と command（D-194 の L4b。時計と画面は L10 まで動かさない）
 
 ### MNT層（保守）
 - [MNT-01: バックアップ・リストア](function-design/71-mnt-backup.md) — create_backup（VACUUM INTO）, restore_backup, check_auto_backup, list_backups, inspect_backup（D-114、実装済み）, PC の外の控え（prepare_offsite_medium / check_offsite_backup / offsite_status / reset_offsite_state / stop_offsite_backup / list_medium_backups。D-114・D-130、実装済み）
@@ -69,7 +69,7 @@
 ### BIZ層（ビジネスロジック）
 - [BIZ-01: 商品管理ロジック](function-design/30-biz-product-service.md) — create/update/toggle/search、店内コード、表の登録、商品 CSV の読取り
 - [BIZ-02: 在庫変動ロジック](function-design/31-biz-inventory-service.md) — apply_stock_change, create_receiving/disposal/transfer
-- [BIZ-05: レジの会計](function-design/34-biz-sales-service.md) — receive, answer_line / answer_day / withdraw_answer, sales_between, sale_effects, open_lines（D-194 の L4a。まだどこからも呼ばない）
+- [BIZ-05: レジの会計](function-design/34-biz-sales-service.md) — receive, answer_line / answer_day / withdraw_answer, sales_between, sale_effects, open_lines（D-194 の L4a）
 - [BIZ-06: 棚卸しロジック](function-design/35-biz-stocktake-service.md) — start / cancel / reopen_stocktake, save_stock_count, cancel_stock_count, zero_uncounted_items, read_stocktake_board, preview_completion, complete_stocktake
 - [BIZ-10: レジの商品との照合](function-design/37-biz-register-items.md) — read, next, done, link, choose, retry, differences（D-194 の L3a。製品の動きからは、まだ呼ばない）
 - [BIZ-12・IO-14: 商品をレジへ送り、レジの商品を読む](function-design/39-biz-register-sync.md) — read, send, run_once（D-194 の L3b の 1 本目。まだどこからも呼ばない）、時計と command（2 本目、未実装）

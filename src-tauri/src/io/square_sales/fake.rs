@@ -4,11 +4,20 @@
 //! 訳が読まない欄には、読んだら気づける値（`よけい`・999 円・1999 年）を入れる。
 
 use super::{BadReply, Request, Shop};
+use crate::io::square_api::fake::{shops, status, Reply};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 pub(crate) const LOCATION: &str = "店";
+pub(crate) const LOCATIONS: &str = "/v2/locations";
+const PATHS: [&str; 5] = [
+    LOCATIONS,
+    "/v2/orders/search",
+    "/v2/payments",
+    "/v2/refunds",
+    "/v2/orders/batch-retrieve",
+];
 
 pub(crate) fn utc(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -237,6 +246,9 @@ impl From<BadReply> for Stop {
     }
 }
 
+/// 届いた要求に答える前に、path と中身を見て呼ぶ。店の操作を起こすか、代わりの応答を返す
+type Hook = Box<dyn FnMut(&mut Square, &str, &Value) -> Option<Reply> + Send>;
+
 #[derive(Default)]
 pub(crate) struct Square {
     pub records: BTreeMap<(List, String), Vec<Version>>,
@@ -247,6 +259,10 @@ pub(crate) struct Square {
     pub cut: Option<usize>,
     /// 受けた要求（path と、query か body）
     pub asked: Vec<(&'static str, Value)>,
+    /// よその店舗の行も、一覧に混ぜて返す
+    pub mixed: bool,
+    /// `serve` だけが呼ぶ
+    pub hook: Option<Hook>,
 }
 
 impl Square {
@@ -282,7 +298,39 @@ impl Square {
             let query = request.query.iter();
             query.map(|(name, value)| (*name, value.as_str())).collect()
         });
-        self.asked.push((request.path, asked.clone()));
+        self.answer(request.path, request.body.is_none(), asked)
+    }
+
+    /// 偽の Square に届いた、要求の頭と中身に答える。店舗の一覧も返す
+    pub fn serve(&mut self, request: &str) -> Reply {
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        let mut words = head.split(' ');
+        let (method, target) = (words.next().unwrap(), words.next().unwrap());
+        let url = reqwest::Url::parse(&format!("http://fake{target}")).unwrap();
+        let asked = serde_json::from_str(body).unwrap_or_else(|_| {
+            let query = url.query_pairs();
+            query
+                .map(|(name, value)| (name, value.into_owned()))
+                .collect()
+        });
+        let hook = self.hook.take();
+        let instead = hook.and_then(|mut hook| {
+            let instead = hook(self, url.path(), &asked);
+            self.hook.get_or_insert(hook);
+            instead
+        });
+        let path = PATHS.into_iter().find(|path| *path == url.path()).unwrap();
+        if path == LOCATIONS {
+            self.asked.push((path, asked));
+            self.now += TimeDelta::milliseconds(450);
+            return instead.unwrap_or_else(|| shops(&[(LOCATION, "ACTIVE")]));
+        }
+        let answer = self.answer(path, method == "GET", asked).unwrap();
+        instead.unwrap_or_else(|| status(200, answer.to_string()))
+    }
+
+    fn answer(&mut self, path: &'static str, get: bool, asked: Value) -> Result<Value, Stop> {
+        self.asked.push((path, asked.clone()));
         match self.cut {
             Some(0) => {
                 self.cut = None;
@@ -292,8 +340,7 @@ impl Square {
             None => {}
         }
         self.now += TimeDelta::milliseconds(450);
-        let get = request.body.is_none();
-        Ok(match request.path {
+        Ok(match path {
             "/v2/orders/search" => {
                 let updated = &asked["query"]["filter"]["date_time_filter"]["updated_at"];
                 let at = |name: &str| updated[name].as_str().map(utc);
@@ -310,7 +357,7 @@ impl Square {
             }
             "/v2/payments" | "/v2/refunds" if get => {
                 let at = |name: &str| asked[name].as_str().map(utc);
-                let list = match request.path {
+                let list = match path {
                     "/v2/payments" => List::Payments,
                     _ => List::Refunds,
                 };
@@ -350,10 +397,11 @@ impl Square {
                 && from.is_none_or(|from| version.updated >= from)
                 && to.is_none_or(|to| version.updated <= to)
                 && made_from.is_none_or(|from| version.made >= from)
-                && matches!(
-                    version.body["location_id"].as_str(),
-                    None | Some("" | LOCATION)
-                )
+                && (self.mixed
+                    || matches!(
+                        version.body["location_id"].as_str(),
+                        None | Some("" | LOCATION)
+                    ))
         });
         // 続きの印は、前のページの最後の行を指す。読む間に行が動いても、残りを飛ばさない
         let mut rows: Vec<_> = rows

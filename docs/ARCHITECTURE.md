@@ -143,6 +143,7 @@ ID は、要件の表と決定の記録が仕事を引く番号に使う。画�
 | CMD-11 | 設定・ログコマンド群 | BIZ-09, BIZ-07, MNT-01 | 設定CRUD、ログ取得、整合性の検査、バックアップ/復元の入口（D-060） |
 | CMD-13 | 振替（詰め替え・切り分け）コマンド群 | BIZ-02 | 振替の記録の作成・詳細取得の入口（一覧は `list_inventory_records`。D-143） |
 | CMD-14 | レジとの接続コマンド群 | BIZ-11 | 鍵の確かめ・つなぐ・今の状態の入口（D-216。[45](function-design/45-cmd-register-link.md)） |
+| CMD-15 | 会計の読取りの時計とコマンド | BIZ-13, BIZ-05 | 10 分ごとの読取りと、画面からその場で読む入口。L10 まで動かさない（[28](function-design/28-io-square-sales.md)） |
 
 ### BIZ層（ビジネスロジック）
 
@@ -155,6 +156,7 @@ ID は、要件の表と決定の記録が仕事を引く番号に使う。画�
 | BIZ-09 | システム設定・操作ログロジック | REQ-902, 905 | 設定一覧取得・設定upsert・操作ログ検索（日付validation所有）・operation_type一覧。system_repoを呼ぶBIZ境界（D-060。仕様詳細は38-biz-system-service.md） |
 | BIZ-11 | レジとの接続 | REQ-401, 402, 905 | つなぐ店舗の記録と確かめ、確かめ済みの通信の口を L3・L4b に渡す |
 | BIZ-12 | レジの商品の送受信の 1 回分 | REQ-402 | 読む・保存する・次を選ぶ・送る・結果を受ける、の順だけを決め、通信の間は DB を放す（[39](function-design/39-biz-register-sync.md)） |
+| BIZ-13 | レジの会計の読取りの 1 回分 | REQ-401 | 読む・品の対応を引く・会計の芯（BIZ-05）に渡す、の順だけを決め、通信の間は DB を放す（[28](function-design/28-io-square-sales.md)） |
 
 ### IO層（ファイルI/O・DB）
 
