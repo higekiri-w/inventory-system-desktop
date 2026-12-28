@@ -10,10 +10,12 @@ use crate::biz::register_items::{
     Stopped,
 };
 use crate::biz::register_link::{test_support::Pc, LINK_KEY};
+use crate::biz::BizError;
 use crate::db::product_repo::{self, NewProduct, ProductTaxRate};
 use crate::db::register_items_repo as repo;
 use crate::db::system_repo;
 use crate::db::test_support::{all_tables, new_product, setup_test_db};
+use crate::db::DbError;
 use crate::io::register_item::ItemValues;
 use crate::io::secret_store;
 use crate::io::square_api::fake::{cut, status, FakeSquare, Reply};
@@ -21,6 +23,7 @@ use crate::io::square_items::fake::{Fault, Square, LOCATION, LOCATIONS, RETRIEVE
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, MutexGuard};
 
@@ -1346,9 +1349,12 @@ fn test_register_sync_req402_panic_keeps_db() {
     s.minute();
     s.arrived("q");
     // 37 の断りは、文だけを渡す
-    let error = db_error(BizError::ValidationFailed("合成の断り".to_string()));
+    let link = register_link::open(&s.pc.db, &s.state).unwrap();
+    let refused = with_db(&s.pc.db, &link, |_| -> Result<(), _> {
+        Err(BizError::ValidationFailed("合成の断り".to_string()))
+    });
     assert!(
-        matches!(error, LinkError::Db(DbError::QueryFailed(text)) if text.contains("合成の断り"))
+        matches!(refused, Err(LinkError::Db(DbError::QueryFailed(text))) if text.contains("合成の断り"))
     );
 }
 

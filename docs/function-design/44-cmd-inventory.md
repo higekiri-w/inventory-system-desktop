@@ -80,7 +80,7 @@ fn commit_receiving_draft(state: State<AppState>, req: DraftCommit) -> Result<Co
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn read_receiving_questions(
     state: State<AppState>,
     wholesaler_id: Option<i64>,
@@ -186,7 +186,7 @@ struct CostDiff {
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn list_receivings(
     state: State<AppState>,
     page: u32,
@@ -389,7 +389,7 @@ struct InventoryRecordSummary {
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn get_receiving_record(
     state: State<AppState>,
     record_id: i64,

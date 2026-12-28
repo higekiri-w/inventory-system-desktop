@@ -45,6 +45,9 @@ export const costOf = (l: Line) => l.cost ?? l.i.cost;
 export const now = () => (on("boxRest") ? "2026-12-22" : today());
 /** 届いた日に選べる、いちばん前の日 */
 export const oldest = () => `${+now().slice(0, 4) - 1}${now().slice(4)}`;
+/** 届いた日に選べる日か */
+export const dayOk = (v: string) => v >= oldest() && v <= now();
+export const BAD_DAY = "1年前から今日までの日を選ぶ";
 /** 届いた日。見本は「12月22日」の形だけを持つ */
 export const dateOf = (d: Delivery) => {
   const [, m, n] = /(\d+)月(\d+)日/.exec(d.day) ?? [];
@@ -106,6 +109,21 @@ export const incoming = (d: Delivery) => {
       inYear: year.v ? year.v === "yes" : l.inYear,
     },
   })) satisfies Change<Line>[];
+};
+
+/** いま在庫に入れられない訳 why と、直しに戻る所 to（行の順か、欄の id）。入れてよければ null（UI-RCV-D5）。
+ *  下の帯のボタン・窓を出す直前・確定の要求の 3 つが、これだけを見る。条件を足すなら、ここに足す */
+export const blockOf = (d: Delivery): { why: string; to: number | string } | null => {
+  if (on("boxRest")) return null; // 見本は、数の決まった分だけを入れられる
+  if (d.old || !d.lines.length) return { why: "", to: "bq" };
+  if (!dayOk(dateOf(d))) return { why: BAD_DAY, to: "bday" };
+  const pick = d.lines.filter((l) => l.pick);
+  if (pick.length)
+    return { why: `選び直す商品が${pick.length}つあります。`, to: d.lines.indexOf(pick[0]) };
+  if (d.blind) return { why: "読んだ番号の商品を、確かめられませんでした。", to: "bagain" };
+  const left = d.lines.filter((l) => !l.arrived); // 読めない字の行も null
+  if (!left.length) return null;
+  return { why: `数がまだの商品が${left.length}つあります。`, to: d.lines.indexOf(left[0]) };
 };
 
 /** 途中の仕入れを残す。商品が 1 つも無ければ一覧から外す。相手を選んだだけの仕入れは残らない */
@@ -319,7 +337,14 @@ export const keepJob = (d: Delivery, show: () => void): Job<number> => {
       if (r.status === "error") {
         // まだ 1 度も書けていない下書き
         const none = !d.rev && typeof r.error !== "string" && r.error.kind === "not_found";
-        return none ? { status: "ok", data: null } : r;
+        if (!none) return r;
+        if (reset) {
+          // 裏側に無いので、空の新しい仕入れに戻す。次に打った物は、新しい ID で書く
+          Object.assign(d, { id: undefined, lines: [] });
+          keepDelivery(d);
+          show();
+        }
+        return { status: "ok", data: null };
       }
       const wrote = r.data.revision > (d.rev ?? 0);
       if (!wrote && reset) {
@@ -354,17 +379,21 @@ export const questionsJob = (d: Delivery, done: () => void): Job<unknown> => ({
   done,
 });
 export type Incoming = ReturnType<typeof incoming>;
-/** 窓で決めた一覧を入れる。鍵は、決めた時に 1 つ */
+/** 窓で決めた一覧を入れる。鍵は、決めた時に 1 つ。rev は、窓に出した中身の版。後から替わっていれば、裏側が断る */
 export const commitJob = (
   d: Delivery,
+  rev: number,
   w: Win<Incoming>,
   done: (id: number) => void,
 ): Job<CommittedReceipt> => {
   const cut = yearOf(d).cut;
   const id = idOf(d);
+  const no = blockOf(d);
+  // 裏側へ送らずに断る。画面は、裏側が断った時と同じに出す
+  const error = { field: null, error_id: null, stocktake_recovery: null };
   const req = {
     draft_id: id,
-    revision: d.rev ?? 0,
+    revision: rev,
     idempotency_key: crypto.randomUUID(),
     confirmations: [],
     year_answer: cut && w.ask?.v ? { cutoff: cut, next_year: w.ask.v === "no" } : null,
@@ -377,7 +406,13 @@ export const commitJob = (
   return {
     to: id,
     what: whatOf(d),
-    ask: () => commands.commitReceivingDraft(req),
+    ask: () =>
+      no
+        ? Promise.resolve({
+            status: "error",
+            error: { kind: "validation", message: no.why, ...error },
+          })
+        : commands.commitReceivingDraft(req),
     look: async () => {
       const r = await commands.getReceivingDraft(id);
       return r.status === "error" ? r : { status: "ok", data: r.data.result ?? null };

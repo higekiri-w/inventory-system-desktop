@@ -1377,7 +1377,7 @@ fn test_partner_req107_req108_merge_moves_every_reference_and_undo_restores_them
                 .idempotent_replay
         );
         // 2 度目と、もっと前のまとめは戻さない
-        let refuses = |db: &mut DbConnection| matches!(undo_partner_merge(db), Err(BizError::ValidationFailed(m)) if m.contains("取り消せるまとめがありません"));
+        let refuses = |db: &mut DbConnection| matches!(undo_partner_merge(db), Err(BizError::ValidationFailed(m)) if m.contains("取り消せる統合がありません"));
         assert!(refuses(&mut db));
         assert_eq!(partner_rows(&db), before);
         merge_partners(&mut db, kind, 1, 2).unwrap();

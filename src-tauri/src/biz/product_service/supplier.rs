@@ -70,8 +70,7 @@ pub fn rename_supplier(
         .any(|supplier| supplier.id != supplier_id && supplier.name == trimmed)
     {
         return Err(BizError::ValidationFailed(
-            "同じ名前の取引先があります。重複している場合は「まとめる」を使ってください。"
-                .to_string(),
+            "同じ名前の取引先があります。重複している場合は「統合」を使ってください。".to_string(),
         ));
     }
 
@@ -83,7 +82,7 @@ pub fn rename_supplier(
         Ok(supplier) => supplier,
         Err(DbError::DuplicateKey(_)) => {
             return Err(BizError::ValidationFailed(
-                "同じ名前の取引先があります。重複している場合は「まとめる」を使ってください。"
+                "同じ名前の取引先があります。重複している場合は「統合」を使ってください。"
                     .to_string(),
             ))
         }
@@ -196,18 +195,18 @@ pub fn merge_partners(
 ) -> Result<(), BizError> {
     if source_id == target_id {
         return Err(BizError::ValidationFailed(
-            "同じ相手どうしはまとめられません".to_string(),
+            "同じ相手どうしは統合できません".to_string(),
         ));
     }
     let tx = conn.transaction().map_err(DbError::from)?;
     let merged = product_repo::merge_partner(&tx, kind, source_id, target_id)?
-        .ok_or_else(|| BizError::NotFound("まとめる相手が見つかりません".to_string()))?;
+        .ok_or_else(|| BizError::NotFound("統合する相手が見つかりません".to_string()))?;
     system_repo::insert_operation_log(
         &tx,
         &NewOperationLog {
             operation_type: "partner_merge".to_string(),
             summary: format!(
-                "{}を{}にまとめました",
+                "{}を{}に統合しました",
                 merged.source_name, merged.target_name
             ),
             detail_json: Some(serde_json::json!(merged).to_string()),
@@ -223,12 +222,12 @@ pub fn undo_partner_merge(conn: &mut DbConnection) -> Result<(), BizError> {
     let tx = conn.transaction().map_err(DbError::from)?;
     let merged: product_repo::Merged = match system_repo::latest_partner_log(&tx)? {
         Some((kind, Some(detail))) if kind == "partner_merge" => serde_json::from_str(&detail)
-            .map_err(|_| DbError::QueryFailed("まとめの記録を読めません".to_string()))?,
-        _ => return Err(refuse("取り消せるまとめがありません")),
+            .map_err(|_| DbError::QueryFailed("統合の記録を読めません".to_string()))?,
+        _ => return Err(refuse("取り消せる統合がありません")),
     };
     product_repo::unmerge_partner(&tx, &merged).map_err(|error| match error {
         DbError::DuplicateKey(_) => {
-            refuse("まとめる前の名前が、もう使われています。先にその名前を直してください")
+            refuse("統合する前の名前が、もう使われています。先にその名前を直してください")
         }
         other => other.into(),
     })?;
@@ -236,7 +235,7 @@ pub fn undo_partner_merge(conn: &mut DbConnection) -> Result<(), BizError> {
         &tx,
         &NewOperationLog {
             operation_type: "partner_merge_undo".to_string(),
-            summary: format!("{}のまとめを取り消しました", merged.source_name),
+            summary: format!("{}の統合を取り消しました", merged.source_name),
             detail_json: None,
         },
     )?;

@@ -509,7 +509,7 @@ it("REQ-201・UI-RCV-D1: 入るたびに読み直し、読めない 1 件だけ�
     true,
     "仕入れの金額 4,321円",
   ]);
-  expect(pane()).toContain("原価83.33円");
+  expect(pane()).toContain("原価（税抜）83.33円");
   await input(box("毛糸 赤"), "9");
   expect([took(), row("毛糸 赤")[2], $("bfind").hidden, $("go").hidden]).toEqual([
     [],
@@ -526,6 +526,24 @@ it("REQ-201・UI-RCV-D1: 一覧を読めなければ、途中が無いとは言�
   expect([text($("bwill")), text($("blist"))]).toEqual(["", ""]);
   await nav("仕入れ");
   expect(text($("bwill"))).toBe("途中の仕入れはありません。");
+  // 前に読んだ一覧も、読み直せなければ出さない
+  await newBox();
+  await scan(NO.red);
+  await enterAll();
+  await nav("仕入れ");
+  expect(list()).toEqual(["東問屋 12月27日 1 123、1.5m 済み"]);
+  await openRow("東問屋");
+  await click($("bdel"));
+  next = [["list_receivings", "broken"]];
+  await nav("仕入れ");
+  expect(list()).toEqual([]);
+  await click($("lostgo"));
+  expect([list(), text($("bwill"))]).toEqual([[], ""]);
+  await nav("仕入れ");
+  expect(list()).toEqual([
+    "東問屋 12月27日 1 1 入れていない",
+    "東問屋 12月27日 1 123、1.5m 取り消し済み",
+  ]);
 });
 it("REQ-201・UI-RCV-D2・D-220 の 5: 「問屋なし」の相手を選ぶと、そのメーカーから届いた仕入れを残す", async () => {
   await nav("仕入れ");
@@ -580,6 +598,60 @@ it("REQ-201・UI-RCV-D2: 積むのは、その時の仕入れの全部。版は�
   next = [["save_receiving_draft", "lost"]];
   await scan(NO.red);
   expect([brief(), band()]).toEqual([[[0, red("1")], "get_receiving_draft", [0, red("1")]], ""]);
+});
+it("REQ-201・UI-RCV-D2: 初めの保存を待つ間に最後の行を消したら、消したことも書く。一覧に戻らない", async () => {
+  await newBox();
+  next = [["save_receiving_draft", "hold"]];
+  await scan(NO.red);
+  await press("#pane", "この商品を消す");
+  await free();
+  expect(brief()).toEqual([[0, `毛糸 赤 1 ball 300円 ${NO.red}`], [1]]);
+  await nav("仕入れ");
+  expect([list(), text($("bwill"))]).toEqual([[], "途中の仕入れはありません。"]);
+  // 相手を選んだだけなら、日を替えても書かない
+  await newBox();
+  await input($("bday"), "2026-12-26");
+  expect(took()).toEqual([]);
+});
+it("REQ-201・UI-RCV-D2・D6: 初めの保存を捨てたら、空の新しい仕入れに戻る。無い下書きを、入れも、消しも、元に戻しもしない", async () => {
+  await newBox();
+  await input($("bday"), "2026-12-26");
+  next = [["save_receiving_draft", "broken"]];
+  await scan(NO.red);
+  const lost = (took()[0][1] as { req: DraftSave }).req.draft_id;
+  await click($("lostgo"));
+  expect([cmds(), $("rows").children.length, text($("now")), $("go").hidden]).toEqual([
+    ["get_receiving_draft"],
+    0,
+    "まだ商品がありません。",
+    true,
+  ]);
+  expect([$("bdel").hidden, $("bday").value, band()]).toEqual([true, "2026-12-26", ""]);
+  // 次に打った物は、新しい ID で書く
+  await scan(NO.blue);
+  const [[, a]] = took() as [string, { req: DraftSave }][];
+  expect([a.req.draft_id === lost, a.req.revision, lines(a.req.input)]).toEqual([
+    false,
+    0,
+    [`毛糸 青 1 ball 300円 ${NO.blue}`],
+  ]);
+  // 入れる・消すを待つ間に捨てる
+  for (const b of ["go", "bdel"]) {
+    await newBox("西問屋");
+    next = [["save_receiving_draft", "broken"]];
+    await scan(NO.red);
+    await click($(b));
+    took();
+    await click($("lostgo"));
+    await click($("cgo"));
+    const read = b === "go" ? [] : ["list_receiving_drafts", "get_receiving_draft"];
+    expect([b, cmds()]).toEqual([
+      b,
+      ["get_receiving_draft", ...read, ...(b === "go" ? [] : ["list_receivings"])],
+    ]);
+    expect([face(), $("bundo").hidden, band()]).toEqual([b === "go" ? "box" : "boxes", true, ""]);
+  }
+  expect(list()).toEqual(["東問屋 12月26日 1 1 入れていない"]);
 });
 it("REQ-201・UI-RCV-D2: 打ちかけの原価は、ほかの行・探す・数を打つ・移る・帯の「保存しない」で決まる。読めなければ、その欄へ戻る", async () => {
   await newBox();
@@ -636,7 +708,7 @@ it("REQ-201・UI-RCV-D2: 打ちかけの原価は、ほかの行・探す・数�
   await start("87");
   expect(costs()).toEqual(["300,86"]);
   await click($("lostgo"));
-  expect([costs(), pane().includes("原価87円"), row("毛糸 赤")[1]]).toEqual([
+  expect([costs(), pane().includes("原価（税抜）87円"), row("毛糸 赤")[1]]).toEqual([
     ["get_receiving_draft", "300,87"],
     true,
     "3",
@@ -662,9 +734,33 @@ it("REQ-201・UI-RCV-D3: 番号の全部が合う 1 商品だけに足す。足�
   expect(pane()).toBe(
     "届いた商品を選ぶ刺しゅう糸 黒甲社、店の在庫 1玉刺しゅう糸 白甲社、店の在庫 1玉",
   );
+  // 選んだ分も、読んだ 1 つ。もう 1 度読んで選べば 2 つになり、次の番号を読める
+  for (const n of [1, 2]) {
+    if (n > 1) await scan(NO.twin);
+    await press("#pane", "刺しゅう糸 白");
+    expect([brief(), missed(), $("bq").value]).toEqual([
+      [[n - 1, `刺しゅう糸 白 ${n} ball 100円`]],
+      "",
+      "",
+    ]);
+    expect(at() === $("bq")).toBe(true);
+  }
+  // 足せない数なら増えず、番号は足せなかったまま残る
+  await qty("刺しゅう糸 白", "9999");
+  took();
+  await scan(NO.twin);
+  find("#pane", "刺しゅう糸 白")?.focus(); // 本物の窓では、押すとボタンに焦点が移る
   await press("#pane", "刺しゅう糸 白");
-  expect([brief(), missed()]).toEqual([[[0, "刺しゅう糸 白 — ball 100円"]], ""]);
-  expect(at() === box("刺しゅう糸 白")).toBe(true);
+  expect([took(), row("刺しゅう糸 白"), missed(), at() === $("bq")]).toEqual([
+    [],
+    ["1", "9999", "10000", "数が大きすぎる"],
+    `足せなかった番号: ${NO.twin}`,
+    true,
+  ]);
+  await qty("刺しゅう糸 白", "1");
+  await scan(NO.twin);
+  await press("#pane", "刺しゅう糸 白");
+  took();
   // 番号の一部だけ、廃番、無い番号
   for (const [no, title] of [
     [NO.red.slice(0, 12), "届いた商品を選ぶ"],
@@ -681,15 +777,15 @@ it("REQ-201・UI-RCV-D3: 番号の全部が合う 1 商品だけに足す。足�
   // 全角でも、2 回読んでも、番号は 1 つ
   await scan(NO.red.replace(/\d/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)));
   await scan(NO.red);
-  const white = "刺しゅう糸 白 — ball 100円";
+  const white = "刺しゅう糸 白 2 ball 100円";
   expect(brief()).toEqual([
-    [1, white, `毛糸 赤 1 ball 300円 ${NO.red}`],
-    [2, white, `毛糸 赤 2 ball 300円 ${NO.red}`],
+    [5, white, `毛糸 赤 1 ball 300円 ${NO.red}`],
+    [6, white, `毛糸 赤 2 ball 300円 ${NO.red}`],
   ]);
   // 読めない数と、これ以上足せない数の行には足さない。打った字は残り、裏側にも残る
   await qty("毛糸 赤", "1.5");
   expect([brief(), row("毛糸 赤")]).toEqual([
-    [[3, white, `毛糸 赤 1.5 ball 300円 ${NO.red}`]],
+    [[7, white, `毛糸 赤 1.5 ball 300円 ${NO.red}`]],
     ["2", "1.5", "—", "数を確かめる"],
   ]);
   await scan(NO.red);
@@ -710,6 +806,15 @@ it("REQ-201・UI-RCV-D3: 番号の全部が合う 1 商品だけに足す。足�
   // 名前は、1 つに決まれば足して、数の欄へ
   await scan("毛糸 青");
   expect([row("毛糸 青")[1], at() === box("毛糸 青")]).toEqual(["", true]);
+  // 番号の一部で並んだ物を選んだら、数を打ってもらう。その番号は、足せなかった物から消える
+  await scan(NO.tape.slice(0, 12));
+  expect(missed()).toBe(`足せなかった番号: ${all}、${NO.tape.slice(0, 12)}`);
+  await press("#pane", "ゴムひも");
+  expect([row("ゴムひも")[1], at() === box("ゴムひも"), missed()]).toEqual([
+    "",
+    true,
+    `足せなかった番号: ${all}`,
+  ]);
   // 仕入れを離れると消える
   await nav("仕入れ");
   await openRow("東問屋");
@@ -778,6 +883,43 @@ it("REQ-201・UI-RCV-D3: 番号の相手か数え方が替わった行は、選�
     true,
   ]);
 });
+it("REQ-201・UI-RCV-D3: 数え方が替わった行を選び直すと、読めなかった字も消える。開き直しても、新しい単位で戻らない", async () => {
+  put("DRAFT-a", [{ product_code: "KEY-tape", product_name: "ゴムひも", quantity: "1.5" }]);
+  await nav("仕入れ");
+  await openRow("東問屋");
+  expect(row("ゴムひも")).toEqual(["12.5", "1.5", "—", "商品を選び直す"]);
+  took();
+  await press("#pane", "ゴムひも");
+  expect([brief(), row("ゴムひも")]).toEqual([
+    [[3, "ゴムひも — m 300円"]],
+    ["12.5", "", "—", "数がまだ"],
+  ]);
+  await nav("仕入れ");
+  await openRow("東問屋");
+  expect([row("ゴムひも")[1], $("go").disabled]).toEqual(["", true]);
+});
+it("REQ-201・UI-RCV-D4: 開いた途中の仕入れの日が、もう選べない日なら、選び直すまで入れられない。移ることはできる", async () => {
+  put("DRAFT-a", [{}], { receiving_date: "2025-12-26" });
+  put("DRAFT-b", [{}], { receiving_date: "2026-12-28", wholesaler_id: 12 });
+  for (const house of ["東問屋", "西問屋"]) {
+    await nav("仕入れ");
+    await openRow(house);
+    const why = "1年前から今日までの日を選ぶ";
+    expect([text($("bdate")), text($("will")), $("go").disabled]).toEqual([
+      `届いた日${why}`,
+      why,
+      true,
+    ]);
+    await nav("商品");
+    expect(face()).toBe("goods");
+  }
+  await nav("仕入れ");
+  await openRow("東問屋");
+  await input($("bday"), "2025-12-27");
+  expect([text($("bdate")), $("go").disabled]).toEqual(["届いた日", false]);
+  await enterAll();
+  expect(world.recs.map((r) => r.date)).toEqual(["2025-12-27"]);
+});
 it("REQ-201・UI-RCV-D4: 数・原価・届いた日は、裏側が読める字で下書きへ入る", async () => {
   await newBox();
   await scan(NO.red);
@@ -816,6 +958,7 @@ it("REQ-201・UI-RCV-D4: 数・原価・届いた日は、裏側が読める字�
   for (const [v, want] of [
     ["83.33", "83.33"],
     ["８３．５", "83.5"],
+    ["0", "0"],
     ["999999.99", "999999.99"],
   ]) {
     await click(tr("毛糸 赤").firstElementChild);
@@ -825,7 +968,6 @@ it("REQ-201・UI-RCV-D4: 数・原価・届いた日は、裏側が読める字�
   for (const [v, why] of [
     ["1000000", "数が大きすぎる"],
     ["8,333", "0.01円までの数で打つ"],
-    ["0", "数を確かめる"],
     ["", "数を打つ"],
   ]) {
     await cost(v);
@@ -950,6 +1092,88 @@ it("REQ-201・UI-RCV-D5: 「まだ」と「はい」（今年）は、足す・�
   });
   const plain = (commit[1] as { req: DraftCommit }).req;
   expect([plain.year_answer, plain.count_answers]).toEqual([null, []]);
+});
+it.each([
+  ["数が大きすぎる", "10000", [], "数がまだの商品が1つあります。", "数"],
+  ["数が空", "", [], "数がまだの商品が1つあります。", "数"],
+  ["選び直す行", "5", ["ROW"], "選び直す商品が1つあります。", "数"],
+  ["調べられない", "5", null, "読んだ番号の商品を、確かめられませんでした。", "bagain"],
+] as [string, string, string[] | null, string, string][])(
+  "REQ-201・UI-RCV-D5: 保存を待つ間に「保存しない」で前の中身（%s）へ戻ったら、窓を出さず、直す所へ戻す",
+  async (_, was, review, why, to) => {
+    await newBox("西問屋");
+    await scan(NO.red);
+    await scan(NO.blue);
+    await qty("毛糸 赤", was);
+    next = [["save_receiving_draft", "broken"]];
+    await qty("毛糸 赤", "3");
+    const [d] = world.drafts.values();
+    world.review = review?.map(() => d.input.rows[0].row_id) ?? null;
+    took();
+    await click($("go"));
+    await click($("lostgo"));
+    await click($("cgo")); // 窓が出ていれば、入ってしまう
+    expect([cmds(), world.recs.length, $("cdlg").hasAttribute("open")]).toEqual([
+      ["get_receiving_draft"],
+      0,
+      false,
+    ]);
+    expect([row("毛糸 赤")[1], text($("will")), $("go").disabled]).toEqual([was, why, true]);
+    expect(at() === (to === "数" ? box("毛糸 赤") : $(to))).toBe(true);
+  },
+);
+it("REQ-201・UI-RCV-D5: 窓を出している間に日付が変わり、届いた日が 1 年より前になったら、入れない", async () => {
+  await newBox();
+  await scan(NO.red);
+  await input($("bday"), "2025-12-27");
+  await click($("go"));
+  expect([$("cdlg").hasAttribute("open"), $("cgo").disabled]).toEqual([true, false]);
+  took();
+  await click($("cgo"), 10 * 3600 * 1000);
+  expect([took(), world.recs.length, $("go").disabled]).toEqual([[], 0, true]);
+  expect(pane().startsWith("毛糸 赤1年前から今日までの日を選ぶ")).toBe(true);
+});
+it("REQ-201・UI-RCV-D5: 送る版は、窓を出した時の版。後から替わった中身を入れない", async () => {
+  await newBox();
+  await scan(NO.red);
+  await click($("go"));
+  const { S } = await import("../state");
+  S.dv.rev = 9;
+  took();
+  await click($("cgo"));
+  expect((took()[0][1] as { req: DraftCommit }).req.revision).toBe(1);
+});
+it("REQ-201・D-204・UI-RCV-D5: 締めの日がどの日でも、答えの後の文は、締めの前か後かだけを言う", async () => {
+  const told = () => text($("cyr").lastElementChild);
+  for (const [cut, day] of [
+    ["11-20", "11月20日"],
+    ["11-30", "11月30日"],
+    ["12-20", "12月20日"],
+  ]) {
+    world.cut = cut;
+    await newBox();
+    await scan(NO.red);
+    await click($("go"));
+    expect(text($("cyq"))).toBe(`伝票の日付は、${day}までですか`);
+    await say("year", "yes");
+    expect(told()).toBe("問屋の締めまでなので、年内払いです。年末の棚卸しの金額に入れます。");
+    await say("year", "no");
+    expect(told()).toBe("問屋の締めの後なので、翌年払いです。年末の棚卸しの金額には入れません。");
+    await click($("cstop"));
+  }
+});
+it("SPEC-UNIT-D5・UI-RCV-D4: 原価は 0円でも入れられ、開き直しても 0円のまま", async () => {
+  await newBox();
+  await scan(NO.red);
+  await press("#pane", "原価が違う");
+  expect(text($("pane").querySelector("strong"))).toBe("原価（税抜）");
+  await typeCost("0");
+  await press("#pane", "決める");
+  await nav("仕入れ");
+  await openRow("東問屋");
+  expect(pane()).toContain("原価（税抜）0円");
+  await enterAll();
+  expect(world.recs[0].rows[0].cost).toBe(0);
 });
 it("SPEC-UNIT-D6・D9・UI-RCV-D5: 行は 1/100円に丸め、合計は足してから円に丸める", async () => {
   await newBox();
@@ -1094,7 +1318,10 @@ it("REQ-201・UI-RCV-D6: 消して、取引先をまとめて、ほかの画面�
   ]);
   expect([list(), $("bundo").hidden]).toEqual([["東問屋 12月27日 1 1 入れていない"], true]);
   await openRow("東問屋");
-  expect([row("毛糸 赤"), pane().includes("原価83.33円")]).toEqual([["2", "1", "3", ""], true]);
+  expect([row("毛糸 赤"), pane().includes("原価（税抜）83.33円")]).toEqual([
+    ["2", "1", "3", ""],
+    true,
+  ]);
   // 断られたら、訳を出して、消さない
   next = [["set_receiving_draft_deleted", "denied"]];
   await click($("bdel"));

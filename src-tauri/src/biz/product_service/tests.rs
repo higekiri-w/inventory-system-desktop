@@ -1967,9 +1967,10 @@ fn test_rename_supplier_conflict_returns_validation_req107() {
     let (_dir, mut conn) = setup_test_db();
     let source_id = seed_named_supplier(&conn, "変更元");
     seed_named_supplier(&conn, "既存取引先");
+    // 画面のボタンと同じ「統合」の名で案内する
     assert!(matches!(
         rename_supplier(&mut conn, source_id, "既存取引先".to_string()),
-        Err(BizError::ValidationFailed(_))
+        Err(BizError::ValidationFailed(text)) if text.contains("「統合」を使ってください")
     ));
 }
 

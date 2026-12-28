@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// 取引先に書く所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（UI-WRITE-D1〜D6）。
+// 取引先に書く所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（UI-WRITE-D1〜D6・D9）。
 // 送った物は、いつも列を丸ごと比べる。件数だけを見ると、相手や値を誤っても通る
 import fs from "node:fs";
 import { mockIPC } from "@tauri-apps/api/mocks";
@@ -609,6 +609,11 @@ it("UI-WRITE-D3: 失敗したら値は前のまま。もう一度保存は同じ
   expect([lost(), usable()]).toEqual([LOST, TWO]);
   click($("lostgo"));
   expect([lost(), nameBox()?.value, at()]).toEqual(["", "甲商会", $("vpane").querySelector("h2")]);
+  // 書けていないので、打ちかけのまま。ほかの相手を見て戻っても残る
+  expect(look()).toEqual(HALF);
+  pick("乙社");
+  pick("甲社");
+  expect([look(), nameBox()?.value]).toEqual([HALF, "甲商会"]);
   // 元の名へ戻しても、捨てた要求は送られない
   rename("甲社");
   press("西問屋");
@@ -689,12 +694,16 @@ it("UI-WRITE-D4: メーカーを統合してから取り消すと、動いた物
   // 続けて統合すると、前に移った分も数える
   merge("甲社", "乙社");
   await ok();
+  // ほかの相手へ移るだけで、取り消すボタンは消え、戻っても無い
+  const undo = () => has("統合を取り消す");
+  expect(undo()).toBe(true);
+  pick("丙社");
+  expect(undo()).toBe(false);
+  pick("乙社");
+  expect(undo()).toBe(false);
   expect(moves("乙社", "丙社")).toContain("4商品と仕入れ9件が移る");
   expect(took()).toEqual([merged("supplier", 1, 2)]);
   expect((await goods()).sort()).toEqual(["/", ...Array<string>(3).fill("乙社/問屋問屋なし")]);
-  // 移って戻ると、取り消すボタンは無い
-  pick("乙社");
-  expect(has("統合を取り消す")).toBe(false);
 });
 
 it("UI-WRITE-D4: 開いた後に足したメーカーへ統合して取り消しても、仕入れの数が残らない。商品が 0 でも、仕入れの数を言う", async () => {

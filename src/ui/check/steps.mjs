@@ -1119,6 +1119,20 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal(cur(), gone, "先頭に出した行を飛ばした");
   key("ArrowDown");
   assert.equal(cur(), all()[1]);
+  // 全部の値札を替えた後は、結果の題で ↓ を押しても、結果の表が残る
+  put($("q"), "Dカン 15mm 10個入り");
+  click($("gpane").querySelector("[data-act=price]"));
+  put($("gpane").querySelector("[data-job]"), 700);
+  click($("ggo"));
+  put($("q"), "");
+  $("ntag").value = "yet";
+  $("ntag").dispatchEvent(new w.Event("change"));
+  click($("ggo"));
+  yes($);
+  assert.ok($("gpane").querySelector("table"), "値札を替えた結果の表が出ていない");
+  assert.ok(d.activeElement === title(), "焦点が結果の題に無い");
+  key("ArrowDown");
+  assert.ok($("gpane").querySelector("table"), "値札を替えた結果の表が消えた");
   nav("ホーム");
 }
 {
@@ -1133,9 +1147,55 @@ function typeNew({ $, click, nav, row, put, w }) {
     // この中の操作は、record.mjs の時計が進まない
     click($("gpane").querySelector("[data-act=unhide]"));
     click($("gpane").querySelector("[data-act=gone]"));
+    click($("gpane").querySelector("[data-go=hist]"));
   });
   d.dispatchEvent(new w.Event("twice"));
   assert.equal($("gpane").querySelector("h2").textContent, "コットン糸 赤");
+  assert.equal($("goods").hidden, false, "続けて押しただけで、在庫の履歴へ移った");
+  // 開いた直後の押しは、−＋ にも、ほかの画面へ移るボタンにも届かない
+  const qty = () => $("gpane").querySelector("[data-job]");
+  const was = () => qty()?.defaultValue;
+  const later = () => click($("gpane").querySelector("h2")); // 時計を進めるだけ
+  later();
+  d.addEventListener("again", () => {
+    click($("gpane").querySelector("[data-act=count]"));
+    click($("gpane").querySelector('[data-step="1"]'));
+    assert.equal(qty().value, was());
+    click($("gpane").querySelector("[data-act=stop]"));
+  });
+  d.dispatchEvent(new w.Event("again"));
+  assert.ok(qty(), "続けて押した「やめる」が届いた");
+  later();
+  click($("gpane").querySelector('[data-step="1"]'));
+  assert.equal(qty().value, String(Number(was()) + 1));
+  d.addEventListener("leave", () => {
+    click($("gpane").querySelector("[data-act=stop]"));
+    click($("gpane").querySelector("[data-go=hist]"));
+  });
+  d.dispatchEvent(new w.Event("leave"));
+  later();
+  assert.equal($("goods").hidden, false, "続けて押しただけで、在庫の履歴へ移った");
+}
+{
+  // 仕入れの右の面でも、開いた直後の押しは −＋ に届かない
+  const { w, d, $, click, nav, row, press } = await open();
+  nav("仕入れ");
+  row("blist", HOUSE);
+  row("rows", ZIP);
+  const qty = () => $("pane").querySelector("[data-slip]").value;
+  const plus = () => click($("pane").querySelector('[data-step="1"]'));
+  let was;
+  d.addEventListener("twice", () => {
+    // この中の操作は、record.mjs の時計が進まない
+    press("pane", "伝票");
+    was = qty();
+    plus();
+    assert.equal(qty(), was, "続けて押した 2 回目が、伝票の数の ＋ に届いた");
+  });
+  d.dispatchEvent(new w.Event("twice"));
+  click($("pane").querySelector("h2")); // 時計を進めるだけ
+  plus();
+  assert.equal(qty(), String(Number(was) + 1));
 }
 {
   // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る
