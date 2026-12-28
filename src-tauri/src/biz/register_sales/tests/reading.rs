@@ -575,7 +575,6 @@ fn test_register_sales_req401_reading_one_bad_record() {
         till.square.put(Payments, payment("P", "O", 300, sold));
         let source = vec![returns("r", "O", vec![back("b", "RED", 300, "a")])];
         let trade = order("X", traded, vec![line("a", "RED", 500)], source);
-        till.square.put(Orders, trade.clone());
         till.square.put(Payments, payment("PX", "X", 200, traded));
         let seen = |till: &Till| {
             let day = till.shop.sum("2026-12-22");
