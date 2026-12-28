@@ -252,7 +252,7 @@ pub fn get_settings(state: State<AppState>) -> Result<Vec<AppSetting>, CmdError>
 }
 
 /// 設定値を更新する（§43.4）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn update_setting(
     state: State<AppState>,
@@ -442,7 +442,7 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
 ///
 /// `backup_path` 未設定時にアプリ既定フォルダ（`app_data/backups`）を利用者へ提示するための
 /// 読み取り専用コマンド。既存ヘルパ `get_backup_dir` を呼ぶだけの薄いラッパー。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn get_effective_backup_dir(
     state: State<AppState>,
@@ -463,9 +463,13 @@ pub struct BackupScreenState {
     pub last_operation_at: Option<String>,
     /// 戻した後のバックアップの印（71 MNT-01-D17）
     pub restored_backup: Option<String>,
+    /// 毎日の自動バックアップをとるか。時計と同じ関数で読む
+    pub auto_backup: bool,
+    /// 毎日とる時刻（HH:MM）。空か、時計が読めなければ無い
+    pub backup_time: Option<String>,
 }
 
-/// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+/// 最後の記録の時刻、戻した後のバックアップの印、毎日の自動バックアップの決まりを返す（§43.8.0）
 #[tauri::command(async)]
 #[specta::specta]
 pub fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenState, CmdError> {
@@ -476,6 +480,10 @@ pub fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenSta
     Ok(BackupScreenState {
         last_operation_at: backup::last_operation_at(&conn).map_err(db_err)?,
         restored_backup: backup::restored_backup(&conn).map_err(db_err)?,
+        auto_backup: backup::auto_backup_enabled(&conn).map_err(db_err)?,
+        backup_time: backup::auto_backup_time(&conn)
+            .map_err(db_err)?
+            .map(|time| time.format("%H:%M").to_string()),
     })
 }
 
@@ -1074,6 +1082,8 @@ mod tests {
             "list_backups",
             "list_medium_backups",
             "get_backup_screen_state",
+            "get_effective_backup_dir",
+            "update_setting",
             "inspect_backup",
             "prepare_offsite_medium",
             "get_offsite_backup_status",
@@ -1100,6 +1110,43 @@ mod tests {
                 "{name} は #[tauri::command(async)] でない"
             );
         }
+    }
+
+    #[test]
+    fn test_backup_screen_state_req901_time_is_what_the_timer_reads() {
+        // REQ-901 / 43 §43.8.0: 毎日とるかと、とる時刻は、時計が読むとおりに返す
+        let (_dir, conn) = setup_test_db();
+        let app = tauri::test::mock_builder()
+            .manage(app_state_for_test(conn))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let set = |key, value| {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().unwrap();
+            system_repo::upsert_setting(&conn, key, value).unwrap();
+        };
+        let screen = || get_backup_screen_state(app.state()).unwrap();
+        for (saved, shown) in [
+            ("16:00", Some("16:00")),
+            ("9:00", Some("09:00")),
+            ("", None),
+            ("24:60", None),
+            ("1600", None),
+        ] {
+            set("backup_time", saved);
+            assert_eq!(screen().backup_time.as_deref(), shown, "{saved:?}");
+        }
+        assert!(screen().auto_backup);
+        set("backup_enabled", "0");
+        assert!(!screen().auto_backup);
+        let state = app.state::<AppState>();
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM app_settings WHERE key = 'backup_enabled'", [])
+            .unwrap();
+        assert!(!screen().auto_backup);
     }
 
     /// app data を一時 directory にした mock app と、その app data・既定の backup_dir
@@ -1510,7 +1557,7 @@ mod tests {
         PathBuf,
     );
 
-    /// 定時の控えだけを切った mock app（ほかの設定は初めの値のまま。残す日数は 3）
+    /// 定時の控えだけを切った mock app（ほかの設定は初めの値のまま）
     fn timer_app(conn: DbConnection) -> TimerApp {
         system_repo::upsert_setting(&conn, "backup_time", "").unwrap();
         tick_app(conn)
@@ -2021,12 +2068,6 @@ mod tests {
             ("控えの作業名の前", "pinned", 1, true),
             ("控えの作業名の後", "vacuumed", 1, true),
             ("控えの公開の後", "sync_parent", 1, true),
-            (
-                "PC の中の掃除の日数の読取り",
-                "backup_retention_days",
-                1,
-                true,
-            ),
             ("PC の中の掃除（組の lock の中）", "exempt", 1, true),
             ("結果の記録（失敗の置き場の lock の中）", "record", 1, false),
             ("USB メモリの lock の中", "medium:lock_acquired", 1, false),

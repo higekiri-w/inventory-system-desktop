@@ -655,24 +655,30 @@ fn revise_price_in(
     })
 }
 
-/// 商品の廃番フラグを反転する（FUNC-4.5）
-pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result<bool, BizError> {
+/// 商品を廃番にするか、廃番をやめる（FUNC-4.5）。今と同じ値なら、何も書かない
+pub fn set_discontinued(
+    conn: &mut DbConnection,
+    product_code: &str,
+    discontinued: bool,
+) -> Result<(), BizError> {
     let existing = product_repo::find_by_product_code(conn, product_code)?
         .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
 
-    let new_status = !existing.product.is_discontinued;
+    if existing.product.is_discontinued == discontinued {
+        return Ok(());
+    }
 
     let tx = conn
         .transaction()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
 
     let updates = ProductUpdates {
-        is_discontinued: Some(new_status),
+        is_discontinued: Some(discontinued),
         ..Default::default()
     };
     product_repo::update_product(&tx, product_code, &updates)?;
 
-    let action = if new_status { "廃番" } else { "復帰" };
+    let action = if discontinued { "廃番" } else { "復帰" };
     let log = NewOperationLog {
         operation_type: "product_discontinue".to_string(),
         summary: format!("商品を{}しました: {}", action, existing.product.name),
@@ -683,7 +689,7 @@ pub fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result
     tx.commit()
         .map_err(|e| BizError::DatabaseError(DbError::from(e)))?;
 
-    Ok(new_status)
+    Ok(())
 }
 
 /// 商品のキーで商品詳細を取得する

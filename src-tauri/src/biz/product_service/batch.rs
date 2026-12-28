@@ -538,7 +538,7 @@ pub(crate) mod tests {
             let key = format!("P{i:02}");
             seed_jan_product(&db, &key, Some("01234565"));
             if (1..10).contains(&i) {
-                toggle_discontinue(&mut db, &key).unwrap();
+                set_discontinued(&mut db, &key, true).unwrap();
             }
         }
         let found = lookup_product_number(&db, "01234565").unwrap();
@@ -563,7 +563,7 @@ pub(crate) mod tests {
             "UPDATE products SET name = CASE product_code WHEN 'A' THEN '3' WHEN 'B' THEN '2' ELSE '1' END",
         )
         .unwrap();
-        toggle_discontinue(&mut db, "OLD").unwrap();
+        set_discontinued(&mut db, "OLD", true).unwrap();
         let mut req = example(Some(jan));
         req.confirmations[0].existing = vec!["B".into(), "A".into()];
         let before = allocation_state(&db);

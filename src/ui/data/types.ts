@@ -14,6 +14,8 @@ export interface Stop {
 }
 export type Answer = "yes" | "no";
 export interface Item {
+  /** 商品のキー。店の版だけが持つ。裏側へ送り返すだけで、画面に出さない */
+  key?: string;
   name: string;
   group: string;
   /** 大きさと色を続けたもの */
@@ -42,6 +44,8 @@ export interface Item {
   sale?: boolean;
   note?: string;
   tagWait?: boolean;
+  /** 「値札がまだ」の間、まだ貼ってある前の額。レジの額（reg）とは別 */
+  tag?: number | null;
   /** 知らせる数。"pace" は売れ方から、null は知らせない、無ければ部門の決まり */
   limit?: number | "pace" | null;
   /** ばらすと増える商品 */
@@ -68,9 +72,24 @@ export interface Move {
   l?: Line;
   ms?: [Item, Move][];
 }
+/** 見せる在庫。範囲なら「7〜8」 */
+export type Qty = number | string;
 export interface Line {
   i: Item;
+  /** 届いた数。読めない字を打った間は null */
   arrived: number | null;
+  /** 数の欄に打った、読めない字 */
+  typed?: string;
+  /** 伝票の原価。無ければ、商品の今の原価 */
+  cost?: number;
+  /** 下書きの行の ID */
+  row?: string;
+  /** この行に足すために読んだ番号 */
+  auto?: string[];
+  /** 選び直すまで入れられない。番号の相手が替わったか、数え方が替わった */
+  pick?: boolean;
+  /** 数え方が替わった行の、打った時の単位 */
+  unit?: string;
   slip: number | null;
   /** 入れた数と、そのうち在庫に足した数 */
   put: number;
@@ -83,7 +102,7 @@ export interface Line {
   price?: number | null;
   /** 値札を替えたとき、決めた売価と、レジも変わったか */
   tagged: { price: number | null; reg: boolean } | null;
-  log: [number, number] | null;
+  log: [Qty, Qty] | null;
   /** もう数えた分か。聞いた数と計数、答え */
   counted?: [at: string, v: Answer];
   /** 翌年に払う分を、今年の棚卸しに入れる */
@@ -92,15 +111,26 @@ export interface Line {
 export interface Delivery {
   house: string;
   day: string;
+  /** 届いた日（YYYY-MM-DD）。day は、これを見せる形 */
+  date?: string;
   old?: boolean;
+  /** 下書きの ID と版。画面に出さない */
+  id?: string;
+  rev?: number;
+  /** 問屋か、直接届いたメーカーの番号 */
+  from?: { wholesaler: number | null; maker: number | null };
+  note?: string;
+  /** 中身を読めない途中の仕入れ */
+  bad?: boolean;
+  /** 番号の相手が替わったかを、調べられなかった */
+  blind?: boolean;
+  /** 在庫に入れる前に聞くこと。裏側が決める */
+  asked?: { cut: string | null; counted: Map<string | undefined, number> };
+  /** 在庫に入れた記録。gone は取り消した */
+  rec?: { id: number; gone: boolean; lines: number; pieces: number; metres: number; yen?: number };
   /** 伝票の日付が年内の境までか。聞いた境と、答え */
-  year?: [cut: number, v: Answer];
+  year?: [cut: string, v: Answer];
   lines: Line[];
-}
-export interface Received {
-  name: string;
-  a: number;
-  b: number;
 }
 export interface House {
   id: number;

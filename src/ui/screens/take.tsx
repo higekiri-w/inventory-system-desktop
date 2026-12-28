@@ -81,9 +81,13 @@ const lates = () =>
   deliveries
     .filter((d) => dkey(d.day) > 1200 + lateCut(d.house))
     .flatMap((d) => d.lines.filter((l) => l.put > 0).map((l) => ({ d, l })));
-export const amt = (n: number, cost: number) => R2(n * cost);
+/** 行の金額（1/100円）。小数の掛け算は端数を誤るので、数も原価も 100 倍の整数で掛ける（SPEC-UNIT-D6） */
+const centi = (n: number, cost: number) =>
+  Math.round((Math.round(n * 100) * Math.round(cost * 100)) / 100);
+export const amt = (n: number, cost: number) => centi(n, cost) / 100;
+/** 円の合計。1/100円の整数のまま足してから、1 回だけ丸める */
 export const total = (v: { n: number; cost: number }[]) =>
-  Math.round(v.reduce((n, x) => n + amt(x.n, x.cost), 0));
+  Math.round(v.reduce((n, x) => n + centi(x.n, x.cost), 0) / 100);
 export function tdata(): NonNullable<State["tfix"]> {
   const off = new Map<Item, number>();
   const v = lates().filter((x) => !x.l.inYear);
@@ -307,8 +311,8 @@ function None() {
   return (
     <>
       見つかりません。
-      <button type="button" className="tlink2" data-treg="1" style={{ marginLeft: 14 }}>
-        ＋ 商品を登録
+      <button type="button" className="go" data-treg="1" style={{ marginLeft: 14 }}>
+        ＋ 新しい商品
       </button>
     </>
   );
@@ -326,7 +330,7 @@ function entered(e: FocusEvent) {
 }
 function typed(e: ReactInputEvent) {
   const i = S.tpick;
-  const v = amount((e.target as HTMLInputElement).value, i.unit);
+  const { n: v } = amount((e.target as HTMLInputElement).value, i.unit);
   const big = v !== null && v >= 1e4;
   S.draft = big ? null : v;
   const c = cellAt(i);
@@ -379,7 +383,8 @@ function register() {
 }
 function listClick(e: MouseEvent) {
   const i = itemAt(e);
-  if (!S.takeDone) trOf(e)?.querySelector("input")?.focus();
+  trOf(e)?.querySelector("input")?.focus();
+  $("tpane").scrollTop = 0; // 押した行の名と前回は、いちばん上に出る
   if (S.tzero && i) {
     if (!S.tset.delete(i)) S.tset.add(i);
     tpaint();
@@ -444,7 +449,7 @@ function Head() {
       <button
         type="button"
         id="tzerob"
-        className="tlink2"
+        className={S.tzero ? "tlink2 drop" : "tlink2"}
         hidden={on && (S.takeDone || (!todo().length && !redo().length && !S.tzero))}
         onClick={flipZero}
       >
@@ -517,6 +522,17 @@ function Left({ id, left, children }: { id: string; left: boolean; children: Rea
 }
 
 // ---- 右の面
+const prevRow = (i: Item): [string, string] => [
+  "前回",
+  i.prev === null ? "なし" : `${i.prev}${i.unit}`,
+];
+/** 1 商品の面が出ない間も、押した行の前回を読めるようにする。狭い窓では、一覧の前回の列を隠すため */
+const Prev = ({ i }: { i: Item }) => (
+  <div style={{ marginBottom: 22 }}>
+    <h3 style={{ marginTop: 0 }}>{i.name}</h3>
+    <Slim rows={[prevRow(i)]} />
+  </div>
+);
 /** アプリに数が残っている商品を先に見せる */
 function Zero() {
   const v = [...S.tset].sort((a, b) => have(b) - have(a));
@@ -630,7 +646,7 @@ function One({ i }: { i: Item }) {
         rows={[
           [i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`],
           ["原価", `${i.cost}円`],
-          ["前回", i.prev === null ? "なし" : `${i.prev}${i.unit}`],
+          prevRow(i),
           ["メーカー", i.supplier || "なし"],
           ...(late ? [["翌年に払う分", `${late}${i.unit}`] as [string, string]] : []),
         ]}
@@ -673,7 +689,13 @@ function press(e: MouseEvent) {
 }
 function Shown() {
   const i = pick();
-  if (S.tzero) return <Zero />;
+  if (S.tzero)
+    return (
+      <>
+        {i && <Prev i={i} />}
+        <Zero />
+      </>
+    );
   if (done)
     return (
       <>
@@ -689,7 +711,14 @@ function Shown() {
         <p style={{ marginTop: 8 }}>商品を登録すると、ここで数えられます。</p>
       </>
     );
-  return S.closing || S.takeDone ? <Sum /> : <One i={i} />;
+  return S.closing || S.takeDone ? (
+    <>
+      {S.takeDone && <Prev i={i} />}
+      <Sum />
+    </>
+  ) : (
+    <One i={i} />
+  );
 }
 function Detail() {
   const n = paneView.useKey();

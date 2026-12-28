@@ -47,7 +47,7 @@ const KNOWN_ALLOWLIST: &[(&str, &str)] = &[
     ("db::inventory_common", "validate_and_offset"),
     // CMD-01 の4関数: 40-cmd-product.md §5.4 に記載あるがコードブロック未使用のため regex 検出不可
     ("cmd::product_cmd", "update_product"),
-    ("cmd::product_cmd", "toggle_discontinue"),
+    ("cmd::product_cmd", "set_discontinued"),
     ("cmd::product_cmd", "search_products"),
     ("cmd::product_cmd", "get_product"),
     // BIZ ラッパー: CMD→DB直接依存を避けるためPR-6で追加。設計書は IO-01経由 と記載
@@ -123,6 +123,12 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
 
     map.insert("38-biz-system-service.md", vec!["biz::system_service"]);
 
+    // BIZ-12・IO-14: 商品をレジへ送り、レジの商品を読む
+    map.insert(
+        "39-biz-register-sync.md",
+        vec!["biz::register_sync", "io::square_items"],
+    );
+
     map.insert("40-cmd-product.md", vec!["cmd::product_cmd"]);
 
     // 商品 CSV 取込みパーサー: 実装済み
@@ -160,6 +166,7 @@ fn build_doc_to_modules_map() -> HashMap<&'static str, Vec<&'static str>> {
     map.insert("50-ui-read.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("51-ui-restore.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("52-ui-write.md", vec![]); // 画面。Rust の関数を持たない
+    map.insert("53-ui-receiving.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("56-ui-history.md", vec![]); // 画面。Rust の関数を持たない
     map.insert("43-cmd-settings-log.md", vec!["cmd::settings_cmd"]);
     // CMD-14・BIZ-11・IO-12・IO-13: レジとの接続

@@ -14,7 +14,7 @@
         "#xlist [data-f=cost]",
         "#pane [data-price]",
         "#pane [data-cost]",
-        "#gpane [data-job]",
+        "#gpane [data-job][data-max]",
         "#ipane [data-fprice]"
       ]
     },
@@ -28,9 +28,9 @@
         "#klist [data-c=qty]",
         "#rqty",
         "#pane [data-slip][data-u]",
-        "#gpane [data-job][data-u]",
-        "#gpane [data-cut=n][data-u]",
-        "#gpane [data-cut][data-u]"
+        "#gpane [data-job][data-u][data-max]",
+        "#gpane [data-cut=n][data-u][data-max]",
+        "#gpane [data-cut][data-u][data-max]"
       ]
     },
     "知らせる数": {
@@ -90,6 +90,10 @@
         "#rpane [data-mq]",
         "#spane [data-item]"
       ]
+    },
+    "届いた日": {
+      "入れる": "2026-12-18",
+      "部品": ["#bday"]
     }
   },
   "選ぶ欄": {
@@ -116,7 +120,8 @@
       "#wkind",
       "#wspan",
       "#cyear",
-      "#cmonth"
+      "#cmonth",
+      "#utime"
     ]
   },
   "ボタン": {
@@ -166,7 +171,6 @@
       "#tpane [data-act=inyear]",
       "#rpane [data-act=rhouse]",
       "#vpane [data-act=vset]",
-      "#vpane [data-act=vrename]",
       "#vpane [data-act=vjoin]",
       "#vpane [data-act=vsave]",
       "#cpane [data-act=cset]",
@@ -188,12 +192,15 @@
       "#upane [data-act=ugone]",
       "#bootbox [data-act=bootrun]",
       "#ugo",
-      "#wpane [data-act=wcancel]"
+      "#wpane [data-act=wcancel]",
+      "#pane [data-act=repick]"
     ],
     "前に戻す": [
       "#bundo",
       "#todo [data-once=undo]",
       "#gpane [data-act=back]",
+      "#list button.unb",
+      "#gpane button.unb",
       "#pane [data-act=undo]",
       "#pane [data-act=reprice]",
       "#spane [data-act=unspoil]",
@@ -205,6 +212,7 @@
       "#pane [data-act=unrecv]"
     ],
     "表と欄を直す": [
+      "#vpane [data-act=vreset]",
       "[data-step]",
       ".clr",
       "#klist [data-del]",
@@ -243,18 +251,19 @@
       "#kdone [data-act=kagain]",
       "#kdone [data-go=goods]",
       "#lpane [data-act=lnext]",
-      "nav [data-go=home]",
-      "nav [data-go=boxes]",
-      "nav [data-go=goods]",
-      "nav [data-go=reprice]",
-      "nav [data-go=sales]",
-      "nav [data-go=take]",
-      "nav [data-go=hist]",
-      "nav [data-go=vendor]",
-      "nav [data-go=backup]",
-      "nav [data-go=config]",
-      "nav [data-go=goods][data-add]",
-      "nav [data-go=config][data-c=size]",
+      "#menu [data-go=home]",
+      "#menu [data-go=boxes]",
+      "#menu [data-go=goods]",
+      "#menu [data-go=reprice]",
+      "#menu [data-go=sales]",
+      "#menu [data-go=take]",
+      "#menu [data-go=hist]",
+      "#menu [data-go=vendor]",
+      "#menu [data-go=backup]",
+      "#menu [data-go=config]",
+      "#menu [data-go=goods][data-add]",
+      "#menu [data-go=config][data-c=size]",
+      "#menub",
       "#trail [data-crumb]",
       "#todo [data-go=box]",
       "#todo [data-go=sales]",
@@ -287,6 +296,7 @@
       "#sgoods",
       "#sprev",
       "#snext",
+      "#stoday",
       "#sgo",
       "#sback",
       "#pprev",
@@ -334,6 +344,7 @@
       "#gpane [data-act=edit]",
       "#gpane [data-act=lowedit]",
       "#gpane [data-act=noteedit]",
+      "#gpane [data-act=unhide]",
       "#gpane [data-act=mate]",
       "#pane [data-act=slipedit]",
       "#pane [data-act=costedit]",
@@ -350,7 +361,7 @@
       "#ipane [data-act=inext]",
       "#tpane [data-act=tpaper]",
       "#vpane [data-act=vmerge]",
-      "#vpane [data-act=vadd]",
+      "#vadd",
       "#vpane [data-act=vto]",
       "#clist [data-c=size]",
       "#clist [data-c=low]",
@@ -371,7 +382,8 @@
       "#umore",
       "#bootbox [data-act=bootpick]",
       "#bootbox [data-act=boottry]",
-      "#xdone [data-act=xmore]"
+      "#xdone [data-act=xmore]",
+      "#bagain"
     ],
     "やめる": [
       "#dstop",
@@ -389,6 +401,8 @@
       "#tpane [data-act=stay]",
       "#upane [data-act=ustop]",
       "#uend",
+      "#bwait",
+      "#bbye",
       "#bootbox [data-act=bootstop]",
       "#cstop"
     ],
@@ -404,7 +418,10 @@
     ]
   },
   "覚える物": {
+    "この PC に残る": ["fit want"],
     "アプリを閉じるまで残る": [
+      "fit menu",
+      "fit grip",
       "S.started",
       "S.pick",
       "S.tpick",
@@ -430,6 +447,7 @@
       "Frame routes"
     ],
     "打ちかけ。済むか消すまで残る": [
+      "vendor half",
       "S.rnone",
       "S.kfrom",
       "bulk rows",
@@ -441,7 +459,9 @@
       "regist adding",
       "regist other",
       "regist errs",
-      "confirm marks"
+      "confirm marks",
+      "box dirty",
+      "box dayBad"
     ],
     "次の操作で消える。画面を移っても残る": [
       "shared shut",
@@ -456,14 +476,20 @@
       "link said",
       "vendor said",
       "vendor turned",
+      "goods dids",
+      "goods turned",
       "goods lowEdit",
       "goods noteEdit",
       "confirm sure",
-      "box undo"
+      "shell stuck",
+      "shell asking",
+      "box undo",
+      "box turned"
     ],
     "その画面へ入り直すと消える": [
       "bulk done",
       "goods done",
+      "goods pin",
       "link did",
       "take done",
       "S.bgone",
@@ -529,7 +555,11 @@
       "confirm win",
       "confirm make",
       "confirm from",
-      "confirm opened"
+      "confirm decide",
+      "confirm opened",
+      "box missed",
+      "box why",
+      "box first"
     ],
     "描くたびに作り直す写し": [
       "box bad",
@@ -543,6 +573,7 @@
       "goods sorted",
       "goods rows",
       "goods drawn",
+      "goods top",
       "goods folds",
       "goods sort",
       "goods words",
@@ -564,7 +595,8 @@
       "take rows",
       "take cells",
       "take asked",
-      "vendor bad"
+      "vendor bad",
+      "box read"
     ]
   }
 }

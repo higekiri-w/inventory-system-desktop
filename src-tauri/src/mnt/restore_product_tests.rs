@@ -1,7 +1,9 @@
 //! 復元で消えた商品の一覧と、入れ直しの試験（71 §71.7 手順 2a・6a、43 §43.9、30 §4.2 手順 3。MNT-01-D14）
 #![cfg(test)]
 
-use crate::biz::product_service::tests::{default_create_request, instore, jan, stored};
+use crate::biz::product_service::tests::{
+    default_create_request, instore, jan, read_register, register_item, stored,
+};
 use crate::biz::product_service::{
     create_product, update_product, ProductCreateRequest, ProductCreateResult, ProductUpdateRequest,
 };
@@ -9,6 +11,7 @@ use crate::biz::BizError;
 use crate::db::product_repo::ProductStockUnit;
 use crate::db::test_support::setup_test_db;
 use crate::db::{system_repo, DbConnection};
+use crate::io::register_item::RegisterItem;
 use crate::mnt::backup::{
     RestoreBackupResult, RestoreMissingProduct, RestorePreviousProduct, RestorePreviousStockRange,
 };
@@ -291,6 +294,25 @@ fn test_restore_missing_req901_number_taken_by_another_product_is_not_given_back
         // 控えの次の番号 2・今の次の番号 3 → 1,000 進めて 1,003
         assert_eq!(back.instore_code, given.then(|| instore(2, 1_003)));
     }
+}
+
+#[test]
+fn test_restore_missing_req901_own_item_on_the_register_keeps_the_number() {
+    // REQ-901 / 30 §4.2 手順 3: レジに残った、消えた商品自身の品を読んだ後でも、前の番号で入れ直す
+    let (dir, conn, backup, lost) = one_missing_product();
+    let (mut conn, _) = restore_with_result(conn, &dir, &backup);
+    let next = crate::db::instore_code_repo::next_serial(&conn).unwrap();
+    let own = RegisterItem {
+        mark: Some(lost.product_code.clone()),
+        ..register_item("V1", None, lost.instore_code.as_deref())
+    };
+    read_register(&mut conn, vec![own]);
+    let back = put_back(&mut conn, &lost.product_code, None).unwrap();
+    assert_eq!(back, lost);
+    assert_eq!(
+        crate::db::instore_code_repo::next_serial(&conn).unwrap(),
+        next
+    );
 }
 
 #[test]
@@ -930,7 +952,7 @@ fn test_restore_missing_req901_previous_set_keeps_products_values_right_before_r
     let discontinued = create(named("控えの後の廃番"));
     let recheck = create(named("控えの後の要再確認"));
     // 合成: 負の在庫数と、要再確認の写し（在庫数 9、範囲 7〜12）
-    crate::biz::product_service::toggle_discontinue(&mut conn, &discontinued.0).unwrap();
+    crate::biz::product_service::set_discontinued(&mut conn, &discontinued.0, true).unwrap();
     conn.execute(
         "UPDATE products SET stock_quantity = -4 WHERE product_code = ?1",
         [&discontinued.0],

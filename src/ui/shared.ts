@@ -15,18 +15,31 @@ export const rval = (id: string) => $(id).value.normalize("NFKC").trim();
 export const rtitle = () =>
   [rval("rname"), rval("rsize"), rval("rcolor")].filter(Boolean).join(" ");
 
-// 数: m の商品は 0.1 刻みの小数、ほかは整数。打っていなければ null
 export function R2(x: number) {
   return Math.round(x * 100) / 100;
 }
 export function digits(v: string) {
   return v.normalize("NFKC").replace(/[^0-9]/g, "");
 }
-export function amount(v: string, unit: string) {
-  if (unit !== "m") return digits(v) ? +digits(v) : null;
-  const t = v.normalize("NFKC").replace(/[^0-9.]/g, "");
-  return /^\d*\.?\d*$/.test(t) && /\d/.test(t) ? R2(+t) : null;
+/** 数の欄の字を読む（SPEC-UNIT-D3、UI-WRITE-D7）。n は画面の数、whole は裏側へ送る整数（m は cm、単位「原価」は 1/100円）、why は受けない訳。空なら n だけが無い。max を渡せば、それを越える数と、読んだ番号とみなす 8 桁から上（頭が 0 でも）を断る */
+export function amount(v: string, unit?: string, max?: number) {
+  const t = v.trim().replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  const m = unit === "m" || unit === "原価";
+  const [, a, b = ""] = (m ? /^(\d+)(?:\.(\d{1,2}))?$/ : /^(\d+)$/).exec(t) ?? [];
+  if (!a)
+    return {
+      n: null,
+      whole: 0,
+      why: t && (m ? `0.01${unit === "m" ? "m" : "円"}までの数で打つ` : "0から9の数字だけで打つ"),
+    };
+  const whole = m ? +a * 100 + +b.padEnd(2, "0") : +a;
+  const n = m ? whole / 100 : whole;
+  const big = max !== undefined && (a.length >= 8 || n > max);
+  return { n, whole, why: big ? "数が大きすぎる" : "" };
 }
+/** 欄に書いてある単位（data-u）と上限（data-max）で読む。打ったときも、−＋ と矢印も、ここを通る */
+export const typedIn = ({ value, dataset: { u, max } }: HTMLInputElement) =>
+  amount(value, u, max === undefined ? undefined : +max);
 /** 店の在庫 */
 export function have(i: Item) {
   return R2(i.base);
@@ -49,6 +62,12 @@ export function plain(v: string) {
 }
 /** 名前の順。数は数として比べる。localeCompare に渡す形は、比べるたびに並べ方を作り直すので、20 倍ほど遅い */
 export const byText = new Intl.Collator("ja", { numeric: true }).compare;
+/** 変わった所を 1 回だけ青くする。動きを減らす設定では、残る印だけ */
+export const flash = (...v: (Element | null | undefined)[]) => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const e of v.flatMap((x) => (x ? [x, ...x.querySelectorAll("*")] : [])))
+    e.animate([{ offset: 0, backgroundColor: "#0067c0", color: "#fff" }], 900);
+};
 export function dlgopen(id: string, on: boolean) {
   const d = document.getElementById(id) as HTMLDialogElement;
   if (on) d.showModal();
@@ -85,6 +104,16 @@ export const sign = (n: number) => `${n > 0 ? "＋" : n < 0 ? "−" : ""}${Math.
 export const neg = (n: number) => `${n}`.replace("-", "−");
 /** 店内コード */
 export const inst = (no?: string) => !!no && no.startsWith("24");
+/** この PC の今日。裏側が「今日」を決めるのと同じ時計 */
+export const today = () => {
+  const t = new Date();
+  return ymd(t.getFullYear(), t.getMonth() + 1, t.getDate());
+};
+/** 「2026-12-27」を「12月27日」に。now と同じ年でなければ、年も付ける */
+export const dayName = (date: string, now: string) => {
+  const [y, m, d] = date.split("-");
+  return `${y === now.slice(0, 4) ? "" : `${y}年`}${+m}月${+d}日`;
+};
 export const ymd = (y: number, m: number, d: number) =>
   `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 export const dname = (x: Pick<Day, "y" | "m" | "d">) =>

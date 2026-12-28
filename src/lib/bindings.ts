@@ -18,12 +18,8 @@ export const commands = {
 	updateProduct: (productCode: string, req: ProductUpdateRequest_Deserialize) => typedError<ProductUpdateResult, CmdError>(__TAURI_INVOKE("update_product", { productCode, req })),
 	// 商品価格を改定する。
 	reviseProductPrice: (input: PriceRevisionInput) => typedError<PriceRevisionResult, CmdError>(__TAURI_INVOKE("revise_product_price", { input })),
-	/**
-	 *  廃番状態を切り替える
-	 *
-	 *  戻り値は is_discontinued の新しい値。
-	 */
-	toggleDiscontinue: (productCode: string) => typedError<boolean, CmdError>(__TAURI_INVOKE("toggle_discontinue", { productCode })),
+	// 商品を廃番にするか、廃番をやめる
+	setDiscontinued: (productCode: string, discontinued: boolean) => typedError<null, CmdError>(__TAURI_INVOKE("set_discontinued", { productCode, discontinued })),
 	// 商品を検索する（ページング対応）
 	searchProducts: (query: ProductSearchQuery) => typedError<PaginatedResult<ProductWithRelations>, CmdError>(__TAURI_INVOKE("search_products", { query })),
 	// 部門選択候補を全件取得する
@@ -251,7 +247,7 @@ export const commands = {
 	// 最後の失敗の、画面に出せる文
 	message: string,
 } | null, CmdError>(__TAURI_INVOKE("get_auto_backup_failure")),
-	// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+	// 最後の記録の時刻、戻した後のバックアップの印、毎日の自動バックアップの決まりを返す（§43.8.0）
 	getBackupScreenState: () => typedError<BackupScreenState, CmdError>(__TAURI_INVOKE("get_backup_screen_state")),
 	// バックアップ一覧を取得する（§43.8）
 	listBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_backups")),
@@ -389,6 +385,10 @@ export type BackupScreenState = {
 	last_operation_at: string | null,
 	// 戻した後のバックアップの印（71 MNT-01-D17）
 	restored_backup: string | null,
+	// 毎日の自動バックアップをとるか。時計と同じ関数で読む
+	auto_backup: boolean,
+	// 毎日とる時刻（HH:MM）。空か、時計が読めなければ無い
+	backup_time: string | null,
 };
 
 export type BatchAssignment = {
@@ -1204,6 +1204,9 @@ export type ReceivingRecordDetailItem = {
 	cost_price_centi: number,
 	// 行の金額（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
 	line_cost_centi: string,
+	// 入れた時の在庫の前と後。取り消した記録でも出す。動きが無ければ None
+	stock_before: number | null,
+	stock_after: number | null,
 };
 
 // 入庫記録一覧表示用（supplier_name JOIN済み）
@@ -1218,6 +1221,12 @@ export type ReceivingRecordWithSupplier = {
 	created_at: string,
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
 	canceled_at: string | null,
+	// 明細の数。取り消した記録も、明細のまま数える（下の 2 つも同じ）
+	item_count: number,
+	// 個数の商品の、数の和
+	piece_total: number,
+	// m の商品の、長さの和（cm）
+	length_total_cm: number,
 };
 
 // 記録の取消の結果（31 §12.6c）

@@ -46,7 +46,7 @@ export function view() {
 export const Shut = ({ id, title, children }: { id: string; title: string; children: string }) => (
   <main id={id} className="split one" hidden>
     <div className="left">
-      <div className="shut">
+      <div className="shutpage">
         <h2>{title}</h2>
         <p>{children}</p>
       </div>
@@ -195,7 +195,8 @@ export function SearchBox(props: InputHTMLAttributes<HTMLInputElement>) {
   );
 }
 
-const MARK = /(足りない|多い|返す|替える|数え直す|上がった|まだ|もう一度数える|ですか|違う)$/;
+const MARK =
+  /(足りない|多い|返す|替える|数え直す|上がった|まだ|選び直す|もう一度数える|ですか|違う)$/;
 /** 店主が決めることにだけ印を付ける */
 export const mark = (t: string) => (MARK.test(t) ? <span className="mk">{t}</span> : t);
 export const Btn = ({

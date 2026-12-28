@@ -1,5 +1,14 @@
 // 全部の画面と窓を開いて回る。parts.mjs は happy-dom で、overflow.mjs が書き出す page は browser で、同じ物を使う。
 // page へは文字のまま入れるので、ここでは import を使わない。
+// 窓の幅と高さ、右の枠の幅（狭い窓では、出せる幅まで）
+export const SIZES = [
+  [960, 600, 280],
+  [960, 600, 480],
+  [1280, 680, 360],
+  [1366, 768, 360],
+  [1366, 768, 480],
+  [1920, 1040, 360],
+];
 export const shown = (e) => {
   const box = e.closest("dialog");
   return !e.closest("[hidden]") && (!box || box.open);
@@ -12,7 +21,7 @@ export function nameOf(e) {
   if (e.matches(".clr")) return ".clr"; // 探す欄の ×
   if (e.matches("[data-step]")) return "[data-step]"; // −＋
   const at = e.parentElement.closest("[id]:not(#root)");
-  const box = at ? `#${at.id}` : e.closest("nav") ? "nav" : "main";
+  const box = at ? `#${at.id}` : "main";
   const data = [...e.attributes]
     .map(({ name, value }) => [name.replace(/^data-/, ""), value, name])
     .filter(
@@ -86,7 +95,7 @@ export function enlarge(html, scene = "") {
   return s;
 }
 
-/** 順に押すだけでは出ない所への道。「css」は押す、「css ← 値」は打つか選ぶ、「css *」は無くなるまで押す。「css〈字〉」はその字のある物、「?css」は無ければ飛ばす */
+/** 順に押すだけでは出ない所への道。「css」は押す、「css ← 値」は打つか選ぶ（値の終わりが ⏎ なら Enter も）、「css *」は無くなるまで押す。「css〈字〉」はその字のある物、「?css」は無ければ飛ばす。「×」は窓を閉じる */
 const N = (go) => `nav [data-go=${go}]`;
 const box = [N("boxes"), "#blist tr〈足りない〉"];
 const sure = ["?#cdlg [data-ok][aria-pressed=false] *", "#cdlg #cgo"];
@@ -116,6 +125,15 @@ const PATHS = [
     "[data-act=costok]",
     "[data-act=once]",
   ],
+  // 足せなかった番号が 5 つ並び、数を読めず、選べない日
+  [
+    ...box,
+    ...[1, 2, 3, 4, 5].map((n) => `#bq ← 499999999999${n}⏎`),
+    "#rows input ← 2900000000999",
+    "#bday ← 2030-01-01",
+  ],
+  // 前に入れた仕入れを取り消す
+  [N("boxes"), "#blist tr:last-child", "#bdel"],
   // 登録しかけの商品は、値札のボタンでなく「決める」で売価を決める
   [
     ...box,
@@ -221,8 +239,19 @@ const PATHS = [
     "#cdlg #cgo",
   ],
   [N("take"), "#tq ← ない商品", "[data-treg]"],
-  // 保存できず（check/sample/back.ts）、やめる
-  [N("vendor"), "[data-act=vadd]", "[data-vn] ← 失敗の見本", "[data-act=vsave]", "#lostgo"],
+  // 番号の商品が、絞り込みで外れている
+  [N("goods"), "#nopen", "#nmin ← 99999", "#q ← 2900000000001", "#nopen", "[data-act=unhide]"],
+  // 保存できず（check/sample/back.ts）、窓の × を 2 回押し、やめる
+  [
+    N("vendor"),
+    "#vadd",
+    "[data-vn] ← 失敗の見本",
+    "[data-act=vsave]",
+    "×",
+    "×",
+    "#bwait",
+    "#lostgo",
+  ],
   [
     N("take"),
     "#tzerob",
@@ -253,8 +282,10 @@ async function click(d, e) {
 }
 function put(w, e, v) {
   e.focus();
-  e.value = v;
+  e.value = v.replace("⏎", "");
   e.dispatchEvent(new w.Event(e.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  if (v.endsWith("⏎"))
+    e.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 }
 /** 商品を n 個足す。人と同じく、まとめて登録の表に貼る */
 async function addGoods(w, n, visit) {
@@ -286,8 +317,13 @@ async function addGoods(w, n, visit) {
 }
 
 /** open(場面) で開き、押していない物が無くなるまで押し、押す・打つたびに visit(窓, 場所) を呼ぶ。
- *  valueOf(欄) は打つ値で、undefined なら打たない */
-export async function tour(open, valueOf, visit, { goods = 40, limit = 320, paths = true } = {}) {
+ *  valueOf(欄) は打つ値で、undefined なら打たない。keep は、1 つの道を歩く関数を受けて呼ぶ */
+export async function tour(
+  open,
+  valueOf,
+  visit,
+  { goods = 40, limit = 320, paths = true, keep = (walk) => walk() } = {},
+) {
   const menu = [...(await open("")).document.querySelectorAll("nav button")].map(
     (b) => b.dataset.go,
   );
@@ -303,8 +339,20 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
     ["restored", -1, [N("backup"), "[data-act=uundo]", "[data-act=uasks]", "[data-act=urun]"]],
     ["restored", -1, ["[data-act=uclose]", "[data-act=ufail]", ...restore, "[data-act=ugone]"]],
     ["broken", -1, ["[data-act=bootpick]", "[data-act=bootstop]"]],
+    // 店の版の仕入れ。選び直す行、保存の失敗、番号を調べられなかった物、済みと、その取り消し
+    [
+      "store",
+      -1,
+      [
+        ...[N("boxes"), "#blist tr:nth-child(2)", "[data-act=repick]", "#rows input ← 9998"],
+        ...["[data-act=costedit]", "[data-cost] ← 99999.99", "[data-act=costok]", "#lostgo"],
+        ...[N("boxes"), "#blist tr:nth-child(3)", "#bagain"],
+        ...[N("boxes"), "#blist tr:nth-child(6)", "#bdel"],
+        ...["#go", "#cgo"],
+      ],
+    ],
   );
-  for (const [scene, start, late] of starts) {
+  const walk = async (scene, start, late) => {
     const w = await open(scene);
     const d = w.document;
     const home = () => d.querySelectorAll("nav button")[start]?.click();
@@ -312,6 +360,11 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
     if (Array.isArray(late)) {
       await visit(w, screenOf(d).id);
       for (const step of late) {
+        if (step === "×") {
+          w.dispatchEvent(new w.Event("cross"));
+          await visit(w, screenOf(d).id);
+          continue;
+        }
         const [, may, css, text = "", v] = /^(\??)(.*?)(?:〈(.*)〉)?(?: ← (.*)| \*)?$/.exec(step);
         const get = () =>
           [...d.querySelectorAll(css)].find((e) => shown(e) && e.textContent.includes(text));
@@ -327,7 +380,7 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
         } while (step.endsWith(" *") && get());
         await visit(w, screenOf(d).id);
       }
-      continue;
+      return;
     }
     home();
     const did = new Map(); // 部品の名 → 押したときの字
@@ -385,5 +438,6 @@ export async function tour(open, valueOf, visit, { goods = 40, limit = 320, path
       if (start < 0 || homes++ > 25) break;
       home();
     }
-  }
+  };
+  for (const at of starts) await keep(() => walk(...at));
 }

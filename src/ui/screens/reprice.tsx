@@ -172,7 +172,7 @@ function Line({ x, k }: { x: Row; k: number }) {
             {`${x.v.length}${i.color ? "色" : "つ"} `}
             <button
               type="button"
-              className="split"
+              className="undo"
               data-split={k}
               aria-label={`${n}を1つずつにする`}
             >
@@ -303,7 +303,7 @@ function Head() {
       <button
         type="button"
         id="xclear"
-        className="tlink2"
+        className={old ? "tlink2" : "tlink2 drop"}
         hidden={rowsView.useKey() > 0 && !xrows.length && !old}
         onClick={clear}
       >
@@ -421,7 +421,7 @@ function Done() {
               続けて変える
             </Btn>
             {done.undo && (
-              <Btn act="xundo" cls="undo">
+              <Btn act="xundo" cls="undo drop">
                 取り消す
               </Btn>
             )}
@@ -502,7 +502,7 @@ function Choose() {
         <SearchBox
           id="xq"
           autoComplete="off"
-          placeholder="読む、名前か番号を打つ"
+          placeholder="読む、名前、番号"
           aria-label="変える商品を探す"
           onInput={findHits}
           onKeyDown={findKey}
@@ -584,7 +584,7 @@ function PickHead() {
       <button
         type="button"
         id="pall"
-        className="tlink2"
+        className={n > 0 && allOn() ? "tlink2 drop" : "tlink2"}
         hidden={n > 0 && (!seen.length || seen.length > 200)}
         onClick={() => {
           flip(seen, !allOn());
@@ -603,7 +603,7 @@ function PickFoot() {
       <button
         type="button"
         id="pstop"
-        className="tlink2"
+        className="tlink2 drop"
         onClick={() => {
           dlgopen("pickdlg", false);
         }}

@@ -133,13 +133,17 @@ fn create_product(conn: &mut DbConnection, req: ProductCreateRequest) -> Result<
 | 関数 | すること |
 |---|---|
 | `product_service::settle_number` | 登録・まとめて登録・入庫の新しい商品・JAN の訂正が、どれもここを通る。JAN があれば、`check_jan_is_free` を通し、同じ JAN のほかの商品（廃番も含む）が、画面の見せた商品と同じ集合のときだけ進む。違えば、今の商品を候補として返して断る（`JanCandidates`）。店内コードは付けない。JAN が無ければ、`issue` で 1 つ付ける |
-| `instore_code::issue` | 通し番号を 1 つ取って進める。その番号を JAN か店内コードに持つ商品があれば、次を取る。部門は 1〜99 で、外なら「この部門には店内コードを付けられません」。上限（99,999,999）まで使い切ったら「店内コードの番号を使い切りました。開発の担当へ連絡してください」 |
+| `instore_code::issue` | 通し番号を 1 つ取って進める。その番号を JAN か店内コードに持つ商品があれば、次を取る。前に読んだレジの商品が SKU か JAN に持っていても、次を取る。部門は 1〜99 で、外なら「この部門には店内コードを付けられません」。上限（99,999,999）まで使い切ったら「店内コードの番号を使い切りました。開発の担当へ連絡してください」 |
 | `instore_code::check_jan_is_free` | JAN として入れる番号が、どれかの商品の店内コードなら、その商品の名前を出して断る。頭 24 で、通し番号の所が次の番号より前なら、持つ商品が無くても断り、番号なしの登録と、復元で消えた商品の一覧を案内する |
 | `instore_code::is_valid_sales_number` | 読取りに使える番号か（全桁 0 を除く ASCII 数字 8 桁か 13 桁で、検査数字が合う） |
 
 番号から商品を引くのは `lookup_product_number`（[20](20-io-product-repo.md) §2.3）の 1 つにする。JAN でも店内コードでも、その番号の商品を全部返す。
 
 - **一度出した番号は、使い直さない**（TD-108）。次の番号は戻さず、出した番号の一覧は持たない。復元の後は、読めた番号より先へ進める（[71](71-mnt-backup.md) §71.7）。それでも重なりうる場合は、[ADR の「復元の後の番号に残る限界」](../adr/2026-12-18-square-register.md#復元の後の番号に残る限界)と、そこから指す DB の傷みの限界（71 の MNT-01-D14）にある。
+- **レジに先に在る番号は、付けるときに飛ばす**。見るのは、[レジの商品の表](../db-design/register-tables.md)（32）の `seen` の SKU と JAN で、13 桁が同じ物だけ。頭が 24 というだけでは飛ばさない。結んでいない品、「レジだけに置く」の品、レジで消えた品も見る。
+  - レジの状態のせいで、登録を止めない。レジにつないでいない間、まだ読み終えていない間、ネットが切れている間は、前に読めた分だけを見て付ける。付けるときに Square へ読みに行かない。例外は復元の後だけで、[ADR の SPEC-SQ-D11](../adr/2026-12-18-square-register.md) のとおり、L10 からは照合が済むまで待つ（L8 が作る）。
+  - まだ読んでいない番号とは、重なりうる。どんなときかは、[37](37-biz-register-items.md) の「受け入れる穴」に在る。
+  - 復元で消えた商品に、前の店内コードをそのまま戻せるかの判定（§4.2 手順 3）には、レジの番号を使わない。レジに在るのはその商品自身なので、見ると、貼ってあるラベルの番号を捨てて新しい番号を付けてしまう。だから、レジを見るのは `issue` だけにし、`product_repo::is_number_used` には足さない。
 - **頭 24 の外の番号は、通し番号の所が小さいと JAN に入れられない。** 出てきたら、番号なしで登録してラベルを貼る。
 - **登録の再送表と次の番号の書込み**は、`instore_code_repo::write_one_row` を通り、書けた行が 1 行でなければ失敗にする。trigger などで error なしに 0 行で終わっても書けたことにせず、呼出し側の TX 全体を戻す。
 - **JAN の誤登録**は、商品の変更（§4.4）で直す（TD-1356）。赤に青の JAN を付けて登録しても、赤を直せば、青を本来の JAN で新しく登録できる。それぞれの在庫の記録は、元の商品に付いたまま動かない。
@@ -236,24 +240,25 @@ fn revise_product_price(
 
 ---
 
-### 4.5 toggle_discontinue
+### 4.5 set_discontinued
 
-**関数要求**: 商品の廃番フラグを反転する（BIZ-01-D3 / SPEC-PLS-D4）
+**関数要求**: 商品を廃番にするか、廃番をやめる（REQ-102）
 
 **シグネチャ**:
 ```
-fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result<bool, BizError>
+fn set_discontinued(conn: &mut DbConnection, product_code: &str, discontinued: bool) -> Result<(), BizError>
 ```
 
 **処理ステップ**:
 1. product_repo::find_by_product_code(product_code) → existing
    - None → BizError::NotFound
-2. new_status = !existing.is_discontinued
+2. 今の値と同じなら、何も書かずに成功する（操作ログも書かない）
 3. **トランザクション開始**
-4. product_repo::update_product() を呼ぶ
+4. product_repo::update_product() で `is_discontinued` を書く
 5. system_repo::insert_operation_log(operation_type="product_discontinue")
 6. **COMMIT**
-7. new_statusを返す（trueなら廃番になった、falseなら復帰した）
+
+反転にしない。画面が見ていた値と DB の値が違うか、同じ要求が 2 度届くと、押したのと逆になるためだ（[52](52-ui-write.md) の UI-WRITE-D7）。
 
 ---
 

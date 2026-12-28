@@ -1,5 +1,6 @@
 // 店の版の入口。商品と取引先を読み終えてから、画面を開く
 import "./ui/next.css";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { load } from "./ui/data/load";
@@ -8,11 +9,37 @@ const box = document.getElementById("root");
 if (!box) throw new Error("#root がない");
 const root = createRoot(box);
 
-const show = (children: ReactNode) => {
+/** 窓の ×。画面を開くまでは無く、そのまま閉じる */
+let shut: ((bye: () => void) => void) | undefined;
+/** × の受け口を 1 つ置く。壊れたら、止めずに閉じる（D-153 の (4)） */
+async function watch() {
+  const bye = () => void getCurrentWindow().destroy();
+  try {
+    await getCurrentWindow().onCloseRequested((e) => {
+      if (!shut) return;
+      try {
+        shut(bye);
+      } catch (x) {
+        console.error(x);
+        return;
+      }
+      e.preventDefault();
+    });
+    sessionStorage.setItem("shut", "1");
+  } catch (e) {
+    console.error(e);
+    // 読み直した後は、前の受け口が裏側に残り、× が効かない
+    if (sessionStorage.getItem("shut")) bye();
+  }
+}
+void watch();
+
+/** 窓の真ん中に出す。wait は、読んでいる間 */
+const show = (children: ReactNode, wait = false) => {
   root.render(
-    <main className="split one">
+    <main id="boot" className="split one">
       <div className="left">
-        <div id="bootbox" role="status">
+        <div id="bootbox" role="status" className={wait ? "wait" : ""}>
           {children}
         </div>
       </div>
@@ -20,7 +47,7 @@ const show = (children: ReactNode) => {
   );
 };
 async function open() {
-  show(<h2>商品を読んでいます</h2>);
+  show(<h2>開いています</h2>, true);
   try {
     await load();
   } catch (e) {
@@ -50,6 +77,7 @@ async function open() {
     );
     return;
   }
+  shut = ui.shut;
   try {
     ui.start(root);
   } catch (e) {

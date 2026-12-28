@@ -1,19 +1,20 @@
 // 枠: 左の目次、上の帯（道筋と、保存に失敗したときの帯）、画面の行き来
 import { Fragment, type ComponentType, type ReactNode } from "react";
-import { boxWin, brows, newBox, openBox, paint, priceWin } from "../box";
+import { brows, openBox, paint, priceWin } from "../box";
 import { confirm, retry, type Win } from "../confirm";
 import { done } from "../data/backup";
 import { deliveries } from "../data/box";
 import { reg, saveReg } from "../data/config";
-import { bar, held, hold, lostPaint, lostView } from "../data/send";
+import { bar, closeWhen, held, lostPaint, lostView, send } from "../data/send";
 import type { Delivery } from "../data/types";
+import { closeMenu, fit, toggleMenu, watchFit } from "../fit";
 import { ICON, Svg, view } from "../parts";
-import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
+import { $, NAV, afterShut, clock, dlgopen, typedIn } from "../shared";
 import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
-import { bulkWin, kadd } from "./bulk";
+import { bulkWin } from "./bulk";
 import { fileWin } from "./file";
-import { addNew, tagWin } from "./goods";
+import { tagWin } from "./goods";
 import { summary } from "./home";
 import { regWin } from "./link";
 import { repriceWin } from "./reprice";
@@ -45,6 +46,8 @@ export interface Route {
   arrive: ((t: HTMLElement) => void) | null;
   /** 道筋で戻ったときの描き直し */
   back: (() => void) | null;
+  /** 打ちかけを post で積む。読めなければ、その欄へ焦点を移して false */
+  take?: () => boolean;
   /** 左の目次に無い画面で、印を付けるボタン */
   nav?: DOMStringMap;
 }
@@ -97,7 +100,7 @@ function Item({
 export function Nav() {
   barView.useKey();
   return (
-    <nav aria-label="店の在庫" inert={trail.at(-1)?.go === "boot"}>
+    <nav id="menu" aria-label="店の在庫" inert={trail.at(-1)?.go === "boot"}>
       <Item go="home" icon={<path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z" />}>
         ホーム
       </Item>
@@ -150,7 +153,7 @@ export function Nav() {
 /** 道筋で戻ったときは、絞り込みや打ちかけをそのまま残す */
 function back(x: At) {
   if (x.d) {
-    openBox(x.d, true);
+    openBox(x.d);
     return;
   }
   enter(x, "in");
@@ -165,6 +168,18 @@ export function Bar() {
   const at = trail.at(-1);
   return (
     <div id="bar">
+      <button
+        type="button"
+        id="menub"
+        aria-label="メニュー"
+        title="メニュー"
+        aria-controls="menu"
+        onClick={toggleMenu}
+      >
+        <Svg>
+          <path d="M4 7h16M4 12h16M4 17h16" />
+        </Svg>
+      </button>
       <ol id="trail" aria-label="ここまでの道筋">
         <Fragment key={n}>
           {trail.map((x, k) => (
@@ -175,6 +190,7 @@ export function Bar() {
                 <button
                   type="button"
                   data-crumb={k}
+                  title={title(x)}
                   onClick={() => {
                     back(x);
                   }}
@@ -186,73 +202,80 @@ export function Bar() {
           ))}
         </Fragment>
       </ol>
-      <button
-        type="button"
-        id="bnewbox"
-        className="go"
-        hidden={at?.go !== "boxes" || !on("boxes")}
-        onClick={newBox}
-      >
-        ＋ 新しい仕入れ
-      </button>
-      <button
-        type="button"
-        id="bnew"
-        className="go"
-        hidden={at?.go !== "box" || !!at.d?.old}
-        onClick={() => {
-          kadd(S.dv);
-        }}
-      >
-        ＋ 商品を登録
-      </button>
-      <button
-        type="button"
-        id="more"
-        className="go"
-        hidden={at?.go !== "goods" || S.adding || !on("regist")}
-        onClick={addNew}
-      >
-        ＋ 商品を登録
-      </button>
       <LostBar />
     </div>
+  );
+}
+/** 一覧のすぐ上の右端に置く、足すボタン。出すかどうかは、今いる所で決まる */
+export function Add({
+  id,
+  when,
+  onClick,
+  children,
+}: {
+  id: string;
+  when: (at: At) => boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  barView.useKey();
+  const at = trail.at(-1);
+  return (
+    <button type="button" id={id} className="go add" hidden={!!at && !when(at)} onClick={onClick}>
+      {children}
+    </button>
   );
 }
 /** 保存に失敗したとき。画面はそのまま残し、上の帯で言う。移ろうとしたら、先に聞く */
 function LostBar() {
   lostView.useKey();
-  if (bar.wait)
+  if (bar.wait && held)
     return (
       <div id="lost" role="status">
-        保存しています
+        {bar.read ? "読んでいます" : "保存しています"}
       </div>
     );
   return (
     <div id="lost" role="alert" hidden={!S.lostBy}>
-      <span className="ng">保存できませんでした。</span>
-      <span id="lostkeep" hidden={!!S.leaving}>
-        {held && bar.id ? `（${bar.id}）` : "打った内容は残っています。"}
+      <span className="ng">
+        {bar.on && bar.what && `${bar.what}を`}
+        {bar.on && bar.read
+          ? "読めませんでした。"
+          : bar.on && bar.unsure
+            ? "保存できたか分かりません。"
+            : "保存できませんでした。"}
+      </span>
+      <span id="lostkeep" hidden={!!S.leaving || (bar.on && bar.read && !bar.why && !bar.id)}>
+        {(bar.on && (bar.why || (bar.id && `（${bar.id}）`))) || "打った内容は残っています。"}
       </span>
       <button
         type="button"
         id="lostgo"
-        className="tlink2"
-        hidden={!S.leaving && !held}
+        className="tlink2 drop"
+        hidden={bar.on ? !bar.drop : !S.leaving}
         onClick={() => {
+          if (bar.on) {
+            // 打ちかけも積んでから捨てる。読み直した値が、打った物を消さないように
+            if (!take()) return;
+            const { drop } = bar;
+            S.lostBy = null;
+            lostPaint();
+            drop?.();
+            return;
+          }
           const t = S.leaving;
           S.lostBy = S.leaving = S.draft = null;
-          hold(false);
-          if (t) t.click();
-          else document.querySelector<HTMLElement>("main:not([hidden]) .pane h2")?.focus();
+          lostPaint();
+          t?.click();
         }}
       >
-        {held ? "保存しない" : "保存しないで移る"}
+        {!bar.on ? "保存しないで移る" : bar.read ? "やめる" : "保存しない"}
       </button>
       <button
         type="button"
         id="lostdo"
         className="go"
+        hidden={bar.on && !!bar.why}
         onMouseDown={(e) => {
           e.preventDefault();
         }}
@@ -263,7 +286,7 @@ function LostBar() {
           again?.();
         }}
       >
-        もう一度保存
+        {bar.on && bar.read ? "もう一度読む" : "もう一度保存"}
       </button>
     </div>
   );
@@ -271,7 +294,6 @@ function LostBar() {
 /** 保存するボタンと、先に出す確認の窓。null なら窓を出さない。tag だけは、仕入れの面のボタン */
 const winOf = (b: HTMLElement): (() => Win | null) | undefined => {
   const saves: Record<string, () => Win | null> = {
-    go: boxWin,
     kgo: bulkWin,
     igo: fileWin,
     xgo: repriceWin,
@@ -285,6 +307,64 @@ const winOf = (b: HTMLElement): (() => Win | null) | undefined => {
 };
 const isSave = (b: HTMLElement) =>
   b.id === "tgo" ? S.draft === null && (S.tzero || S.closing) : !!b.id && !!winOf(b);
+
+// ---- 移る前と、閉じる前（UI-WRITE-D11 の 3・4）
+/** 直前の × を、読めない打ちかけで欄へ戻した */
+let stuck = false;
+/** 今の画面の打ちかけを積む。読めない字が在れば、その欄へ焦点を移して false */
+function take() {
+  const ok = routes[trail.at(-1)?.go ?? "home"].take?.() !== false;
+  if (ok) stuck = false;
+  return ok;
+}
+/** 消える数を見せて選んでもらっている間の、窓を閉じる物と、その数 */
+/** 打ちかけを積み、列が空になってから go。決めるボタンが使う */
+export function leave(go: () => void): void {
+  if (take()) send({ done: go });
+}
+let asking: { bye: () => void; n: number } | null = null;
+const byeView = view();
+/** 窓の ×。書き終えてから bye を呼ぶ。待つ間か、欄へ戻した後にもう一度押したら、選ぶ窓を出す */
+export function close(bye: () => void): void {
+  if (asking) return;
+  const was = stuck;
+  const ok = take();
+  stuck = !ok;
+  if (bar.bye || (was && !ok)) {
+    asking = { bye, n: bar.left + (ok ? 0 : 1) };
+    closeWhen(null); // 答えるまでは、書く物が空になっても閉じない
+    byeView.redraw();
+    dlgopen("bdlg", true);
+  } else if (ok) closeWhen(bye);
+}
+export function Bye() {
+  byeView.useKey();
+  if (!asking) return null;
+  const { bye, n } = asking;
+  return (
+    <dialog id="bdlg" aria-labelledby="bdlgt" {...{ closedby: "none" }}>
+      <h2 id="bdlgt">{n}件が消えることがあります</h2>
+      <button
+        type="button"
+        id="bwait"
+        className="go"
+        onClick={() => {
+          dlgopen("bdlg", false);
+          asking = null;
+          stuck = false; // 1 回目の × と同じに始める
+          byeView.redraw();
+          close(bye);
+        }}
+      >
+        待つ
+      </button>
+      <button type="button" id="bbye" className="link" onClick={bye}>
+        閉じる
+      </button>
+    </dialog>
+  );
+}
+
 /** どの画面の操作よりも先に、確認の窓と、保存の失敗と、保存しないまま移ろうとしたことを受ける */
 function guard(e: MouseEvent) {
   const t = e.target as HTMLElement;
@@ -294,6 +374,19 @@ function guard(e: MouseEvent) {
     e.stopImmediatePropagation();
     lostPaint();
   };
+  if (!held && t.closest("nav button, [data-go], [data-crumb]")) {
+    const ok = take();
+    if (!ok || bar.left) {
+      stop();
+      if (ok)
+        send({
+          done: () => {
+            t.click();
+          },
+        });
+      return;
+    }
+  }
   const win = b && winOf(b);
   if (win && confirm(b, win)) {
     e.preventDefault();
@@ -303,12 +396,13 @@ function guard(e: MouseEvent) {
       S.failNext = false;
       S.lostBy = retry(b);
       stop();
-    } else if (S.lostBy) {
+    } else if (S.lostBy && !bar.on) {
       S.lostBy = S.leaving = null;
       lostPaint();
     }
   } else if (
     S.lostBy &&
+    !bar.on &&
     t.closest("nav button, [data-go], [data-crumb], tr[data-name]:not(.cur)")
   ) {
     S.leaving = t;
@@ -321,6 +415,7 @@ function guard(e: MouseEvent) {
 /** 道筋と、左の目次の印を描き直す */
 export function crumbs(): void {
   barView.redraw();
+  fit();
 }
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
   // 表を先に引く。無い画面の名なら、道筋も画面も変えずに、ここで例外になる
@@ -348,6 +443,7 @@ export function goTo(t: HTMLElement, way: "in" | "nav"): void {
     way === "nav" ? t : undefined,
   );
   routes[go].arrive?.(t);
+  closeMenu(); // 焦点を取らない画面（まだ使えません）へ移っても閉じる
 }
 /** 道筋で戻ったときと同じに描き直す */
 export const repaint = (go: Go) => {
@@ -358,10 +454,12 @@ export const regTry = (): void => {
   summary();
 };
 
-/** −＋ と上下の矢印で、数の欄を増減する。m の商品だけは 0.1 ずつ */
+/** −＋ と上下の矢印で、数の欄を増減する。m の商品だけは 0.1 ずつ。受けない字は、動かさない */
 function bump(box: HTMLInputElement, n: number) {
-  const v = box.dataset.u === "m" ? (amount(box.value, "m") ?? 0) + n / 10 : +digits(box.value) + n;
-  box.value = String(R2(Math.max(0, v)));
+  const m = box.dataset.u === "m";
+  const { whole, why } = typedIn(box);
+  if (why) return;
+  box.value = String(m ? Math.max(0, whole + n * 10) / 100 : Math.max(0, whole + n));
   box.dispatchEvent(new window.Event("input", { bubbles: true }));
 }
 /** どの画面にもある操作を受け始め、始めの画面を開く */
@@ -377,12 +475,22 @@ export function init(all: Record<Go, Route>) {
     if (box) bump(box, Number(t.dataset.step));
     if (t.dataset.go) goTo(t, t.closest("nav") ? "nav" : "in");
   });
+  // 書く物が残っている間は、窓を読み直させない。× と同じに、書き終わりを待つ（UI-WRITE-D11 の 4）
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (bar.left && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")))
+        e.preventDefault();
+    },
+    true,
+  );
   document.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement;
     if (!(e.key === "ArrowUp" || e.key === "ArrowDown") || !t.matches(".step input")) return;
     e.preventDefault();
     bump(t as HTMLInputElement, e.key === "ArrowUp" ? 1 : -1);
   });
+  watchFit();
   brows();
   paint();
   if (SCENE === "loading") {

@@ -1,14 +1,22 @@
 // 画面の状態。1 つの file だけが使う物も入っている。描くときに読むだけの入れ物で、欄の中身は持たない
-import type { Bill, Delivery, Item, Link, Move, Received } from "./data/types";
+import type { Kept } from "./confirm";
+import type { Bill, Delivery, Item, Link, Move } from "./data/types";
 import type { Go } from "./screens/shell";
 
-/** 見本の場面。empty 使い始めの日 / loading 開いている途中 / broken 開けないとき */
+/** 見本の場面。empty 使い始めの日 / store 店の版のまま / loading 開いている途中 / broken 開けないとき */
 export const SCENE = window.location.hash.replace("#", "");
 
 /** 店のデータにつないだ所。画面の名と、1 つの画面の中の分け目。見本（check/sample）は all で全部を出す。
  *  つなぐ PR が 1 つずつ足し、全部つないだら on ごと消す。
- *  goodsEdit 商品を直す / list 商品の一覧の計画で増える欄 */
-export const live = new Set<Go | "goodsEdit" | "list" | "all">(["goods", "vendor", "backup"]);
+ *  goodsEdit 備考・処分価格・知らせる数を直す / list 商品の一覧の計画で増える欄 /
+ *  boxRest 伝票の数・足りない・余り・一部だけ入れる・商品の原価と売価を替える・廃番をやめて足す */
+export const live = new Set<Go | "goodsEdit" | "list" | "boxRest" | "all">([
+  "goods",
+  "vendor",
+  "backup",
+  "boxes",
+  "box",
+]);
 export const on = (part: Parameters<typeof live.has>[0]) => live.has("all") || live.has(part);
 
 export interface State {
@@ -21,8 +29,8 @@ export interface State {
   /** 右に大きく出している商品 */
   cur: number;
   /** 在庫に入れた直後だけ、右に出す結果 */
-  result: Received[] | null;
-  /** 消した仕入れと、元の場所 */
+  result: Kept["rows"] | null;
+  /** 最後に消した仕入れと、元の場所。次の 1 件を消すまで、画面を移っても残る */
   bgone: [Delivery, number] | null;
 
   // 商品
@@ -32,7 +40,8 @@ export interface State {
   nshow: boolean;
   /** 選んでいるまとまり */
   ser: string | null;
-  job: { type: string; v: number | null } | null;
+  /** whole は、裏側へ送る整数（m は cm） */
+  job: { type: string; v: number | null; whole: number } | null;
   split: {
     n: number | null;
     to: { i: Item; n: number | null; per?: number; bad?: boolean }[];

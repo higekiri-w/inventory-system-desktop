@@ -89,12 +89,15 @@ fn test_batch_req201_draft_commands_are_async() {
             "save_receiving_draft",
             "set_receiving_draft_deleted",
             "commit_receiving_draft",
+            "read_receiving_questions",
+            "list_receivings",
+            "get_receiving_record",
         ],
     );
 }
 
 /// 仕入れを在庫に入れる前に聞くことを返す（読取りだけ。44 §23.4、31 §12.3）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn read_receiving_questions(
     state: State<AppState>,
@@ -134,7 +137,7 @@ pub fn create_receiving(
 /// 入庫記録一覧を返す
 ///
 /// 44-cmd-inventory.md §23.2 list_receivings
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn list_receivings(
     state: State<AppState>,
@@ -159,7 +162,7 @@ pub fn list_receivings(
 /// 入庫記録詳細を返す
 ///
 /// 65-inventory-record-traceability.md §65.7 getReceivingRecord
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn get_receiving_record(
     state: State<AppState>,

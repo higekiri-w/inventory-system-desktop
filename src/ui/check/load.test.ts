@@ -35,7 +35,7 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
   mockIPC(async (cmd, a) => {
     calls.push(cmd);
     await new Promise((done) => setTimeout(done)); // 読む間の画面が描かれるのを待つ
-    state.waiting = text(document.body);
+    state.waiting = `${text(document.body)} ${document.getElementById("bootbox")?.className ?? ""}`; // 開いた後の読取りでは、もう無い
     // eslint-disable-next-line @typescript-eslint/only-throw-error -- 引数の誤りなどは、裏側が文字で断る
     if (cmd === state.fail) throw "文字で断る";
     if (cmd === "search_products") {
@@ -63,8 +63,17 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
       }));
     if (cmd === "list_backups" || cmd === "list_medium_backups") return [];
     if (cmd === "get_backup_screen_state")
-      return { last_operation_at: null, restored_backup: null };
+      return {
+        last_operation_at: null,
+        restored_backup: null,
+        auto_backup: true,
+        backup_time: "16:00",
+      };
     if (cmd === "get_auto_backup_failure") return null;
+    if (cmd === "get_effective_backup_dir") return "C:\\b";
+    if (cmd === "list_receiving_drafts") return [];
+    if (cmd === "list_receivings") return { items: [], total_count: 0, page: 1, per_page: 200 };
+    if (cmd === "save_receiving_draft") return 1;
     throw new Error(`呼ばないはずの command: ${cmd}`);
   });
   return { calls, asked, state };
@@ -75,8 +84,14 @@ const click = (e?: Element | null) => {
   if (!e) throw new Error("押す所が無い");
   e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 };
-const nav = (t: string) => {
+/** 入る時に読み直す画面は、読み終えるまで何も受けない */
+const ready = () =>
+  vi.waitFor(() => {
+    if (document.querySelector("main[inert]")) throw new Error("まだ読んでいる");
+  });
+const nav = async (t: string) => {
   click([...document.querySelectorAll("nav button")].find((b) => b.textContent === t));
+  await ready();
 };
 const find = (v: string) => {
   $("q").value = v;
@@ -171,13 +186,16 @@ it.each([
       fail,
     );
     await open(".ng");
-    expect(state.waiting).toBe("商品を読んでいます");
+    expect(state.waiting).toBe("開いています wait");
+    expect($("bootbox").className).toBe("");
     expect(text(document.body)).toBe(`データを読めませんでした${why}もう一度読む`);
     state.fail = 0;
+    state.waiting = "";
     click(document.querySelector("button"));
     await wait("nav");
+    expect(state.waiting).toBe("開いています wait"); // もう一度読む間も、待つ印を付け直す
     expect(text($("gwill"))).toBe("201商品");
-    nav("取引先");
+    await nav("取引先");
     expect(rows("vlist")).toHaveLength(2);
   },
 );
@@ -253,7 +271,7 @@ it("REQ-103: 値の形。同じ名、m と 1/100 円、範囲の在庫、番号 
   };
   // 右の面の字の全部。まだ読まないレジの売価・知らせる数は出さない
   expect(pane("同じ糸", 1)).toBe(
-    "同じ糸見本社店の在庫3枚売価222円原価（税抜）310.5円問屋問屋0JAN4900000000002店内コード2400000000017",
+    "同じ糸見本社店の在庫3枚売価222円原価（税抜）310.5円問屋問屋0JAN4900000000002店内コード2400000000017売価を変える在庫数を直す廃棄・破損廃番",
   );
   expect(pane("同じ糸", 0)).toContain("111円");
   expect(pane("ゴム 黒")).toContain("店の在庫12.5m1mの売価503円原価（税抜）83.33円");
@@ -340,8 +358,8 @@ it("REQ-103: 番号を読むと、全部が同じ番号の商品だけを選ぶ�
   expect(text($("list"))).toBe("合う商品はありません。");
   // 店に在る番号は、絞り込みで外れていても「登録されていません」と言わない
   find("4901234712348");
-  expect(text($("gpane"))).toBe("合う商品はありません4901234712348");
-  expect(text($("list"))).toBe("「4901234712348」に合う商品はありません。");
+  expect(text($("gpane"))).toBe("絞り込みで外れています甲111円");
+  expect(text($("list"))).toBe("この番号の商品は、絞り込みで外れています。");
   find("9999999999994");
   expect(text($("gpane"))).toBe(`${UNKNOWN}9999999999994`);
   expect(text($("list"))).toBe("この番号の商品はありません。");
@@ -466,7 +484,11 @@ it("REQ-103: 絞り込みで外れた商品の番号を読むと、別の商品�
   set("ndept", "糸");
   find("49012347");
   // Enter の前は、絞り込みも一覧も変えない。番号の一部が合うだけの甲の値段は出さない
-  expect([names(), $("nstock").value, text($("gpane"))]).toEqual([["甲"], "zero", ""]);
+  expect([names(), $("nstock").value, text($("gpane"))]).toEqual([
+    ["甲"],
+    "zero",
+    "絞り込みで外れています乙222円",
+  ]);
   key("Enter");
   expect([head(), cur(), $("gpane").hidden]).toEqual(["乙", "乙", false]);
   expect(text($("gpane"))).toContain("222円");
@@ -474,12 +496,14 @@ it("REQ-103: 絞り込みで外れた商品の番号を読むと、別の商品�
   expect([$("nstock").value, $("ndept").value]).toEqual(["", ""]);
   // 読んだ後に絞っても、甲へは移らない
   set("nstock", "zero");
-  expect([names(), text($("gpane"))]).toEqual([["甲"], ""]);
-  set("nstock", "");
-  expect(head()).toBe("乙");
+  expect([names(), text($("gpane"))]).toEqual([["甲"], "絞り込みで外れています乙222円"]);
+  // 出した商品を押しても、Enter と同じ
+  click($("gpane").querySelector("button"));
+  expect([head(), cur(), $("nstock").value]).toEqual(["乙", "乙", ""]);
+  expect(document.activeElement === $("q")).toBe(true);
   // 廃番の商品も、印つきで出る
   find("49055551");
-  expect([names(), text($("gpane"))]).toEqual([["丁"], ""]);
+  expect([names(), text($("gpane"))]).toEqual([["丁"], "絞り込みで外れています戊廃番444円"]);
   key("Enter");
   expect([head(), cur()]).toEqual(["戊廃番", "戊"]);
   expect(text($("gpane"))).toContain("444円");
@@ -498,6 +522,12 @@ it("REQ-103: 同じ番号の廃番は、ほかに無いときだけ見る。廃�
   find(gone.jan_code);
   key("Enter");
   expect([names(), head(), $("ngone").value]).toEqual([["己 2"], "己 2", ""]);
+  // 2 つ在れば、押したほうを出す。名が同じでも取り違えない
+  find(old.jan_code);
+  click($("gpane").querySelectorAll("button")[1]);
+  expect([names(), head()]).toEqual([["庚 1", "庚 2"], "庚 2廃番"]);
+  set("ngone", "");
+  find("");
   find(old.jan_code);
   key("Enter");
   expect([names(), text($("gpane")), $("ngone").value]).toEqual([["庚 1", "庚 2"], "", "all"]);
@@ -597,8 +627,8 @@ it("REQ-103: 3,000 商品でも、描く行は 200 ずつで、終わりまで�
   expect(rows("list")).toHaveLength(200);
   key("ArrowUp");
   expect(cur()).toBe("糸 02997");
-  nav("取引先");
-  nav("商品");
+  await nav("取引先");
+  await nav("商品");
   expect(rows("list")).toHaveLength(200);
   key("ArrowDown");
   expect(cur()).toBe("糸 02998");
@@ -675,6 +705,26 @@ it("REQ-103: メーカーの品番は、右の面に見出しを付けて出す�
   expect($("gpane").querySelector("p.quiet")).toBeNull();
 });
 
+it("REQ-103: 行を押した後は、右の題から上下の矢印で隣へ移れる。描いてある行の外へも続く", async () => {
+  back(Array.from({ length: 203 }, (_, k) => product(k)));
+  await open();
+  const press = (k: string) => {
+    const at = $("gpane").querySelector("h2");
+    expect([!!at, document.activeElement === at]).toEqual([true, true]);
+    at?.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    expect(head()).toBe(cur());
+    return cur();
+  };
+  click(rows("list")[199].querySelector("button"));
+  expect(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"].map(press)).toEqual([
+    "糸 00200",
+    "糸 00201",
+    "糸 00202",
+    "糸 00202",
+    "糸 00201",
+  ]);
+});
+
 it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側も、範囲でない在庫も、列に入る", async () => {
   const m = { stock_unit: "m", stock_quantity: 199875 } as const;
   const range = { stock_recheck: true, stock_range_low: 10025, stock_range_high: 12075 };
@@ -695,18 +745,29 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     ["WBR", "", ""],
     ["SPAN", "nw", "120.75m"],
   ]);
-  // 字の幅は BIZ UDPゴシックの表から（em）。空きと字の大きさは next.css の td.stock・.u・td.num・.word
-  const EM: Partial<Record<string, number>> = { ".": 0.31, m: 0.94, "〜": 1, 本: 1 };
+  // 字の幅（em）は、控えの BIZ UDPゴシックと、Meiryo UI の太字の 106%。空きと字の大きさは next.css の td.stock・.u・td.num・.word
+  const BIZ: { [c: string]: number | undefined; d: number } = {
+    d: 0.76,
+    ".": 0.33,
+    m: 0.96,
+    "〜": 1,
+    本: 1,
+  };
+  const MEIRYO: typeof BIZ = { d: 0.72, ".": 0.37, m: 1.09, "〜": 1.06, 本: 1.06 };
   const wide = (t: string) => {
     const [, n, unit] = /^([\d.]+〜?)(.*)$/.exec(t) ?? [];
-    const em = (v: string) => Array.from(v, (c) => EM[c] ?? 0.76).reduce((a, b) => a + b, 0);
-    return em(n) * 22 + (unit ? 3 + em(unit) * 15 : 0) + 10;
+    const all = [BIZ, MEIRYO].map((EM) => {
+      const em = (v: string) => Array.from(v, (c) => EM[c] ?? EM.d).reduce((a, b) => a + b, 0);
+      return em(n) * 22 + (unit ? 3 + em(unit) * 15 : 0) + 10;
+    });
+    return Math.max(...all);
   };
   const cols = [...($("list").closest("table")?.querySelectorAll("col") ?? [])];
   const [stock, state] = [-3, -1].map((k) => parseFloat(cols.at(k)?.style.width ?? ""));
   for (const t of [text(cells[0]), text(parts[0]), text(parts[2]), text(cells[2])])
     expect(stock).toBeGreaterThan(wide(t));
   expect(state).toBeGreaterThan(24 + 3.87 * 18); // 太い「在庫なし」
+  expect(state).toBeGreaterThan(24 - 10 + (1.34 + 3.83) * 16 + 10); // 太い「✓ 」と、枠と余白の在る「取り消す」
   // 残りは全部、3 列に渡る品名へ。1280 の窓（一覧は 679px、売価は 80px）でも、350px は残す
   expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
     "3",
@@ -723,11 +784,11 @@ it("REQ-103: 1 商品も無い店でも開く", async () => {
   expect(text($("gpane"))).toBe("商品を登録まだ使えません。作っている途中です。");
 });
 
-it("REQ-106・REQ-108: 取引先の一覧。いつもの問屋と締め日", async () => {
+it("REQ-106・REQ-108: 取引先の一覧。問屋と締め日", async () => {
   back([product(1)]);
   await open();
-  nav("取引先");
-  expect(rows("vlist").map(text)).toEqual(["見本社問屋01", "空の社直接0"]);
+  await nav("取引先");
+  expect(rows("vlist").map(text)).toEqual(["見本社問屋01", "空の社問屋なし0"]);
   click($("vh"));
   expect(rows("vlist").map(text)).toEqual([
     "問屋020日1",
@@ -743,31 +804,33 @@ it("REQ-106・REQ-108: 取引先の一覧。いつもの問屋と締め日", asy
 it("REQ-106・REQ-108: 取引先を探して無ければ、前の相手を右の面に残さない", async () => {
   back([product(1)]);
   await open();
-  nav("取引先");
+  await nav("取引先");
   const search = (v: string) => {
     $("vq").value = v;
     $("vq").dispatchEvent(new Event("input", { bubbles: true }));
     return partner();
   };
   expect(search("見本")).toBe("見本社: 問屋0");
-  expect(search("空")).toBe("空の社: 直接"); // ほかの相手だけが見つかれば、その相手
-  expect(search("無い社")).toBe("合うメーカーはありません無い社＋ メーカーを足す");
+  expect(search("空")).toBe("空の社: 問屋なし"); // ほかの相手だけが見つかれば、その相手
+  expect(search("無い社")).toBe("合うメーカーはありません無い社");
   expect(text($("vlist"))).toBe("「無い社」に合うメーカーはありません。");
   expect(search("")).toBe("見本社: 問屋0");
   click($("vh"));
-  expect(search("無い社")).toBe("合う問屋はありません無い社＋ 問屋を足す");
+  expect(search("無い社")).toBe("合う問屋はありません無い社");
   expect(text($("vlist"))).toBe("「無い社」に合う問屋はありません。");
   expect(search("問屋3")).toBe("問屋3: 12月5日");
 });
 
 it("D-200: つないでいない画面は「まだ使えません」で、つないだ画面のほかに、記録を変えるボタンが無い", async () => {
-  const { calls } = back([product(1), product(2)]);
+  const gone = product(3, { is_discontinued: true });
+  const { calls } = back([product(1), product(2), gone]);
   await open();
   const n = calls.length;
   const screens: Record<string, string> = {};
   const buttons = new Set<string>();
   for (const b of document.querySelectorAll("nav button")) {
     click(b);
+    await ready();
     const [m, ...rest] = shown();
     expect(rest).toEqual([]);
     if (m.id === "backup")
@@ -776,9 +839,9 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       });
     screens[text(b)] = `${text($("trail"))}: ${text(m).slice(0, 7)}`;
     for (const x of document.querySelectorAll("#bar button, main button"))
-      if (seen(x)) buttons.add(text(x));
+      if (seen(x)) buttons.add(text(x) || (x.getAttribute("aria-label") ?? ""));
   }
-  nav("商品");
+  await nav("商品");
   expect($("q").placeholder).toBe("名前、色、番号で探す"); // 備考は、まだ読まない
   click($("nopen"));
   const fields = [...$("npane").querySelectorAll("label")].filter(seen).map((x) => x.firstChild);
@@ -793,24 +856,75 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     "並び",
   ]);
   expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順", "問屋ごと"]);
-  // バックアップの画面は、開いたときに 4 つを読む。書く command は呼ばない
+  // 入る時に読むのは、仕入れ・取引先・バックアップだけ。書く command は呼ばない
   expect(calls.slice(n)).toEqual([
+    "list_receiving_drafts",
+    "list_receivings",
+    "list_suppliers_with_usage",
     "get_backup_screen_state",
     "get_auto_backup_failure",
+    "get_effective_backup_dir",
     "list_backups",
     "list_medium_backups",
   ]);
   expect(screens).toMatchObject({ ホーム: "ホーム: まだ使えません", 売上: "売上: まだ使えません" });
-  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(8);
+  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(7);
   expect([...buttons].sort()).toEqual(
     [
-      ...["×", "絞り込み・並び", "糸 00001", "糸 00002", "メーカー", "問屋", "見本社", "空の社"],
+      ...[
+        "メニュー",
+        "×",
+        "絞り込み・並び",
+        "糸 00001",
+        "糸 00002",
+        "メーカー",
+        "問屋",
+        "見本社",
+        "空の社",
+      ],
       // 取引先は、裏側へ書ける（partner.test.ts）
-      ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "直接"],
-      ...["この名前に直す", "ほかのメーカーとまとめる", "＋ メーカーを足す"],
+      ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "問屋なし"],
+      ...["ほかのメーカーをここへ統合する", "＋ 新しいメーカー"],
       ...["もっと前に戻す", "今すぐバックアップ"], // restore.test.ts
+      "＋ 新しい仕入れ", // receive.test.ts
+      // 商品を直す 4 つ（edit.test.ts）
+      ...["売価を変える", "在庫数を直す", "廃棄・破損", "廃番"],
     ].sort(),
   );
+  // 重ねたメニューは、移った先が焦点を取らなくても閉じる（D-208）。検査の窓は幅 1024
+  click($("menub"));
+  const menu = () => $("menub").getAttribute("aria-expanded");
+  expect([menu(), document.activeElement?.textContent]).toEqual(["true", "商品"]);
+  await nav("棚卸し");
+  expect(text(shown()[0])).toMatch(/^まだ使えません/);
+  expect([menu(), document.activeElement?.id]).toEqual(["false", "menub"]);
+  // 仕入れの 1 件。伝票の数・商品の登録・廃番をやめて足すは、まだ出さない（UI-READ-D4）
+  const box = () =>
+    [...document.querySelectorAll("#trail button, #box button")]
+      .filter((x) => seen(x) && x.closest("[hidden]") === null)
+      .map((x) => text(x) || x.getAttribute("aria-label"));
+  await nav("仕入れ");
+  click($("bnewbox"));
+  click($("dlist").querySelector("button"));
+  expect(box()).toEqual(["仕入れ", "×"]);
+  const scan = async (no: string) => {
+    $("bq").value = no;
+    $("bq").dispatchEvent(new Event("input", { bubbles: true }));
+    $("bq").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await ready();
+  };
+  await scan(String(gone.jan_code));
+  expect([text($("pane").querySelector("h2")), box()]).toEqual(["廃番の商品です", ["仕入れ", "×"]]);
+  await scan("4999999999999");
+  expect([text($("pane").querySelector("h2")), box()]).toEqual([
+    "店にない商品です",
+    ["仕入れ", "×"],
+  ]);
+  await scan(String(product(1).jan_code));
+  expect(box()).toEqual([
+    ...["仕入れ", "この仕入れを消す", "×"],
+    ...["原価が違う", "この商品を消す", "在庫に入れる"],
+  ]);
 });
 
 it("D-200: 描く間の例外は、その画面だけで受ける", async () => {
@@ -819,8 +933,8 @@ it("D-200: 描く間の例外は、その画面だけで受ける", async () => 
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   await open();
   expect(text(shown()[0])).toBe("この画面を開けませんアプリを閉じて、開き直してください。");
-  nav("取引先");
+  await nav("取引先");
   expect(text(shown()[0])).toContain("空の社");
-  nav("商品");
+  await nav("商品");
   expect(text(shown()[0])).toContain("この画面を開けません");
 });
