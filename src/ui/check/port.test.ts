@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 import { build, compare } from "./compare";
 import { cross } from "./cross";
+import { face } from "./fonts";
 
 const here = import.meta.dirname;
 const root = path.join(here, "../../..");
@@ -102,6 +103,8 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   const css = (html: string) => /<style>([\s\S]*)<\/style>/.exec(html)?.[1];
   const mine = `  /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
+  /* 「開いています」は太い字だけなので、ふつうの字の書体もここで読み始め、最初の画面の字を待たせない（D-251） */
+  #bootbox::before { content: "円"; position: absolute; visibility: hidden; }
   /* まだつないでいない画面と、開けない画面 */
   .shutpage { width: 560px; max-width: 90%; margin: 72px auto; } .shutpage h2 { font-size: 28px; margin-bottom: 10px; }
   /* バックアップ。戻す間は、右の面を薄くしない */
@@ -110,9 +113,9 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   #utime:has([value=""]) { font-size: min(20px, 6cqi); }
   #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
 `;
-  expect(css(page)).toBe(
-    `${String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]))}${mine}`,
-  );
+  // 書体の番地だけは、置いてある所からの道が違う
+  const drawn = String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]));
+  expect(css(page)).toBe(`${drawn.replaceAll("url(../../fonts/", "url(fonts/")}${mine}`);
   expect(page.match(/<style|<link/g)).toHaveLength(1);
   const look = String(css(page));
   // 画面の書体は 1 つ。番号だけの書体は、紙に 1 か所だけ在る。下線で押せることを示さない（D-220）
@@ -122,15 +125,18 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   ]);
   // 消す・やめるは、赤い字と薄い赤の枠
   expect(look).toContain("\n  .drop:not(#_) { color: #b3261e; border-color: #d9a39e; }");
-  // Windows に入っている書体の名。どちらかの太さの名を間違えると、その太さだけ控えの書体になる
+  // ふつうの字は太さ 500 の file、太字は 700 の file。読み終えるまで控えの書体を見せない（D-251）
   expect(look.match(/@font-face \{.*\}/g)).toEqual([
-    '@font-face { font-family: "Meiryo UI 106"; font-weight: 400; src: local("Meiryo UI"), local("MeiryoUI"); size-adjust: 106%; }',
-    '@font-face { font-family: "Meiryo UI 106"; font-weight: 700; src: local("Meiryo UI Bold"), local("MeiryoUI-Bold"); size-adjust: 106%; }',
+    '@font-face { font-family: "Bundled Noto Sans JP"; font-weight: 400; src: url(fonts/NotoSansJP-Medium.woff) format("woff"); font-display: block; }',
+    '@font-face { font-family: "Bundled Noto Sans JP"; font-weight: 700; src: url(fonts/NotoSansJP-Bold.woff) format("woff"); font-display: block; }',
   ]);
-  // 画面は Meiryo UI、無ければ BIZ UDPゴシック。紙は、枚数を変えないように、前からの BIZ UDPゴシック
-  const biz = '"BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif;';
-  expect(look).toContain(`\n    font: 18px/1.5 "Meiryo UI 106", ${biz}\n`);
-  expect(look).toContain(`\n  :is(#paper, #ppaper) { font-family: ${biz} width: 210mm;`);
+  expect(["Medium", "Bold"].map((x) => face(`NotoSansJP-${x}.woff`).weight)).toEqual([500, 700]);
+  // 画面は同梱の書体、読めなければ BIZ UDPゴシック。紙は、枚数を変えないように、前からの BIZ UDPゴシック
+  const biz = '"BIZ UDPGothic", "BIZ UDPゴシック",';
+  expect(look).toContain(`\n    font: 18px/1.5 "Bundled Noto Sans JP", ${biz} sans-serif;\n`);
+  expect(look).toContain(
+    `\n  :is(#paper, #ppaper) { font-family: ${biz} "Noto Sans JP", sans-serif; width: 210mm;`,
+  );
   expect(look.match(/font-family:|font: [^i]/g)).toHaveLength(5);
   // 字の大きさは 16・18・20・24 だけ。ほかは、画面いっぱいの面の題・窓の合計・数を打つ欄と、大きく見せる額
   const px = (text: string, re: RegExp) => new Set([...text.matchAll(re)].map((m) => Number(m[1])));
@@ -142,7 +148,7 @@ it("CSS は、足した所を除いて下絵のまま", () => {
     if (f.endsWith(".tsx"))
       for (const n of px(fs.readFileSync(path.join(root, f), "utf8"), /fontSize: ?"?([\d.]+)/g))
         expect([f, [16, 18, 20, 24].includes(n)]).toEqual([f, true]);
-  // 額が 2 つ並ぶ結果の表。列の幅は、中の字の大きさから出す。太字の「99,999円」は字の 5.13 倍（Meiryo UI の 106% なら 5.02 倍）で、左に 6 空ける
+  // 額が 2 つ並ぶ結果の表。列の幅は、中の字の大きさから出す。太字の「99,999円」は、控えの BIZ UDPゴシックで字の 5.13 倍（同梱の書体なら 4.28 倍）で、左に 6 空ける
   const col = /\.res col\.r2 \{ width: calc\((min\(\S+ \S+\)) \* ([\d.]+) \+ ([\d.]+)px\); \}/.exec(
     look,
   );

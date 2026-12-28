@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProductSearchQuery, ProductWithRelations } from "../../lib/bindings";
+import { face } from "./fonts";
 
 const product = (k: number, o: Partial<ProductWithRelations> = {}): ProductWithRelations => ({
   product_code: `P${String(k).padStart(5, "0")}`,
@@ -706,7 +707,7 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     ["WBR", "", ""],
     ["SPAN", "nw", "120.75m"],
   ]);
-  // 字の幅（em）は、控えの BIZ UDPゴシックと、Meiryo UI の太字の 106%。空きと字の大きさは next.css から読む
+  // 字の幅（em）は、控えの BIZ UDPゴシックと、同梱の書体の太字。空きと字の大きさは next.css から読む
   const css = fs.readFileSync("src/ui/next.css", "utf8");
   const px = (re: RegExp) => Number(re.exec(css)?.[1]);
   const body = px(/\n {4}font: (\d+)px/);
@@ -720,11 +721,11 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
     "〜": 1,
     本: 1,
   };
-  const MEIRYO: typeof BIZ = { d: 0.72, ".": 0.37, m: 1.09, "〜": 1.06, 本: 1.06 };
+  const noto = face("NotoSansJP-Bold.woff").em;
   const wide = (t: string) => {
     const [, n, unit] = /^([\d.]+〜?)(.*)$/.exec(t) ?? [];
-    const all = [BIZ, MEIRYO].map((EM) => {
-      const em = (v: string) => Array.from(v, (c) => EM[c] ?? EM.d).reduce((a, b) => a + b, 0);
+    const all = [(c: string) => BIZ[c] ?? BIZ.d, noto].map((one) => {
+      const em = (v: string) => Array.from(v, one).reduce((a, b) => a + b, 0);
       return em(n) * size + (unit ? gap + em(unit) * small : 0) + side;
     });
     return Math.max(...all);

@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { embed } from "./fonts.ts";
 import { enlarge, nameOf, SIZES, screenOf, shown, tour } from "./tour.mjs"; // 出力の page では、tour.mjs の本文がそのまま入る
 
 /* global document, NodeFilter, window -- measure から main までは、出力の page の中で動く */
@@ -222,7 +223,7 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
   );
   while (!all.next().done);
   const pen = d.createElement("canvas").getContext("2d");
-  // アプリの並びのまま測る。Meiryo UI が無いか、名か倍率を間違えていれば、控えの BIZ UDPゴシックの 76 が出る
+  // アプリの並びのまま測る。書体が読めないか、名を間違えていれば、控えの BIZ UDPゴシックの 76 が出る
   const digits = [400, 700].map((weight) => {
     pen.font = `${weight} 100px ${win.getComputedStyle(d.body).fontFamily}`;
     return pen.measureText("0").width;
@@ -247,8 +248,8 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
     ],
     ["画面と一覧の、横の scroll を見つける", has("誤り 画面 ") && has("一覧に横の scroll #list")],
     [
-      `字は Meiryo UI の 106%（数字の幅は、ふつう ${digits[0]}、太字 ${digits[1]}。65.8 と 71.8 のはず）`,
-      Math.abs(digits[0] - 65.8) < 1 && Math.abs(digits[1] - 71.8) < 1,
+      `字は同梱の Noto Sans JP（数字の幅は、ふつう ${digits[0]}、太字 ${digits[1]}。57 と 59 のはず）`,
+      Math.abs(digits[0] - 57) < 0.5 && Math.abs(digits[1] - 59) < 0.5,
     ],
   ].map(([t, ok]) => `自己検査 ${ok ? "合格" : "不合格"}: ${t}`);
 }
@@ -398,6 +399,11 @@ function watch() {
     if (!top.document.hasFocus()) top.away = true;
   });
 }
+/** 書体を先に読む。使う字が出てから読むので、待たずに測ると、控えの書体の幅になる */
+async function readFonts(d) {
+  for (const weight of [400, 700])
+    await d.fonts?.load(`${weight} 24px "Bundled Noto Sans JP"`, "0").catch(() => {});
+}
 /** page の中で動く */
 async function main(html, fields, made) {
   const [log, frame0] = [document.createElement("pre"), document.createElement("p")];
@@ -417,6 +423,7 @@ async function main(html, fields, made) {
     const loaded = new Promise((ok) => (frame.onload = ok));
     document.body.append(frame);
     await loaded;
+    await readFonts(frame.contentDocument);
     return frame.contentWindow;
   };
   const resize = async (w, wide, high) => {
@@ -432,9 +439,7 @@ async function main(html, fields, made) {
     SIZES.splice(0, SIZES.length, ...at);
     made += `、${only} だけ`;
   }
-  // 太字は page の字に無いので、先に読んでおく。読めなければ、自己検査の字の幅が合わず、不合格と出る
-  for (const weight of [400, 700])
-    await document.fonts?.load(`${weight} 24px "Meiryo UI 106"`, "0").catch(() => {});
+  await readFonts(document); // 読めなければ、自己検査の字の幅が合わず、不合格と出る
   const check = selfCheck(window);
   /** 焦点が無いと、browser は focus の event を起こさず、欄を選ばないまま打った形になる */
   const focused = async (why) => {
@@ -510,9 +515,10 @@ const lib = fs
   .replace(/^export /gm, "");
 const git = ["describe", "--always", "--dirty", "--exclude=*"]; // commit していない直しがあれば、-dirty が付く
 const made = `版 ${execFileSync("git", git, { cwd: import.meta.dirname, encoding: "utf8" }).trim()}、${fs.statSync(from).mtime.toLocaleString("ja-JP")} に作った ${path.basename(from)}`;
-const html = fs
-  .readFileSync(from, "utf8")
-  .replace("<head>", () => `<head><script>(${watch})()</script>`);
+const html = embed(fs.readFileSync(from, "utf8")).replace(
+  "<head>",
+  () => `<head><script>(${watch})()</script>`,
+);
 /** 自己検査が、アプリと同じ書体で測るように、書体の指定だけを写す */
 const face = `${(html.match(/@font-face \{.*\}/g) ?? []).join("\n")}
 body { ${/font: 18px.*;/.exec(html)?.[0]} }`;
@@ -523,7 +529,7 @@ fs.writeFileSync(
 <script>
 ${lib}
 const FACES = ${FACES}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};
-${[measure, selfCheck, setPane, run, watch, main].join("\n")}
+${[measure, selfCheck, setPane, run, watch, readFonts, main].join("\n")}
 main(...${data});
 </script>`,
 );
