@@ -261,10 +261,13 @@ const SCENES = {
     say("year", "no");
     assert.match(
       text("cyr"),
-      /12月の締めの後なので、翌年払いです。年末の棚卸しの金額には入れません。$/,
+      /問屋の締めの後なので、翌年払いです。年末の棚卸しの金額には入れません。$/,
     );
     say("year", "yes");
-    assert.match(text("cyr"), /12月の締めに入る分です。年末の棚卸しの金額に入れます。$/);
+    assert.match(
+      text("cyr"),
+      /問屋の締めまでなので、年内払いです。年末の棚卸しの金額に入れます。$/,
+    );
     left(0);
     click($("cstop"));
     const first = () => $("rows").querySelector("input");
@@ -347,9 +350,15 @@ const SCENES = {
     const whole = [...$("cyr").children].map((e) => /100%/.test(w.getComputedStyle(e).flex));
     eq(whole, [false, false, true]);
     say("year", "yes");
-    assert.match(text("cyr"), /11月までの分なので、年内払いです。年末の棚卸しの金額に入れます。$/);
+    assert.match(
+      text("cyr"),
+      /問屋の締めまでなので、年内払いです。年末の棚卸しの金額に入れます。$/,
+    );
     say("year", "no");
-    assert.match(text("cyr"), /12月分なので、翌年払いです。年末の棚卸しの金額には入れません。$/);
+    assert.match(
+      text("cyr"),
+      /問屋の締めの後なので、翌年払いです。年末の棚卸しの金額には入れません。$/,
+    );
     click($("cgo"));
     nav("棚卸し"); // 前に入れた 3 玉も、12月10日の 3 玉も、翌年に回る
     row("tlist", "コットン糸白");
@@ -859,7 +868,7 @@ const SCENES = {
       change(130);
       press("pane", "決める");
     };
-    const picked = () => assert.match(text("pane"), /入荷前1\s*届いた数—売価210円原価80円/);
+    const picked = () => assert.match(text("pane"), /入荷前1\s*届いた数—売価210円原価（税抜）80円/);
     const listed = (jan) => {
       nav("商品");
       const v = [...$("list").children].map((r) => r.textContent.split(jan)[1]?.trim());

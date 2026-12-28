@@ -832,7 +832,7 @@ const priceBox = l => `<label><input data-price inputmode="numeric" value="${pri
 function asks(l) {
   const i = l.i, u = i.unit, out = [], s = `${short(l)}${u}`, o = `${over(l)}${u}`;
   if (edit === "slip") return ask("伝票の数", `<div>${stepper(`<input data-slip data-u="${u}" inputmode="decimal" value="${l.slip ?? l.arrived ?? ""}" aria-label="伝票の数">`)}</div>`, btn("slipok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
-  if (edit === "cost") return ask("伝票の原価", `<label><input data-cost inputmode="decimal" value="${i.cost}" aria-label="伝票の原価"> 円</label>`, btn("costok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
+  if (edit === "cost") return ask("原価（税抜）", `<label><input data-cost inputmode="decimal" value="${i.cost}" aria-label="原価（税抜）"> 円</label>`, btn("costok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
   if (edit === "price") return ask("新しい売価", priceBox(l), btn("priceok", "決める", "main"));
   if (short(l)) out.push(
     l.settled ? told(`足りない${s}は、伝票を直しました。`, undo()) :
@@ -889,7 +889,7 @@ function pane() {
   const l = dv.lines[cur];
   if (!l) { P.innerHTML = `<h2 tabindex="-1">${dv.house}</h2><p class="quiet" style="margin-top:8px">届いた商品のバーコードを読むと、左に並びます。</p>`; return; }
   P.innerHTML = `<h2 tabindex="-1">${l.i.name}</h2><p class="label">店の在庫</p><p class="big">${bigOf(l)}</p>
-    ${slim2([["届いた数", l.arrived === null ? "—" : `${l.arrived}${l.i.unit}`], ...(l.slip === null ? [] : [["伝票の数", `${l.slip}${l.i.unit}`]]), ["売価", l.i.price === null ? "—" : `${l.i.price}円`], ["原価", `${l.i.cost}円`]])}${asks(l)}`;
+    ${slim2([["届いた数", l.arrived === null ? "—" : `${l.arrived}${l.i.unit}`], ...(l.slip === null ? [] : [["伝票の数", `${l.slip}${l.i.unit}`]]), ["売価", l.i.price === null ? "—" : `${l.i.price}円`], ["原価（税抜）", `${l.i.cost}円`]])}${asks(l)}`;
 }
 function brows() {
   $("rows").innerHTML = dv.lines.map((l, k) => `<tr data-k="${k}" class="end"><td>${l.i.group}</td><td>${words1(l.i.size)}</td><td>${l.i.color}</td><td class="num was"></td><td class="num arrived"><input inputmode="numeric" autocomplete="off" ${dv.old ? "readonly" : ""} value="${esc(String(l.typed ?? l.arrived ?? ""))}" aria-label="${l.i.name}の届いた数"></td><td class="num stock"></td><td class="word"></td></tr>`).join("");
@@ -2519,7 +2519,7 @@ const select = k => { if (!shutCost()) return false; cur = k; result = hitsFor =
 const shutCost = () => {
   if (edit !== "cost") return true;
   const b = $("pane").querySelector("[data-cost]"), { n, why } = amount(b.value, "原価", 999999.99), l = dv.lines[cur];
-  if (why || !n) { err(b, why || (n === null ? "数を打つ" : "数を確かめる")); return false; }
+  if (why || n === null) { err(b, why || "数を打つ"); return false; }
   edit = ""; if (n === l.i.cost) return true;
   const was = l.oldCost ?? l.i.cost; l.i.cost = n; l.oldCost = was === n ? null : was; if (l.i.once?.l === l) l.i.once = null; l.priceChoice = null; l.tagged = null;
   return true;
@@ -2546,7 +2546,7 @@ function addLine(i, scan, no) {
   else if (scan) { const l = dv.lines[k], { n, why } = amount(String(R2((l.arrived ?? 0) + 1)), i.unit, 9999);
     if (l.typed !== undefined || why) { miss(no); select(k); if (why) paint(k); $("bq").select(); return; }  // 読めない数か、これ以上足せない数の行には足さない
     l.arrived = n; l.choice = null; l.settled = false; qty(k).value = l.arrived; }
-  unread = unread.filter(x => x !== i.no); $("bq").value = ""; select(k); $("rows").children[k].scrollIntoView?.({ block: "nearest" });
+  unread = unread.filter(x => x !== i.no && x !== no); $("bq").value = ""; select(k); $("rows").children[k].scrollIntoView?.({ block: "nearest" });
   if (scan) $("bq").focus(); else { qty(k).focus(); qty(k).select(); }
 }
 $("bq").addEventListener("input", e => { if (!shutCost()) return; const t = e.target.value.trim(); hitsFor = t && !/^[0-9０-９]+$/.test(t) ? t : null; edit = ""; paint(); });
@@ -2590,7 +2590,7 @@ $("pane").addEventListener("click", e => {
   const act = e.target.dataset.act; if (!act || bsoon(e)) return; bturned = Date.now();
   if (act === "unrecv") { unrecv(); result = null; last = ""; paint(); $("go").focus(); return; }
   if (act === "ungone") { const i = hitsOf(hitsFor).gone; i.gone = false; addLine(i, false); return; }
-  if (act === "addhit") { const q = hitsFor; unread = unread.filter(x => x !== asNo(q)); addLine(hitsOf(q).f[e.target.dataset.k], false); return; }
+  if (act === "addhit") { const no = asNo(hitsFor); $("bq").focus(); addLine(hitsOf(hitsFor).f[e.target.dataset.k], !!exact(no), no); return; }  // 番号の全部が合う候補なら、番号を読んだ時と同じに 1 つ足す
   if (act === "toreg") { const t = hitsFor; hitsFor = null; /^[0-9０-９]+$/.test(t) ? kadd(dv, digits(t)) : kadd(dv, "", t); return; }
   const l = dv.lines[cur], box = k => $("pane").querySelector(`[data-${k}]`);
   if (act === "slipedit") edit = "slip"; else if (act === "costedit") edit = "cost"; else if (act === "noedit") edit = "";
@@ -2654,7 +2654,7 @@ function boxWin() {
   return {
     list, title: "この内容で在庫に入れますか", from: `${dv.house}から、${dv.day}に届いた分`, go: "これで入れる",
     sums: [["商品", `${list.length}商品`], ["入れる数", both(list.map(x => [x.to.n, x.who.i.unit]), "点")], ["仕入れの金額", yen(total(list.map(x => x.to)))]],
-    ask: year.asks && { need: !year.v, html: `<b id="cyq">伝票の日付は、${year.cut ? `12月${year.cut}日` : "11月30日"}までですか</b>${seg2("year", year.v, "はい", "いいえ", "cyq")}<span>${{ yes: `${year.cut ? "12月の締めに入る分です。" : "11月までの分なので、年内払いです。"}年末の棚卸しの金額に入れます。`, no: `${year.cut ? "12月の締めの後" : "12月分"}なので、翌年払いです。年末の棚卸しの金額には入れません。` }[year.v] ?? ""}</span>` },
+    ask: year.asks && { need: !year.v, html: `<b id="cyq">伝票の日付は、${year.cut ? `12月${year.cut}日` : "11月30日"}までですか</b>${seg2("year", year.v, "はい", "いいえ", "cyq")}<span>${{ yes: "問屋の締めまでなので、年内払いです。年末の棚卸しの金額に入れます。", no: "問屋の締めの後なので、翌年払いです。年末の棚卸しの金額には入れません。" }[year.v] ?? ""}</span>` },
     note: left ? `数がまだの${left}商品は、入れずに残します。` : "",
     heads: [["商品"], ["入れる数", 104, "num"], ["入荷前", 86, "num was"], ["入荷後", 86, "num aft"], ["金額", 158, "num"]],
     rows: list.map(({ who: l, was, to }, k) => {
