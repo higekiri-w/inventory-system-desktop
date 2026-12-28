@@ -316,6 +316,7 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は�
   set("K-1", { selling_price: 500 });
   await ok({ warnings: [] });
   back(1, 100);
+  expect(took()).toEqual([]);
   expect([box()?.value, said(), undos()]).toEqual(["2", "−2m紐4", [1]]);
   expect(document.activeElement).toBe(box());
   // 焦点が「取り消す」へ移ってから欄へ戻っても、続けて打てる
@@ -1127,6 +1128,7 @@ it("UI-WRITE-D7・UI-READ-D7: 探す欄の Enter で絞り込みを閉じても�
   took();
   set("K-6", { is_discontinued: true });
   await ok();
+  expect(text($("gpane"))).toContain("売価を変える"); // 先頭の 1 行も、一覧に在る
   press("売価を変える");
   type(box(), "700");
   enter();
