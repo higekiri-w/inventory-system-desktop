@@ -309,10 +309,10 @@
   .home ul { border-top: 1px solid var(--line); } .home li { gap: 18px; padding: 16px 4px; border-bottom-color: var(--rule); } #todo svg { width: 28px; height: 28px; flex: none; margin-top: 2px; color: #444; }
   @media (forced-colors: active) { .sw { forced-color-adjust: none; } }
   /* ばらす商品、翌年に払う仕入れ、保存の失敗 */
-  .cutrow { display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: center; gap: 4px 12px; font-size: 20px; font-weight: 700; } .cutrow .err { grid-column: 1 / -1; grid-row: 2; margin: 0; } .got { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 20px 0 4px; font-size: 20px; } .got b { font-weight: 700; } .cuts > strong { font-size: 20px !important; margin: 20px 0 8px !important; }
+  .cutrow { display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: center; gap: 4px 12px; font-size: 20px; font-weight: 700; } .cutrow .err { grid-column: 1 / -1; grid-row: 2; margin: 0; } .got { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 20px 0 4px; font-size: 20px; } .got b { font-weight: 700; } .got button { flex: none; } .cuts > strong { font-size: 20px !important; margin: 20px 0 8px !important; }
   .ny { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); } .ny small { display: block; font-size: 16px; color: var(--sub); } .ny .seg { flex: none; } .ny .seg button { height: 40px; padding: 0 12px; font: inherit; font-size: 16px; }
   #wlist td:nth-child(3) { padding-right: 8px; }
-  #llist td { font-size: 18px; } #llist .word { padding-left: 14px; }
+  #llist td { font-size: 18px; } #llist .word { padding-left: 14px; } #reprice .word { padding-left: 8px; } #xlist .word { white-space: normal; line-height: 1.25; }
   #bootbox { width: 560px; max-width: 90%; margin: auto; padding: 24px 0; text-align: center; } #bootbox h2 { font-size: 28px; margin-bottom: 10px; } #bootbox p { font-size: 18px; margin-top: 6px; } #bootbox h3 { font-size: 18px; margin: 32px 0 4px; } #bootbox .ask button { display: block; min-width: 260px; height: 54px; margin: 20px auto 0; padding: 0 24px; font: inherit; font-size: 20px; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; } #bootbox .ask button.main { background: var(--blue); border-color: var(--blue); color: #fff; }
   /* 売上の一覧: 5桁の金額と「支払いなし」まで入る幅にする。支払いの列は広い窓でだけ出す（右の欄にはいつも出る） */
   @container list (max-width: 971.98px) { .opt3 { display: none; } }
@@ -323,7 +323,7 @@
   .nw { white-space: nowrap; } td:not(.num) .nw { display: inline-block; white-space: normal; overflow-wrap: anywhere; }
   [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
-  #hpaper { margin-top: 12px; font-size: 18px; }
+  #hpaper { margin-top: 12px; font-size: 18px; } #hlink .quiet { margin-right: 8px; }  /* 横に並ぶ .to は、左へ 8px 出る */
   .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .pane .mv + dl.slim { margin-top: 2px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 18px; }
   #lost { display: flex; align-items: center; gap: 14px; padding-right: 20px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost .add { display: none; }
   #phead { padding: 14px 32px 12px; } #ulist td { padding-right: 8px; } col.r3 { width: 130px; } col.r4 { width: 180px; } col.r5 { width: 130px; }
@@ -418,7 +418,7 @@
   @container list (max-width: 799.98px) {  /* 窓 1280 と、右の枠を広げたとき。詰めるだけで、列は隠さない */
     .word, #box .word { font-size: 16px; padding-left: 10px; } #rows .word { white-space: normal; }
     col.g1 { width: 118px; } col.g2 { width: 160px; } col.g5 { width: 62px; } col.b1 { width: 106px; } col.b2 { width: 88px; } col.b3 { width: 60px; } col.b5 { width: 98px; } col.t1 { width: 116px; } col.t2 { width: 90px; } col.t3 { width: 92px; } col.t5 { width: 98px; }
-    col.f1 { width: 108px; } col.f2 { width: 130px; } col.f3 { width: 136px; } col.x1 { width: 100px; } col.x3 { width: 70px; } col.x6 { width: 94px; } #xlist .word { padding-left: 6px; white-space: normal; line-height: 1.25; }
+    col.f1 { width: 108px; } col.f2 { width: 130px; } col.f3 { width: 136px; } col.x1 { width: 100px; } col.x3 { width: 70px; } col.x6 { width: 94px; }
   }
   /* 列を隠すのは、720 より狭いときだけ。メニューを並べている間は、右の枠が一覧に 720 を残すので、窓を広げて列が消えない */
   @container list (max-width: 719.98px) {  /* 窓 1080 より狭いとき */

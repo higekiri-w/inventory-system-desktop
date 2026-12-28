@@ -267,6 +267,10 @@ look();
 go("reprice");
 put($("xq"), "ファスナー 20cm 紺");
 see("#xhits button");
+// 今の売価を打つと、状態に「今と同じ」が出る
+put(one("#xlist [data-f=price]"), one("#xlist td:nth-child(4)").textContent.replace(/\D/g, ""));
+assert.match($("xlist").textContent, /今と同じ/);
+look();
 put(one("#xlist [data-f=price]"), 99998);
 click($("xgo"));
 yes($, 1);
