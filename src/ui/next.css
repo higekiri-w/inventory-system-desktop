@@ -441,6 +441,8 @@
   #bootbox .ask button.undo { min-width: 0; height: 40px; font-size: 18px; font-weight: 400; color: #b3261e; border-color: #d9a39e; }
   #cyr { flex-wrap: wrap; row-gap: 6px; } #cyr > span:last-child { flex: 1 0 100%; min-height: 1.5em; }  /* 答えの文の場所は先に空け、答えても窓が動かないようにする */
   /* 名前の欄。まだ決まっていない間は、枠を太く濃くし、地の色も替え、欄の右の端に、元へ戻すボタンを出す */
+  /* 統合のボタンは字が長いので、狭い枠では折り返す */
+  #vpane [data-act=vmerge]:not(#_) { white-space: normal; }
   .named { position: relative; } #vpane .search.half { padding: 0 48px 0 10px; border: 4px solid #5c4000; background: #ffefb0; }
   .pane .named button { position: absolute; right: 4px; bottom: 4px; display: grid; place-items: center; width: 38px; height: 38px; margin: 0; padding: 0; background: none; border: 0; border-radius: 6px; box-shadow: none; } .pane .named button:hover { background: #0000001a; }
   .named svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
