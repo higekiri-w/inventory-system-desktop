@@ -10,7 +10,6 @@ use super::backup::{
 };
 use super::restore::{RestoreFileOps, StdRestoreFileOps};
 use crate::io::removable_drive::{removable_drive_roots, ErrorModeGuard};
-use crate::io::REGISTER_SD_FOLDER;
 use chrono::{NaiveDate, NaiveDateTime};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -44,7 +43,6 @@ static OFFSITE_LOCK: Mutex<()> = Mutex::new(());
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum OffsiteFailureKind {
-    RegisterSd,
     NotRemovable,
     StorageFull,
     VerifyMismatch,
@@ -57,7 +55,6 @@ pub enum OffsiteFailureKind {
 /// mnt::offsite の関数が返す失敗（§71.11.1。CMD が 43 の表の固定の文へ写す）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OffsiteError {
-    RegisterSd { sd_folder: PathBuf },
     NotRemovable,
     StorageFull,
     VerifyMismatch,
@@ -74,10 +71,9 @@ pub enum OffsiteError {
 }
 
 impl OffsiteError {
-    /// 同じ名前の 8 つは `Some(同じ値)`、用意・作り直し・やめるだけの 6 つは `None`
+    /// 同じ名前の 7 つは `Some(同じ値)`、用意・作り直し・やめるだけの 6 つは `None`
     pub(crate) fn kind(&self) -> Option<OffsiteFailureKind> {
         match self {
-            Self::RegisterSd { .. } => Some(OffsiteFailureKind::RegisterSd),
             Self::NotRemovable => Some(OffsiteFailureKind::NotRemovable),
             Self::StorageFull => Some(OffsiteFailureKind::StorageFull),
             Self::VerifyMismatch => Some(OffsiteFailureKind::VerifyMismatch),
@@ -342,12 +338,6 @@ pub fn stop_offsite_backup(app_data_dir: &Path) -> Result<(), OffsiteError> {
     with_production_env(Vec::new(), |env| stop_with(env, app_data_dir))
 }
 
-/// 保存先に選ぼうとする folder を確かめる。書かない・lock を取らない（§71.11.5c）
-pub fn check_backup_dir_choice(selected: &Path) -> Result<(), OffsiteError> {
-    let _mode = ErrorModeGuard::new();
-    choice_with(&production_roots(), selected)
-}
-
 // ---------------------------------------------------------------------------
 // 内部入口（本番と test が共有）
 // ---------------------------------------------------------------------------
@@ -365,15 +355,9 @@ fn prepare_with(
         tracing::warn!(root = %root.display(), error = %error, "媒体の root を固定できません");
         OffsiteError::Io
     })?;
-    // 3. レジの SD（MNT-01-D10。書く先の祖先は root だけ）。返す folder は drive 文字の形
-    if is_register_sd(&root, &pinned_root.actual) {
-        return Err(OffsiteError::RegisterSd {
-            sd_folder: register_sd_folder(&root),
-        });
-    }
-    let dir = pinned_root.actual.join(OFFSITE_DIR_NAME);
+    let dir = pinned_root.join(OFFSITE_DIR_NAME);
     let marker_path = dir.join(MARKER_FILE);
-    // 3a. 状態を読む（目印を書く前に止める）
+    // 3. 状態を読む（目印を書く前に止める）
     let mut state = match read_state(app_data_dir) {
         StateRead::Missing => OffsiteState::empty(),
         StateRead::Readable(state) => state,
@@ -909,17 +893,6 @@ fn stop_with(env: &Env<'_>, app_data_dir: &Path) -> Result<(), OffsiteError> {
     Ok(())
 }
 
-fn choice_with(roots: &[PathBuf], selected: &Path) -> Result<(), OffsiteError> {
-    // 状態を読まず、目印のある媒体の InventoryBackup を全部止める（読めない root は飛ばす）
-    if find_media(roots)
-        .iter()
-        .any(|medium| is_backup_dir(selected, &medium.dir))
-    {
-        return Err(OffsiteError::BackupDirIsMediumFolder);
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // 媒体を探す（§71.11.3）
 // ---------------------------------------------------------------------------
@@ -932,17 +905,14 @@ struct Medium {
     marker: OffsiteMediumMarker,
 }
 
-/// 目印が format 1 で読める媒体（レジの SD・固定できない root・reparse point を除く）
+/// 目印が format 1 で読める媒体（固定できない root・reparse point を除く）
 fn find_media(roots: &[PathBuf]) -> Vec<Medium> {
     let mut media = Vec::new();
     for root in roots {
         let Ok(pinned) = pin_to_volume(root) else {
             continue;
         };
-        if is_register_sd(root, &pinned.actual) {
-            continue;
-        }
-        let dir = pinned.actual.join(OFFSITE_DIR_NAME);
+        let dir = pinned.join(OFFSITE_DIR_NAME);
         let marker_path = dir.join(MARKER_FILE);
         if is_reparse(&dir).ok() != Some(false) || is_reparse(&marker_path).ok() != Some(false) {
             continue;
@@ -979,7 +949,7 @@ fn verify_medium(medium: &Medium) -> Result<(), OffsiteError> {
 /// 保存先を固定できなければ同じと見なさない
 fn is_backup_dir(backup_dir: &Path, medium_dir: &Path) -> bool {
     match pin_to_volume(backup_dir) {
-        Ok(pinned) => same_components(&pinned.actual, medium_dir),
+        Ok(pinned) => same_components(&pinned, medium_dir),
         Err(error) => {
             tracing::warn!(path = %backup_dir.display(), error = %error, "保存先を固定できません");
             false
@@ -1023,20 +993,6 @@ fn removable_root(selected: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
         })
         .max_by_key(|root| root.components().count())
         .cloned()
-}
-
-/// root の直下のレジの SD の folder の path（MNT-01-D10）
-fn register_sd_folder(root: &Path) -> PathBuf {
-    let [casio, model] = REGISTER_SD_FOLDER;
-    root.join(casio).join(model)
-}
-
-/// drive 文字の root か、それを固定した実体の root に、レジの SD の folder がある。
-/// 判定と固定の間に drive 文字の割当てが替わっても、読み書きする volume の側で見る
-fn is_register_sd(root: &Path, pinned: &Path) -> bool {
-    [root, pinned]
-        .iter()
-        .any(|root| register_sd_folder(root).is_dir())
 }
 
 /// reparse point（junction・symbolic link・mounted folder）か。無ければ false
@@ -1496,8 +1452,7 @@ mod tests {
     }
 
     fn make_register_sd(root: &Path) -> PathBuf {
-        let [casio, model] = REGISTER_SD_FOLDER;
-        let folder = root.join(casio).join(model);
+        let folder = root.join("CASIO").join("SR500_550_4000");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("synthetic.txt"), b"synthetic register file").unwrap();
         folder
@@ -1633,41 +1588,36 @@ mod tests {
         }
     }
 
-    // ---- MNT-01-D10 / D8 ----------------------------------------------------
+    // ---- MNT-01-D8 ---------------------------------------------------------
 
     #[test]
-    fn test_offsite_req901_d10_prepare_and_copy_refuse_register_sd_root() {
-        // REQ-901 / MNT-01-D10 / 71 §71.11.2 手順 3・§71.11.3: レジの SD を用意しない・写さない
+    fn test_offsite_req901_d8_old_register_folder_changes_nothing() {
+        // REQ-901 / MNT-01-D8・D18 / 71 §71.11.2・§71.11.3: 旧レジの SD の写しが在る USB メモリでも、
+        // 用意と写しができ、一覧に出る
         let fx = Fx::new();
-        let sd = fx.base.join("sd");
-        std::fs::create_dir_all(&sd).unwrap();
-        let sd_folder = make_register_sd(&sd);
-        put_backup(&fx.local, &today_name());
-        let before = snapshot(&sd);
+        let old_register = make_register_sd(&fx.root);
+        let before = snapshot(&old_register);
+        // 一覧に出した名は、process の終わりまで掃除から外れる。ほかの試験が使わない時刻にする
+        let first = name_on(today(), "081507");
+        let second = name_on(today(), "091507");
 
-        let result = prepare_with(
-            &std_env(std::slice::from_ref(&sd)),
-            &fx.app,
-            &fx.local,
-            &sd.join("x"),
-        );
-        assert_eq!(result, Err(OffsiteError::RegisterSd { sd_folder }));
-        assert_eq!(snapshot(&sd), before);
-        assert!(!fx.state_file().exists());
+        put_backup(&fx.local, &first);
+        let prepared = prepare_with(&std_env(&fx.roots()), &fx.app, &fx.local, &fx.root);
+        assert!(prepared.is_ok(), "用意できない: {prepared:?}");
+        assert!(fx.medium().join(&first).is_file(), "用意の直後に写らない");
 
-        // 用意済みの媒体の root に後から SD の folder が現れても、探す規則が見ない
-        fx.prepare();
-        let medium_before = snapshot(&fx.root);
-        make_register_sd(&fx.root);
-        put_backup(&fx.local, &name_on(today(), "090000"));
-        assert_eq!(fx.check(), Ok(OffsiteCheckResult::MediumMissing));
-        let mut expected = medium_before;
-        expected.extend(
-            snapshot(&fx.root)
-                .into_iter()
-                .filter(|(path, _)| path.starts_with("CASIO")),
-        );
-        assert_eq!(snapshot(&fx.root), expected, "InventoryBackup に書かない");
+        put_backup(&fx.local, &second);
+        let copied = OffsiteCheckResult::Copied {
+            file_name: second.clone(),
+            labels: vec![prepared.unwrap().label],
+        };
+        assert_eq!(fx.check(), Ok(copied));
+        let listed: Vec<String> = list_with(&std_env(&fx.roots()))
+            .into_iter()
+            .map(|backup| backup.file_name)
+            .collect();
+        assert_eq!(listed, [second, first]);
+        assert_eq!(snapshot(&old_register), before, "写しに触れない");
     }
 
     #[test]
@@ -1801,7 +1751,7 @@ mod tests {
 
     #[test]
     fn test_prepare_offsite_req901_d8_state_unreadable_writes_nothing() {
-        // REQ-901 / MNT-01-D8 / 71 §71.11.2 手順 3a: 読めない状態では媒体に何も書かない
+        // REQ-901 / MNT-01-D8 / 71 §71.11.2 手順 3: 読めない状態では媒体に何も書かない
         let fx = Fx::new();
         std::fs::write(fx.state_file(), b"{ not json").unwrap();
         let before = (snapshot(&fx.root), snapshot(&fx.app));
@@ -3479,50 +3429,6 @@ mod tests {
         );
         assert!(!fx.state_file().exists());
         assert!(!fx.status().prepared);
-    }
-
-    // ---- 保存先の選択（§71.11.5c） ----------------------------------------------
-
-    #[cfg(unix)]
-    #[test]
-    fn test_check_backup_dir_choice_req901_d11_refuses_only_medium_folder() {
-        // REQ-901 / MNT-01-D11 / 71 §71.11.5c: 状態を読まず、目印のある媒体の InventoryBackup だけを止める
-        use std::os::unix::fs::symlink;
-        let fx = Fx::new();
-        write_marker(
-            &fx.root,
-            &serde_json::json!({"format": 1, "medium_id": "not-in-state", "label": "控え 4", "prepared_at": "2026-10-01 09:00:00"}),
-        );
-        let unmarked = fx.base.join("F");
-        std::fs::create_dir_all(unmarked.join(OFFSITE_DIR_NAME)).unwrap();
-        let link = fx.base.join("link-to-medium");
-        symlink(fx.medium(), &link).unwrap();
-        let roots = [fx.root.clone(), unmarked.clone()];
-        let before = (snapshot(&fx.base), names(&fx.app));
-
-        for refused in [fx.medium(), link.clone()] {
-            assert_eq!(
-                choice_with(&roots, &refused),
-                Err(OffsiteError::BackupDirIsMediumFolder),
-                "{}",
-                refused.display()
-            );
-        }
-        for allowed in [
-            fx.medium().join("sub"),
-            fx.root.clone(),
-            unmarked.join(OFFSITE_DIR_NAME),
-            fx.local.clone(),
-        ] {
-            assert_eq!(
-                choice_with(&roots, &allowed),
-                Ok(()),
-                "{}",
-                allowed.display()
-            );
-        }
-        assert_eq!((snapshot(&fx.base), names(&fx.app)), before, "書かない");
-        assert!(!fx.state_file().exists());
     }
 
     // ---- 作り直し（§71.11.5a） ---------------------------------------------------
