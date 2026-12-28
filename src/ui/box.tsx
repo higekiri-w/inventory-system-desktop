@@ -976,6 +976,7 @@ export function openBox(d: Delivery) {
   enter({ go: "box", d }, "in");
   brows();
   paint();
+  turned = Date.now(); // 開いた押しや取り消した押しの 2 回目が、消す・取り消すに当たらないように
   (d.old ? $("pane").querySelector<HTMLElement>("h2") : $("bq"))?.focus();
 }
 /** 足せなかった番号を、読み続けても残す */
@@ -1227,14 +1228,12 @@ function remove() {
 function cancel() {
   const d = dv();
   if (on("boxRest")) {
-    turned = Date.now();
     openBox(unreceive(d));
     return;
   }
   const to = copyOf(d);
   send({
     ...cancelJob(d, to, () => {
-      turned = Date.now(); // 同じ所に「この仕入れを消す」が出る
       enter({ go: "boxes" }, "nav");
       openBox(to);
       const minus = to.lines.map((l) => l.i).filter((i) => have(i) < 0);

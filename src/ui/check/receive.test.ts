@@ -631,6 +631,22 @@ it("UI-WRITE-D1・UI-RCV-D2: 「保存しない」の返事で右の面が替わ
   await press("#pane", "この商品を消す", 600);
   expect($("rows").children.length).toBe(0);
 });
+it("UI-WRITE-D1・UI-RCV-D1: 読んで開いた仕入れの、消す・取り消すボタンは、開いた直後の押しを受けない", async () => {
+  put("DRAFT-a", [{}]);
+  did(70, "2026-12-26", [RED]);
+  await nav("仕入れ");
+  await openRow("入れていない");
+  took();
+  await press("#pane", "この商品を消す", 100);
+  expect([took(), $("rows").children.length]).toEqual([[], 1]);
+  await nav("仕入れ");
+  await openRow("済み");
+  took();
+  await click($("bdel"), 100);
+  expect([took(), text($("bdel"))]).toEqual([[], "この仕入れを取り消す"]);
+  await click($("bdel"), 600);
+  expect(cmds()).toContain("cancel_inventory_record");
+});
 it("REQ-201・UI-RCV-D2: 初めの保存を待つ間に最後の行を消したら、消したことも書く。一覧に戻らない", async () => {
   await newBox();
   next = [["save_receiving_draft", "hold"]];
@@ -901,7 +917,8 @@ it("REQ-201・UI-WRITE-D7: 届いた数と原価の欄は、移った時も、�
   await type("x");
   await nav("商品");
   expect([face(), at() === box("毛糸 赤"), (await type("y")).length]).toEqual(["box", true, 4]);
-  // 行の名を押して戻っても同じ
+  // 行の名を押して戻っても同じ。押すと、欄の焦点は先に外れる
+  $("bq").focus();
   await click(tr("毛糸 赤").firstElementChild);
   expect(await type("z")).toHaveLength(5);
   await qty("毛糸 赤", "18");
