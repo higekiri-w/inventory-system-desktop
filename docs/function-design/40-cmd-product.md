@@ -256,9 +256,9 @@ fn merge_partners(
 fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError>
 ```
 
-`PartnerKind` は IO の enum を `biz::product_service` の re-export で受ける（D-083 の allow list に足した）。まとめは、同じ相手どうしなら `validation`、どちらかが無ければ `not_found`。取り消しは、直前のまとめだけを戻す。もう取り消した、まとめが無い、消した名前がもう使われている、のどれかなら `validation`。付け替え、トランザクション、操作ログの判断を CMD に持たない（[30](30-biz-product-service.md) §4.7.5）。
+`PartnerKind` は IO の enum を `biz::product_service` の re-export で受ける（D-083 の allow list に足した）。統合は、同じ相手どうしなら `validation`、どちらかが無ければ `not_found`。取り消しは、直前の統合だけを戻す。もう取り消した、統合が無い、消した名前がもう使われている、のどれかなら `validation`。付け替え、トランザクション、操作ログの判断を CMD に持たない（[30](30-biz-product-service.md) §4.7.5）。
 
-まとめと取り消しの後に、画面が持つ値をどう直すかは [52](52-ui-write.md) の UI-WRITE-D2・D4 が決める。
+統合と取り消しの後に、画面が持つ値をどう直すかは [52](52-ui-write.md) の UI-WRITE-D2・D4 が決める。
 
 取引先を書く 7 つの command と、読む `list_suppliers_with_usage`・`list_wholesalers` は、main thread で動かさない（同じ UI-WRITE-D5）。
 

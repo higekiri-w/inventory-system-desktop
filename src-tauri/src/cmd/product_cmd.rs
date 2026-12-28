@@ -218,7 +218,7 @@ pub fn rename_supplier(
     product_service::rename_supplier(&mut conn, supplier_id, name).map_err(CmdError::from)
 }
 
-/// メーカーか問屋の重複を残す側へまとめる。
+/// メーカーか問屋の重複を残す側へ統合する。
 #[tauri::command(async)]
 #[specta::specta]
 pub fn merge_partners(
@@ -234,7 +234,7 @@ pub fn merge_partners(
     product_service::merge_partners(&mut conn, kind, source_id, target_id).map_err(CmdError::from)
 }
 
-/// 直前のまとめを取り消す。
+/// 直前の統合を取り消す。
 #[tauri::command(async)]
 #[specta::specta]
 pub fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError> {
