@@ -1410,6 +1410,7 @@ function write<T>(
       }
       // もう取り消してあるときも断られる。今の値にすれば「取り消す」も消える
       send<Partial<Item>>({
+        read: true,
         ask: () => askNow(i),
         done: (now) => {
           saveItem(i, now);

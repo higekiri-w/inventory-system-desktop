@@ -139,9 +139,9 @@ function setTime(time: string) {
   said = "";
   backView.patch();
   stop(); // 待つ間の読取りで、欄が先に新しい時刻にならないように
-  send<unknown>({
+  send<true>({
     what: "毎日とる時刻",
-    ask: () => askTime(time),
+    ask: () => askTime(time).then((r) => (r.status === "error" ? r : { ...r, data: true })),
     look: (reset) =>
       readTime().then((r) => {
         if (r.status === "error") return r;

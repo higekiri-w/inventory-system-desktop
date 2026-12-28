@@ -122,6 +122,7 @@ beforeEach(() => {
       return { items: db, total_count: db.length, page: 1, per_page: 200 };
     if (cmd === "list_suppliers_with_usage" || cmd === "list_wholesalers") return [];
     if (cmd === "get_product") {
+      if (unread === "hold") return new Promise(() => undefined);
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- 裏側は CmdError をそのまま投げる
       if (unread) throw unread;
       return db.find((x) => x.product_code === (a as { productCode: string }).productCode);
@@ -573,6 +574,21 @@ it("UI-WRITE-D7: −＋ と上下の矢印も、同じ読み方。受けない�
       expect([way, box()?.value, why()]).toEqual([way, v, says]);
     }
   }
+});
+it("UI-WRITE-D11 の 4: 取り消しを断られた後の、商品の読取りだけが残っていれば、× は待たずに閉じる", async () => {
+  await open();
+  const { shut } = await import("../start");
+  pick(0);
+  job("廃棄・破損", "1");
+  took();
+  await ok({ record_id: 5 });
+  press("取り消す");
+  took();
+  unread = "hold";
+  await no(denied);
+  const bye = vi.fn();
+  shut(bye);
+  expect(bye).toHaveBeenCalledTimes(1);
 });
 it("UI-WRITE-D8: 同じ商品を取り消して在庫が減ったら、残した字の下に訳を出す", async () => {
   await open();
