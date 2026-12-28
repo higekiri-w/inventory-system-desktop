@@ -3,12 +3,14 @@
 //! つなぐ店舗を 1 つに決めて記録し、鍵と店舗を使うたびに確かめて、確かめ済みの通信の口を渡す。
 //! DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は放す。
 
+use super::BizError;
 use crate::db::{system_repo, DbConnection, DbError};
 use crate::io::clipboard;
 use crate::io::secret_store::{self, Secret};
 use crate::io::square_api::{self, CallError, Client, Request, Shop, Waits};
 use chrono::{DateTime, Utc};
 use std::ops::RangeInclusive;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// つないだ店舗を持つ app_settings の key（SPEC-LINK-D3）
@@ -227,7 +229,6 @@ fn read_key(state: &LinkState) -> Result<Secret, LinkError> {
 }
 
 /// 仕事のひとまとまりごとに呼び、鍵と店舗を確かめてから通信の口を渡す
-#[cfg_attr(not(test), expect(dead_code))] // D-194 の L3b・L4b が使う
 pub(crate) fn open(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Link, LinkError> {
     let record = read_record(&*lock(db)?)?.ok_or(LinkError::NotConnected)?;
     let opened = open_shop(state, record.location_id);
@@ -260,26 +261,53 @@ pub(crate) struct Link {
     location_id: String,
 }
 
-#[cfg_attr(not(test), expect(dead_code))] // D-194 の L3b・L4b が使う
 impl Link {
     /// 要求に入れる店舗
     pub(crate) fn location_id(&self) -> &str {
         &self.location_id
     }
 
-    /// 2xx の本文を返す。`within` を渡すと、初めの回も送り直しも、その間だけ出す
+    /// 2xx の本文を返す。`within` を渡すと、初めの回も送り直しも、`now` がその間だけ出す
     pub(crate) fn call(
         &self,
         request: &Request,
         within: Option<RangeInclusive<DateTime<Utc>>>,
+        now: &dyn Fn() -> DateTime<Utc>,
     ) -> Result<serde_json::Value, CallError> {
-        self.client.call(request, within)
+        self.client.call(request, within, now)
     }
 
     /// この DB の店舗が、つないだ時と同じか。送る物を選ぶ時と結果を保存する時に、同じ lock の中で見る
     pub(crate) fn is_current(&self, conn: &DbConnection) -> Result<bool, DbError> {
         Ok(read_record(conn)?.is_some_and(|record| record.location_id == self.location_id))
     }
+}
+
+/// DB を持つ間だけの仕事。通信をしない。DB の店舗がつないだ時と違えば、何もせずに None（45 §45.4 の 3）
+pub(crate) fn with_db<T>(
+    db: &Mutex<DbConnection>,
+    link: &Link,
+    work: impl FnOnce(&mut DbConnection) -> Result<T, BizError>,
+) -> Result<Option<T>, LinkError> {
+    let mut conn = lock(db)?;
+    // lock の内側で受ける。外で受けると Mutex が poison になり、DB を使う画面が全部止まる（71 の MNT-01-D16）
+    catch_unwind(AssertUnwindSafe(|| {
+        if !link.is_current(&conn)? {
+            return Ok(None);
+        }
+        work(&mut conn).map(Some).map_err(db_error)
+    }))
+    .unwrap_or_else(|_| {
+        let error = "レジの処理が途中で止まりました".to_string();
+        Err(DbError::QueryFailed(error).into())
+    })
+}
+
+fn db_error(error: BizError) -> LinkError {
+    LinkError::Db(match error {
+        BizError::DatabaseError(error) => error,
+        error => DbError::QueryFailed(error.to_string()),
+    })
 }
 
 #[cfg(test)]
@@ -435,10 +463,11 @@ mod tests {
         };
         let past = DateTime::<Utc>::UNIX_EPOCH;
         assert_eq!(
-            link.call(&request, Some(past..=past)),
+            link.call(&request, Some(past..=past), &Utc::now),
             Err(CallError::NotSent)
         );
-        let body = link.call(&request, None).unwrap();
+        // 時刻は、渡した時計で見る
+        let body = link.call(&request, Some(past..=past), &|| past).unwrap();
         assert_eq!(body["locations"][0]["id"], "L1");
         let received = square.received();
         assert_eq!(received.len(), 4);

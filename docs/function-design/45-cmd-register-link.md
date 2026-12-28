@@ -58,7 +58,7 @@
 - 全部の要求に `Square-Version: 2026-12-16` を付ける。sandbox の試しに使った版で、定数 1 か所に置く。
 - 店舗の一覧（鍵の確かめと `open`）は 1 回だけ送る。人が待っているか、次の回が自分で試し直すからだ。
 - `Link::call` は、429、5xx、つながらない、応答が来ない、のときだけ送り直す。初めの 1 回と、1 秒・2 秒・4 秒（それぞれ 0〜1 秒のずれを足す）あけた 3 回で終える。つなぐのを 5 秒、応答の本文を読み終えるまでの 1 回の全体を 30 秒で切る。全体の期限は要求ごとに付ける。client に付けると、応答を待つ間と本文を読む間を別々に測る。会計の読取りも商品の送信も、同じ待ち方になる。
-- `Link::call` は、呼ぶ側が出してよい時刻の範囲（`within`）を渡したら、初めの回も送り直しも、要求を組み立て終えて出す直前に、UTC の時刻がその中に在るかを見る。範囲は両端を含む。外なら出さず、そこまでの結果で終える。届いたかもしれない回が 1 回でもあれば `Unanswered`、無ければ `NotSent`。PC が眠っていた場合も、時計が戻った場合も、これで止まる。会計と、ほかの読取りは `None` を渡す。
+- `Link::call` は、呼ぶ側が出してよい時刻の範囲（`within`）を渡したら、初めの回も送り直しも、要求を組み立て終えて出す直前に、`now` の返す UTC の時刻がその中に在るかを見る。`now` は呼ぶ側が渡す。製品は `Utc::now`、試験は合成の時計。範囲は両端を含む。外なら出さず、そこまでの結果で終える。届いたかもしれない回が 1 回でもあれば `Unanswered`、無ければ `NotSent`。PC が眠っていた場合も、時計が戻った場合も、これで止まる。会計と、ほかの読取りは `None` を渡す。
 
 ### SPEC-LINK-D6　失敗は 4 つに分ける
 
@@ -134,9 +134,12 @@ DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は�
 
 ```text
 fn Link::location_id(&self) -> &str
-fn Link::call(&self, request: &Request, within: Option<RangeInclusive<DateTime<Utc>>>) -> Result<serde_json::Value, CallError>   // 2xx の本文
+fn Link::call(&self, request: &Request, within: Option<RangeInclusive<DateTime<Utc>>>, now: &dyn Fn() -> DateTime<Utc>) -> Result<serde_json::Value, CallError>   // 2xx の本文
 fn Link::is_current(&self, conn: &DbConnection) -> Result<bool, DbError>
+fn with_db<T>(db: &Mutex<DbConnection>, link: &Link, work: impl FnOnce(&mut DbConnection) -> Result<T, BizError>) -> Result<Option<T>, LinkError>   // DB を持つ間だけの仕事
 ```
+
+`with_db` は、下の 3 の決まりを 1 か所に持つ。DB を持って `is_current` を見て、偽なら何もせずに `None` を返す。仕事の中の panic は、DB を持ったまま受けて `Db` にする。外で受けると、DB を使う画面が全部止まる。L3b と L4b の両方が使う。
 
 1. 仕事のひとまとまりごとに `open` を呼び、終わったら `Link` を捨てる。
 2. 要求に入れる店舗は `location_id()` だけを使う。応答の店舗が違えば保存しない。

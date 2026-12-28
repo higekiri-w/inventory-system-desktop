@@ -79,23 +79,23 @@ const SCENES = [
     click($("xgo"));
     yes($);
   },
-  /** 取引先をまとめた後、名を直さずに直すボタンを押し、取り消す */
+  /** 取引先を統合した後、名を直さずに Enter を押し、取り消す */
   () => {
     const merge = () => {
-      press("vpane", "ほかのメーカーとまとめる");
+      press("vpane", "ほかのメーカーをここへ統合する");
       click($("vpane").querySelector("[data-act=vto]"));
-      press("vpane", "まとめる");
+      press("vpane", "統合する");
     };
     nav("取引先");
     merge();
-    press("vpane", "この名前に直す");
-    press("vpane", "まとめたのを取り消す");
+    enter($("vpane").querySelector("[data-vr]"));
+    press("vpane", "統合を取り消す");
     nav("取引先");
     merge();
     put($("vpane").querySelector("[data-vr]"), "");
-    press("vpane", "この名前に直す");
+    enter($("vpane").querySelector("[data-vr]"));
     merge();
-    press("vpane", "まとめたのを取り消す");
+    press("vpane", "統合を取り消す");
   },
   /** 何も打たずに登録を押す。焦点の移った順は、record.mjs が残さないので body に書いて比べる */
   () => {

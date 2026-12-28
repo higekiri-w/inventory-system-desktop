@@ -168,7 +168,7 @@ function halfway(): Rows {
 const onces = (): Rows => [
   S.onceBack !== null && {
     t: `${S.onceBack.i.name}の原価`,
-    p: `いつもの${S.onceBack.i.cost}円に戻しました。`,
+    p: `元の${S.onceBack.i.cost}円に戻しました。`,
     once: "undo",
     run: () => {
       if (S.onceBack) saveItem(S.onceBack.i, S.onceBack.was);
@@ -184,7 +184,7 @@ const onces = (): Rows => [
         <>
           {`安く仕入れた${onceN(i)}${i.unit}が売れました。`}
           <br />
-          {`今 ${i.cost}円、いつも ${i.once?.cost}円`}
+          {`今 ${i.cost}円、元は ${i.once?.cost}円`}
         </>
       ),
       once: i.name,
@@ -257,7 +257,7 @@ function Li({ t, sub, p, go, data, once, run, word = "続ける", label }: Row) 
         <p>{p}</p>
       </div>
       <button
-        className="plain"
+        className={once === "undo" ? "plain drop" : "plain"}
         data-go={go}
         data-once={once}
         {...data}
@@ -324,7 +324,7 @@ function Reg() {
       {again && (
         <>
           {" "}
-          <button type="button" className="tlink2" data-go="config" data-c="reg">
+          <button type="button" className="tlink2 to" data-go="config" data-c="reg">
             つなぎ直す
           </button>
         </>
@@ -338,7 +338,7 @@ function Paper() {
     return (
       <>
         日報はまだです。
-        <button type="button" className="tlink2" data-go="sales">
+        <button type="button" className="tlink2 to" data-go="sales">
           売上へ
         </button>
       </>
@@ -362,7 +362,7 @@ function Low() {
       {low.slice(0, 5).map((i, k) => (
         <div key={k}>
           <dt>
-            <button className="pick" data-go="goods" data-name={i.name}>
+            <button className="pick to" data-go="goods" data-name={i.name}>
               {i.name}
             </button>
           </dt>
@@ -439,7 +439,7 @@ export const Home = () => (
       <h2>12月22日（火）の売上</h2>
       <Today />
       <p className="bare">
-        <button id="lowall" data-go="goods">
+        <button id="lowall" className="to" data-go="goods">
           少ない商品を全部見る
         </button>
       </p>

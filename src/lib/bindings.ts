@@ -251,7 +251,7 @@ export const commands = {
 	// 最後の失敗の、画面に出せる文
 	message: string,
 } | null, CmdError>(__TAURI_INVOKE("get_auto_backup_failure")),
-	// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+	// 最後の記録の時刻、戻した後のバックアップの印、毎日の自動バックアップの決まりを返す（§43.8.0）
 	getBackupScreenState: () => typedError<BackupScreenState, CmdError>(__TAURI_INVOKE("get_backup_screen_state")),
 	// バックアップ一覧を取得する（§43.8）
 	listBackups: () => typedError<BackupInfo[], CmdError>(__TAURI_INVOKE("list_backups")),
@@ -278,8 +278,6 @@ export const commands = {
 	resetOffsiteState: () => typedError<OffsiteCheckResult, CmdError>(__TAURI_INVOKE("reset_offsite_state")),
 	// PC の外の控えをやめる。DB を使わない（§43.8.7）
 	stopOffsiteBackup: () => typedError<null, CmdError>(__TAURI_INVOKE("stop_offsite_backup")),
-	// 保存先に選ぼうとする folder を確かめる。DB を使わず、保存しない（§43.8.8）
-	checkBackupDirChoice: (request: BackupDirChoiceRequest) => typedError<null, CmdError>(__TAURI_INVOKE("check_backup_dir_choice", { request })),
 	// バックアップから復元する（§43.9）
 	restoreBackup: (request: RestoreBackupRequest) => typedError<RestoreBackupResult, CmdError>(__TAURI_INVOKE("restore_backup", { request })),
 	// 貼られた鍵を確かめ、つなげる店舗を返す。何も保存しない
@@ -293,6 +291,8 @@ export const commands = {
 	shop: string,
 	problem: LinkProblem | null,
 } | null, CmdError>(__TAURI_INVOKE("get_register_link")),
+	// 今の会計を読む。画面は、前の数字を出したまま待つ
+	readRegisterSales: () => typedError<RegisterSalesRead, CmdError>(__TAURI_INVOKE("read_register_sales")),
 };
 
 /* Types */
@@ -336,11 +336,6 @@ export type AutoBackupFailure = {
 	since: string,
 	// 最後の失敗の、画面に出せる文
 	message: string,
-};
-
-// §43.8.8
-export type BackupDirChoiceRequest = {
-	selected_path: string,
 };
 
 /**
@@ -389,6 +384,10 @@ export type BackupScreenState = {
 	last_operation_at: string | null,
 	// 戻した後のバックアップの印（71 MNT-01-D17）
 	restored_backup: string | null,
+	// 毎日の自動バックアップをとるか。時計と同じ関数で読む
+	auto_backup: boolean,
+	// 毎日とる時刻（HH:MM）。空か、時計が読めなければ無い
+	backup_time: string | null,
 };
 
 export type BatchAssignment = {
@@ -890,7 +889,7 @@ export type OffsiteBackupStatus = {
 export type OffsiteCheckResult = { kind: "not_prepared" } | { kind: "no_local_backup" } | { kind: "medium_missing" } | { kind: "up_to_date" } | { kind: "copied"; file_name: string; labels: string[] };
 
 // 最後の確認の失敗の種類（wire は snake_case）
-export type OffsiteFailureKind = "register_sd" | "not_removable" | "storage_full" | "verify_mismatch" | "io" | "state_unreadable" | "source_unverified" | "backup_dir_is_medium_folder";
+export type OffsiteFailureKind = "not_removable" | "storage_full" | "verify_mismatch" | "io" | "state_unreadable" | "source_unverified" | "backup_dir_is_medium_folder";
 
 // 用意した媒体の見え方（§71.11.2）
 export type OffsiteMediumView = {
@@ -1240,6 +1239,16 @@ export type RegisterLinkView = {
 	// 事業者の名
 	seller: string,
 	shop: string,
+	problem: LinkProblem | null,
+};
+
+// 会計を読んだ後の状態
+export type RegisterSalesRead = {
+	// 最後に成功した読取りを始めた時の、PC の時刻（日本時間）。一度も無ければ null
+	read_at: string | null,
+	// 読めない記録がある日
+	unreadable: UnreadableDays[],
+	// この回が済まなかった訳
 	problem: LinkProblem | null,
 };
 
@@ -1612,6 +1621,12 @@ export type UnconfirmedProductBatch = {
 	idempotency_key: string,
 	created_at: string,
 	result: ProductBatchResult,
+};
+
+export type UnreadableDays = {
+	// null なら、始まりは分からない
+	from: string | null,
+	to: string,
 };
 
 export type UpdateSettingRequest = {

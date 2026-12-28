@@ -574,6 +574,105 @@ fn test_square_sales_req401_translates_every_field() {
             vec![("額", json!({ "amount_money": bad }), Err("amount_money"))],
         );
     }
+
+    // どの欄も、在って null なら「無い」と読まない。訳が読む欄の全部
+    let every_order = order(
+        "O",
+        noon(),
+        vec![
+            meter(line("a", "CLOTH", 100), "0.5"),
+            with(line("b", "", 100), json!({ "note": "毛糸" })),
+            with(
+                line("c", "RED", 100),
+                json!({ "quantity_unit": unit(json!({ "custom_unit": { "name": "玉" } })) }),
+            ),
+        ],
+        vec![returns(
+            "r",
+            "S",
+            vec![back("d", "RED", 100, "s"), back("e", "", 100, "")],
+        )],
+    );
+    let every_payment = offline(gift_card(payment("P", "O", 100, noon())), device_at);
+    let every_refund = with(
+        refund("F", "R", 20, noon()),
+        external(json!({ "external_details": { "type": "OTHER_GIFT_CARD" } })),
+    );
+    let mut passed = Vec::new();
+    for (kind, record, places) in [
+        (
+            Kind::Order,
+            every_order,
+            "version updated_at state closed_at location_id line_items line_items/0
+            line_items/0/uid line_items/0/catalog_object_id line_items/0/name
+            line_items/0/variation_name line_items/0/quantity line_items/0/quantity_unit
+            line_items/0/quantity_unit/measurement_unit
+            line_items/0/quantity_unit/measurement_unit/length_unit line_items/0/total_money
+            line_items/0/total_discount_money line_items/1/note
+            line_items/2/quantity_unit/measurement_unit/custom_unit
+            line_items/2/quantity_unit/measurement_unit/custom_unit/name
+            returns returns/0 returns/0/uid returns/0/source_order_id returns/0/return_line_items
+            returns/0/return_line_items/0 returns/0/return_line_items/0/source_line_item_uid
+            returns/0/return_line_items/1/item_type",
+        ),
+        (
+            Kind::Payment,
+            every_payment,
+            "updated_at status created_at order_id total_money source_type external_details
+            external_details/type is_offline_payment offline_payment_details
+            offline_payment_details/client_created_at",
+        ),
+        (
+            Kind::Refund,
+            every_refund,
+            "updated_at status created_at order_id amount_money destination_type
+            destination_details destination_details/external_details
+            destination_details/external_details/type",
+        ),
+    ] {
+        assert!(translate::document(kind, "X", &record).is_ok());
+        for place in places.split_whitespace() {
+            let mut record = record.clone();
+            *record.pointer_mut(&format!("/{place}")).unwrap() = Value::Null;
+            if translate::document(kind, "X", &record).is_ok() {
+                passed.push(format!("{} {place}", kind.name()));
+            }
+        }
+    }
+    assert_eq!(passed, Vec::<String>::new());
+
+    // 使わない欄は、null でも読まない
+    let mut memo = with(line("a", "", 100), json!({ "note": "毛糸 3 玉" }));
+    (memo["name"], memo["variation_name"]) = (Value::Null, Value::Null);
+    let cases = vec![("メモの行の、名と色の名", json!({}), named("毛糸 3 玉"))];
+    check(Kind::Order, &in_order(memo), cases);
+    // 戻った行の種類は、元の番号が欠けて、商品の番号でも決まらないときだけ使う
+    let mut known = back("b", "RED", 100, "s1");
+    known["item_type"] = Value::Null;
+    let mut only_item = back("c", "RED", 100, "");
+    only_item["item_type"] = Value::Null;
+    let nowhere = with(
+        returns("r2", "", vec![only_item]),
+        json!({ "source_order_id": null }),
+    );
+    let record = order(
+        "O",
+        noon(),
+        vec![],
+        vec![returns("r1", "S", vec![known]), nowhere],
+    );
+    let want = sale_of(
+        "O",
+        vec![
+            gave_back(r#"["r1","b"]"#, "RED", 100, "S", "s1"),
+            LineBody {
+                original: None,
+                ..gave_back(r#"["r2","c"]"#, "RED", 100, "", "")
+            },
+        ],
+    );
+    let cases = vec![("戻った行の種類", json!({}), Ok(want))];
+    check(Kind::Order, &record, cases);
 }
 
 #[test]
@@ -602,6 +701,8 @@ fn test_square_sales_req401_cases() {
         );
         made(vec![], vec![one])
     };
+    let mut null_memo = back("b", "", 20, "");
+    null_memo["note"] = Value::Null;
     let discount = |yen, off| {
         with(
             line("a", "RED", yen),
@@ -632,8 +733,18 @@ fn test_square_sales_req401_cases() {
             lines(vec![handed("a", "BLUE", 500), red_back()]),
         ),
         (
-            "金額だけの返金",
-            back_from("S", back("b", "", 20, "")),
+            "金額だけの返金。メモは読まない",
+            back_from(
+                "S",
+                with(back("b", "", 20, ""), json!({ "note": "ひみつ" })),
+            ),
+            lines(vec![only_sale(only_money(gave_back(
+                back_id, "", 20, "S", "",
+            )))]),
+        ),
+        (
+            "金額だけの返金。メモが null でも読まない",
+            back_from("S", null_memo),
             lines(vec![only_sale(only_money(gave_back(
                 back_id, "", 20, "S", "",
             )))]),
@@ -857,8 +968,9 @@ fn test_square_sales_req401_requests() {
         "[]",
         "{}",
         r#"{"skipped":[],"orders":"きのう"}"#,
-        r#"{"skipped":[["x","A",null,"2026-12-22"]]}"#,
-        r#"{"skipped":[["orders","A",null,"きのう"]]}"#,
+        r#"{"skipped":[["x","A",null,"2026-12-22",[]]]}"#,
+        r#"{"skipped":[["orders","A",null,"きのう",[]]]}"#,
+        r#"{"skipped":[["orders","A",null,"2026-12-22"]]}"#,
     ];
     for mark in broken {
         square.asked.clear();
@@ -915,18 +1027,53 @@ fn test_square_sales_req401_pages() {
         assert_eq!(stopped, Some(Stop::Cut), "{calls}");
     }
 
-    // 知らない形の応答は、その回を全部止める
-    for reply in [
+    // 最後のページの続きの印は、欄が無いほかに、空の文字のこともある。行は入り、次のページは頼まない
+    let mut calls = 0;
+    let mut call = |request: &Request| {
+        calls += 1;
+        assert!(calls <= 3, "最後のページの次を頼んだ");
+        let (name, row) = match request.path {
+            "/v2/orders/search" => ("orders", order("O", noon(), vec![], vec![])),
+            "/v2/payments" => ("payments", payment("P", "O", 1, noon())),
+            _ => ("refunds", refund("F", "O", 1, noon())),
+        };
+        Ok::<_, BadReply>(json!({ name: [row], "cursor": "" }))
+    };
+    let last = read_new(&mut call, &shop(utc(START)), None);
+    assert_eq!(ids(&last.unwrap()), ["O", "P", "F"]);
+
+    // 知らない形の応答は、その回を全部止める。ほかの一覧は 0 件にして、注文の一覧だけを替える
+    let read = |reply: &Value| {
+        let mut call = |request: &Request| {
+            Ok::<_, BadReply>(match request.path {
+                "/v2/orders/search" => reply.clone(),
+                _ => json!({}),
+            })
+        };
+        read_new(&mut call, &shop(noon()), None).is_ok()
+    };
+    assert!(read(&json!({})) && read(&json!({ "orders": [] })));
+    let wrong = [
         json!([]),
         json!("x"),
         json!({ "orders": {} }),
+        json!({ "orders": null }),
+        json!({ "orders": [{ "id": "A", "location_id": 750 }] }),
+        json!({ "orders": [{ "id": "A", "location_id": null }] }),
         json!({ "orders": [{}] }),
         json!({ "orders": [{ "id": "" }] }),
+        json!({ "orders": [null] }),
         json!({ "orders": [], "cursor": 1 }),
-    ] {
-        let mut call = |_: &Request| Ok::<_, BadReply>(reply.clone());
-        assert!(read_new(&mut call, &shop(noon()), None).is_err(), "{reply}");
-    }
+        json!({ "orders": [], "cursor": null }),
+        json!({ "cursor": null }),
+        json!({ "cursor": "" }),
+        json!({ "payments": [] }),
+        json!({ "errors": [{ "code": "X" }] }),
+        json!({ "errors": null }),
+        json!({ "orders": [], "errors": [{ "code": "X" }] }),
+    ];
+    let passed: Vec<_> = wrong.iter().filter(|reply| read(reply)).collect();
+    assert_eq!(passed, Vec::<&Value>::new());
 }
 
 #[test]
@@ -991,4 +1138,76 @@ fn test_square_sales_req401_missing_orders() {
     // 番号で読む途中で切れても、何も返さない
     square.cut = Some(6);
     assert_eq!(new_from(&mut square, START, None).err(), Some(Stop::Cut));
+}
+
+#[test]
+fn test_square_sales_req401_other_shop() {
+    // REQ-401 / SPEC-SQR-D1、45 §45.4 の 2: 頼んでいない店舗の行が混ざっても、記録・印・番号で読む注文に入らない
+    let elsewhere = |row: Value| with(row, json!({ "location_id": "よそ" }));
+    let later = noon() + TimeDelta::days(1);
+    let by_number = |square: &Square| {
+        let asked = square.asked.iter();
+        let asked = asked.filter_map(|(_, body)| body.get("order_ids").cloned());
+        asked.collect::<Vec<_>>()
+    };
+    let noon_text = "2026-12-22T03:00:00Z";
+    // 1 ページに 1 件なら、よその店の行は 2 ページ目に来る
+    for page in [None, Some(1)] {
+        let mut square = Square {
+            now: utc("2026-12-31T00:00:00Z"),
+            mixed: true,
+            page,
+            ..Square::default()
+        };
+        square.put(List::Orders, order("O", noon(), vec![], vec![]));
+        square.put(List::Payments, payment("P", "O", 1, noon()));
+        square.put(List::Refunds, refund("F", "O", 1, noon()));
+        // よその店の行のほうが新しい。どれも、まだ受け取っていない注文を指す
+        let source = vec![returns("r", "XS", vec![back("b", "RED", 1, "s")])];
+        square.put(List::Orders, elsewhere(order("X", later, vec![], source)));
+        square.put(List::Payments, elsewhere(payment("XP", "XO", 1, later)));
+        square.put(List::Refunds, elsewhere(refund("XF", "XR", 1, later)));
+        let read = new_from(&mut square, START, None).unwrap();
+        assert_eq!(ids(&read), ["O", "P", "F"], "{page:?}");
+        let saved = mark(noon_text, noon_text, noon_text, json!(null));
+        assert_eq!(read.mark, saved, "{page:?}");
+        assert!(read.unreadable.is_empty());
+        let older = mark(NOON, NOON, NOON, json!("2026-12-25T00:00:00Z"));
+        let read = older_from(&mut square, START, &older).unwrap().unwrap();
+        assert_eq!(ids(&read), ["O", "P", "F"], "古い範囲 {page:?}");
+        assert_eq!(by_number(&square), Vec::<Value>::new());
+
+        // 自店の支払いと返品が指す注文を番号で読むと、よその店の注文が返る
+        square.put(List::Payments, payment("Q", "X", 1, noon()));
+        let source = vec![returns("r", "Y", vec![back("b", "RED", 1, "s")])];
+        square.put(List::Orders, order("R", noon(), vec![], source));
+        square.put(List::Orders, elsewhere(order("Y", later, vec![], vec![])));
+        let read = new_from(&mut square, START, None).unwrap();
+        assert_eq!(ids(&read), ["O", "R", "P", "Q", "F"], "{page:?}");
+        assert_eq!(by_number(&square), [json!(["X"]), json!(["Y"])]);
+        assert!(read.unreadable.is_empty());
+    }
+    // 店舗の番号が無いか空の行は除かない。注文は読めない日に残し、支払いと返金は渡す
+    for location in [json!(null), json!("")] {
+        let mut square = Square {
+            now: utc("2026-12-31T00:00:00Z"),
+            ..Square::default()
+        };
+        for (list, made) in [
+            (List::Orders, order("O", noon(), vec![], vec![])),
+            (List::Payments, payment("P", "O", 1, noon())),
+            (List::Refunds, refund("F", "O", 1, noon())),
+        ] {
+            square.put(list, with(made, json!({ "location_id": location })));
+        }
+        let read = new_from(&mut square, START, None).unwrap();
+        assert_eq!(ids(&read), ["P", "F"], "{location}");
+        let saved: Value = serde_json::from_str(&read.mark).unwrap();
+        for kind in Kind::ALL {
+            assert_eq!(saved[kind.name()], noon_text, "{location}");
+        }
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let days = [(Some(day("2026-12-19")), day("2026-12-22"))];
+        assert_eq!(read.unreadable, days);
+    }
 }

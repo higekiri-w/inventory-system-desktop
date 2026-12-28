@@ -1,0 +1,323 @@
+// 欄に打つ数と、表の額・数・決まった言葉が、1 行で入るかを、CSS と字の幅から計算する（D-208）。描いて見るのは overflow.mjs
+// 使い方: LINK=1 node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/widths.mjs <アプリ.html>。大きさと入れる値は、overflow.mjs と同じ物を使う
+// ponytail: 計算しない物は 2 つ。結果の表以外の商品の名と、横に並べる flex の中の欄。欠けが出たら足す
+import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
+import { face } from "./fonts.ts";
+import { open } from "./open.mjs";
+import { enlarge, nameOf, SIZES, shown } from "./tour.mjs";
+import { yes } from "./yes.mjs";
+
+// 確認の窓は、出てすぐの操作を受けない。時計を、読むたびに 1 秒進める
+let clock = Date.now();
+Date.now = () => (clock += 1000);
+
+const { 欄 } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "kinds.json"), "utf8"));
+/** 数と番号を打つ欄の名 → 入れる値 */
+const values = new Map(
+  ["金額", "数", "知らせる数", "番号"].flatMap((k) =>
+    欄[k].部品.map((name) => [name, 欄[k].測る ?? [欄[k].入れる]]),
+  ),
+);
+const BAR = 15; // Windows の Chrome の、縦の scroll の幅
+/** メニューを畳み、文字「小さい」で、一覧がちょうど 1100 を超える所。メーカーと番号の列が出て、ほかの列がいちばん狭い */
+const SHUT = [1366, 768, 417, true];
+const html = fs.readFileSync(process.argv[2], "utf8");
+const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
+/** 太い字の幅（em）。画面の書体は、file から読む。控えの BIZ UDPゴシックは、測った数。d は数字で、無い字は、いちばん広い 1 で数える */
+const NOTO = face("NotoSansJP-Bold.woff").em;
+const BIZ = { d: 0.76, 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
+const biz = (c) => BIZ[c] ?? (/\d/.test(c) ? BIZ.d : 1);
+/** どちらの書体でも入るように、広いほう */
+const wide = (t) => Math.max(...[NOTO, biz].map((em) => sum([...t].map(em))));
+
+const OPS = {
+  "*": (a, b) => a * b,
+  "/": (a, b) => a / b,
+  "+": (a, b) => a + b,
+  "-": (a, b) => a - b,
+};
+/** happy-dom が読まない @container・cqi・min() を、幅を 1 つに決めて先に解いた CSS */
+function solve(css, { win, list, pane, z }) {
+  const on = (w) => (_, q) => {
+    const all = [...q.matchAll(/\((min|max)-width: ([\d.]+)px\)/g)];
+    return `@media ${all.every(([, m, v]) => (m === "min" ? w >= +v : w <= +v)) ? "all" : "print"} {`;
+  };
+  let s = css
+    .replace(/@media (\([^{]*width[^{]*)\{/g, on(win))
+    .replace(/@container list (\([^{]*)\{/g, on(list))
+    .replace(/@container pane (\([^{]*)\{/g, on(pane))
+    .replaceAll("var(--k)", ".75") // 「大きい」は、大きい数字の見出しだけが違う
+    .replaceAll("var(--z)", z)
+    .replace(/display: table-(cell|column)/g, "display: block") // happy-dom が知らない値。捨てられて、隠れたままになる
+    .replace(/([\d.]+)cqi/g, (_, v) => `${(v * pane) / 100}px`);
+  for (let was; was !== s; ) {
+    was = s;
+    s = s.replace(/\b(calc|min|max)\(([\d., px*/+-]+)\)/g, (_, f, args) => {
+      const all = args.split(",").map((x) => {
+        const [first, ...rest] = x
+          .replaceAll("px", "")
+          .trim()
+          .split(/ ([*/+-]) /);
+        return rest.reduce((n, op, k) => (k % 2 ? n : OPS[op](n, +rest[k + 1])), +first);
+      });
+      return `${f === "min" ? Math.min(...all) : Math.max(...all)}px`;
+    });
+  }
+  return s;
+}
+
+const px = (v) => parseFloat(v) || 0;
+const sum = (all) => all.reduce((a, b) => a + b, 0);
+/** 部品の中身の幅を返す関数。一覧と右の枠の幅から、順に下りる。計算しない所は NaN */
+function ruler(w, list, pane) {
+  const style = (e) => w.getComputedStyle(e);
+  const seen = (all) => [...all].filter((e) => style(e).display !== "none");
+  const inner = (e, whole = outer(e)) => {
+    const s = style(e);
+    const sides = [s.paddingLeft, s.paddingRight, s.borderLeftWidth, s.borderRightWidth];
+    return whole - sum(sides.map(px)) - (/auto|scroll/.test(s.overflowY || s.overflow) ? BAR : 0);
+  };
+  /** 幅の決まった列と、残りを分ける列。gap は列の間 */
+  const share = (room, all, gap = 0) => {
+    const rest =
+      room - gap * (all.length - 1) - sum(all.map((v) => (v.endsWith("px") ? px(v) : 0)));
+    const fr = sum(all.map((v) => (v.endsWith("fr") ? px(v) : 0)));
+    return all.map((v) =>
+      v.endsWith("px") ? px(v) : v.endsWith("fr") ? (rest * px(v)) / fr : NaN,
+    );
+  };
+  const columns = (table) => {
+    const all = seen(table.querySelectorAll("col")).map((c) => style(c).width);
+    const n = all.length || Math.max(...[...table.rows].map((r) => seen(r.cells).length));
+    const cols = Array.from({ length: n }, (_, k) => (/px$/.test(all[k]) ? all[k] : "1fr"));
+    return share(Math.max(px(style(table).minWidth), inner(table.parentElement)), cols);
+  };
+  const tracks = (e) => {
+    const s = style(e);
+    const gap = px((s.columnGap || s.gap || "0").split(" ").at(-1));
+    const all = s.gridTemplateColumns
+      .replace(/minmax\([^,]+, ([^()]+)\)/g, "$1")
+      .replace(/repeat\((\d+), ([^()]+)\)/g, (_, n, v) => Array(+n).fill(v).join(" "))
+      .split(" ");
+    return [share(inner(e), all, gap), gap];
+  };
+  const outer = (e) => {
+    if (e.matches("main > .left")) return list;
+    if (e.matches("main > .pane")) return pane;
+    const s = style(e);
+    if (e.matches("main, body, dialog") || s.position === "absolute") return NaN;
+    const up = e.parentElement;
+    if (e.matches("td, th")) {
+      const row = seen(up.cells); // 縦につないだ升は左に在るので、右から数える
+      const span = (all) => sum(all.map((c) => c.colSpan));
+      const from = -span(row.slice(row.indexOf(e)));
+      return sum(columns(e.closest("table")).slice(from, from + e.colSpan || undefined));
+    }
+    if (s.width.endsWith("px")) return px(s.width);
+    let room = inner(up);
+    const { display, flexDirection } = style(up);
+    if (display === "flex" && flexDirection !== "column") return NaN;
+    if (display === "grid") {
+      const [all, gap] = tracks(up);
+      const span = Number(/span (\d)/.exec(s.gridColumn)?.[1] ?? 1);
+      const at = seen(up.children).indexOf(e) % all.length;
+      room = sum(all.slice(at, at + span)) + gap * (span - 1);
+    }
+    if (s.width.endsWith("%")) return (room * px(s.width)) / 100;
+    return e.matches("input") ? NaN : room - px(s.marginLeft) - px(s.marginRight);
+  };
+  return { inner, style };
+}
+
+const did = new Set();
+const bad = new Map();
+/** 今の画面の欄と表を、大きさを替えて全部計算する */
+function look() {
+  const main = [...d.querySelectorAll("main")].find((m) => !m.hidden);
+  const one = main.matches(".one");
+  for (const [win, , want, shut] of [...SIZES, SHUT])
+    for (const z of [1, 0.9]) {
+      const nav = shut || win < 1280 ? 0 : 196;
+      const side = Math.min(want, Math.floor(win / z) - nav - (nav ? 720 : 640));
+      const list = win / z - nav - (one ? 0 : side);
+      const pane = one ? list : side;
+      const use = (inPane) =>
+        (d.querySelector("style").textContent = solve(css, { win, list, pane: inPane, z }));
+      const { inner, style } = ruler(x.w, list, pane);
+      // 字の大きさは、枠の中身の幅で決まる。余白と線は、同じ CSS から先に読む
+      use(pane);
+      const box = main.querySelector(":scope > .pane");
+      if (box) use(inner(box, pane));
+      const see = (name, t, size, room) => {
+        if (Number.isNaN(room)) return;
+        did.add(name);
+        const short = wide(t) * px(size) - room;
+        const k = `${name}: 「${t}」が入らない`;
+        if (short > 0.5)
+          bad.set(k, [...(bad.get(k) ?? []), `${win}・枠 ${side}・${z}: ${short.toFixed(1)}px`]);
+      };
+      for (const e of main.querySelectorAll("input")) {
+        const name = nameOf(e);
+        if (!values.has(name) || !shown(e)) continue;
+        // 空の間と、直す間は、枠が太くなる
+        const was = e.className;
+        const rooms = ["", " blank", " bad"].map((c) => {
+          e.className = was + c;
+          return inner(e);
+        });
+        e.className = was;
+        for (const v of values.get(name)) see(name, v, style(e).fontSize, Math.min(...rooms));
+      }
+      for (const e of main.querySelectorAll("tbody td")) {
+        const t = e.textContent.trim();
+        if (!t || !shown(e) || style(e).display === "none" || e.querySelector("input")) continue;
+        const last = [...e.querySelectorAll("*")].at(-1) ?? e;
+        // 額は 5 桁、数は 4 桁と小数まで。番号は 13 桁で、右の枠の比べる表では折ってよい。字だけの升は、折らないと決めた所を見る
+        const number =
+          /^[＋−]?(\d{1,2},\d{3}円|\d{1,3}円|\d{1,4}|\d\d?\.\d\d?)$/.test(t) ||
+          (/^\d{13}$/.test(t) && !e.closest(".vs"));
+        if (!number && (/\d/.test(t) || style(last).whiteSpace !== "nowrap")) continue;
+        const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
+        see(`${table} の升 ${e.cellIndex + 1}`, t, style(last).fontSize, inner(e));
+      }
+      // 結果の表の名の、切れ目の無い 7 桁の品番と、大きさの 1 語。1 行に入るか、折れるか。折れれば行が高くなり、となりには掛からない
+      for (const e of main.querySelectorAll(".res tbody th, tbody td:not(.num) .nw")) {
+        if (!shown(e)) continue;
+        const { overflowWrap, whiteSpace } = style(e);
+        const folds = /anywhere|break-word/.test(overflowWrap) && !/nowrap|^pre$/.test(whiteSpace);
+        const [what, long] = e.matches("th") ? ["名", "9999999"] : ["大きさ", e.textContent];
+        const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
+        see(
+          `${table} の${what}`,
+          folds ? "9" : long,
+          style(e).fontSize,
+          inner(e.closest("th, td")),
+        );
+      }
+      // 在庫の履歴の日付。となりの時刻に左の余白が無いので、太い字で数えても 2px は空ける
+      for (const e of main.querySelectorAll("#wlist tr td:first-child"))
+        see("#wlist の日付", e.textContent, style(e).fontSize, inner(e) - 2);
+      // 毎日とる時刻の、出る言葉の全部。24 は、browser が「▼」に使う幅の見込み
+      for (const o of main.querySelectorAll("#utime option")) {
+        const e = o.parentElement;
+        e.value = o.value;
+        see("#utime", o.textContent, style(e).fontSize, inner(e) - 24);
+      }
+      // 月の表の 1 日。6 桁の額は、SIZES の大きさのうち、一覧が 720 より狭い所では入らない（となりの額に 7px 掛かる）
+      const day = main.querySelector("#cal .grid:not(.yr) button b");
+      const most = list < 720 ? "80,480" : "800,480";
+      if (day) see("#cal の 1 日", most, style(day).fontSize, inner(day.parentElement));
+    }
+}
+
+const { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
+// 左のメニュー。1 つの項目は 1 行（TD-2086）
+for (const e of d.querySelectorAll("nav button")) {
+  const { borderRightWidth } = x.w.getComputedStyle(e.parentElement);
+  const { marginLeft, marginRight, paddingLeft, paddingRight, gap, fontSize } =
+    x.w.getComputedStyle(e);
+  const sides = [borderRightWidth, marginLeft, marginRight, paddingLeft, paddingRight];
+  const room = 196 - sum(sides.map(px)) - (e.querySelector("svg") ? 24 + px(gap) : 0);
+  const need = wide(e.textContent) * px(fontSize);
+  assert.ok(need <= room, `左のメニューの「${e.textContent}」: ${need}px が ${room}px に入らない`);
+}
+const one = (css) => {
+  const e = d.querySelector(css);
+  assert.ok(e, `「${css}」が無い`);
+  return e;
+};
+const go = (name) => click(one(`nav [data-go=${name}]`));
+/** 押すたびに見る */
+const see = (...all) => {
+  for (const css of all) {
+    click(one(css));
+    look();
+  }
+};
+const act = (name) => `[data-act=${name}]`;
+
+go("goods");
+see("#nopen", "#nclose");
+for (const [name, stop] of [["price"], ["count"], ["loss"], ["lowedit", "lowstop"]]) {
+  see(`#gpane ${act(name)}`);
+  click(one(`#gpane ${act(stop ?? "stop")}`));
+}
+see('#list [data-name="Dカン 15mm 10個入り"] td', `#gpane ${act("cut")}`);
+click(one(`#gpane ${act("cutstop")}`));
+go("boxes");
+see("#blist [data-d] td", `#pane ${act("costedit")}`);
+click(one(`#pane ${act("noedit")}`));
+see(`#pane ${act("slipedit")}`, '#rows [data-k="3"] td', `#pane ${act("change")}`);
+go("sales");
+see('#slist [data-no="1047"] td', `#spane ${act("shop")}`, "#sgoods", "#stime", "#smonth");
+go("take");
+see("#tall");
+go("config");
+see("#clist [data-c=low]", `#cpane ${act("cone")}`, `#cpane ${act("con")}`);
+// 登録すると、在庫の履歴に「登録したときの数」が出る
+click(one("nav [data-add]"));
+see("#gpane [data-go=regist]");
+click($("rnojan"));
+const sized = { rname: "新しい布", rsize: "900×600mm", rcolor: "赤" }; // 切れ目の無い長い大きさの、となりに色
+for (const [id, v] of Object.entries({ ...sized, rprice: 500, rcost: 200, rqty: 9999 }))
+  put($(id), v);
+$("rdept").value = $("rdept").options[1].value;
+click($("rgo"));
+go("goods");
+assert.match($("list").textContent, /900×600mm赤/);
+look();
+go("hist");
+look();
+// 売価を変えた結果の、「前」と「新しい」
+go("reprice");
+put($("xq"), "ファスナー 20cm 紺");
+see("#xhits button");
+// 今の売価を打つと、状態に「今と同じ」が出る
+put(one("#xlist [data-f=price]"), one("#xlist td:nth-child(4)").textContent.replace(/\D/g, ""));
+assert.match($("xlist").textContent, /今と同じ/);
+look();
+put(one("#xlist [data-f=price]"), 99998);
+click($("xgo"));
+yes($, 1);
+look();
+click(one("nav [data-add]"));
+see("#gpane [data-go=bulk]");
+click(one("nav [data-add]"));
+see("#gpane [data-go=file]");
+x.row("ilist", "売価がない");
+look();
+// 時刻が読めないときだけ出る、いちばん長い言葉を足して見る
+go("backup");
+await new Promise((done) => setTimeout(done)); // 裏側の返事を待つ
+const none = "決まった時刻にはとりません";
+assert.ok(html.includes(none), `「${none}」が、アプリに無い`);
+$("utime").insertAdjacentHTML("beforeend", `<option value="">${none}</option>`);
+look();
+
+assert.deepEqual(
+  [...bad].map(([k, all]) => `${k}〔${all.join("、")}〕`),
+  [],
+);
+assert.deepEqual(
+  [...values.keys()].filter((name) => !did.has(name)),
+  [],
+  "計算していない欄",
+);
+for (const t of [
+  "#wlist の升 5",
+  "#cal の 1 日",
+  "#xdone table.res の升 2",
+  "#xdone table.res の名",
+  "#list の大きさ",
+  "#wlist の日付",
+  "#utime",
+  "#rjan",
+  "#klist [data-c=jan]",
+  "#list の升 5", // 番号
+  "#slist の升 2", // 商品ごとの番号
+])
+  assert.ok(did.has(t), `計算していない所: ${t}`);
+console.log("OK", did.size);
+process.exit(0);

@@ -336,7 +336,7 @@ function More() {
       <button
         type="button"
         id="ksame"
-        className="link"
+        className="go"
         hidden={on && last() < 0}
         onClick={() => {
           push({ ...rows[last()], jan: "", color: "", qty: "", note: "" });
@@ -347,7 +347,7 @@ function More() {
       <button
         type="button"
         id="kmore"
-        className="link"
+        className="go"
         onClick={() => {
           rows.push(blank());
           kdraw();

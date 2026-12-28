@@ -72,7 +72,7 @@ fn create_backup(
 ```
 
 **処理ステップ**:
-0. 書く先を固定して確かめる（MNT-01-D10）: `pin_backup_dir(backup_dir)`（下の「書く先の固定」）で実体の path を得る。固定できない・レジの SD の上なら書かずに `DbError::QueryFailed`。手順 1〜5（folder の作成・作業名の掃除・`VACUUM INTO`・検査・公開・親 directory の sync・metadata の取得）は全部この実体の path で行う。返す `BackupResult.file_path` は今までどおり `{backup_dir}/{ファイル名}`（wire の値は変えない）
+0. 書く先を固定して確かめる（MNT-01-D10）: `pin_to_volume(backup_dir)`（下の「書く先の固定」）で実体の path を得る。固定できなければ書かずに `DbError::QueryFailed`。手順 1〜5（folder の作成・作業名の掃除・`VACUUM INTO`・検査・公開・親 directory の sync・metadata の取得）は全部この実体の path で行う。返す `BackupResult.file_path` は今までどおり `{backup_dir}/{ファイル名}`（wire の値は変えない）。自動の 1 回（§71.8 手順 4）は、固定ずみの path で手順 1 から始める
 1. `backup_dir` が存在しなければ `std::fs::create_dir_all` で作成
 2. 現在日時からファイル名を生成: `inventory_backup_{YYYYMMDD}_{HHMMSS}.db`
 3. バックアップ先パスを構築: `{backup_dir}/{ファイル名}`。書込みは作業名 `{ファイル名}.partial` へ行う（MNT-01-D7）。`backup_dir` に残った作業名（前回の中断の残り）は先に消す。消すのは `.partial` を除いた名前が §71.3 の規約に完全に合う file（`extract_datetime_from_backup` が日時を返す名前に `.partial` を付けた名前）だけで、ほかの `*.partial`（別用途の file）は消さない（失敗は `tracing::warn!` で続行）
@@ -91,15 +91,13 @@ fn create_backup(
 **書く先の固定**（手順 0、MNT-01-D10。PC の中の保存先と媒体の root〈§71.11.3〉で同じ関数を使う）:
 
 ```
-pub fn pin_to_volume(dir: &Path) -> std::io::Result<PinnedPath>
-pub fn pin_backup_dir(backup_dir: &Path) -> Result<PinnedPath, BackupDirError>
+pub fn pin_to_volume(dir: &Path) -> std::io::Result<PathBuf>
 ```
 
-- `pin_to_volume(dir) -> Result<PinnedPath { normalized, actual }, io::Error>`: (1) `dir` を正規化する。Windows は `GetFullPathNameW`（絶対化、`.`・`..`・`/` の解決、末尾の空白・ピリオドの扱い。`\\?\` の path は文字の解釈を止めるので、正規化を先にしないと判定した folder と作る folder が別になる。https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file の Win32 File Namespaces）。Windows 以外は絶対化と `.`・`..` の字句の解決（同じ役割）。(2) 正規化した path のうち既に在る最も近い祖先を開き、実体の path を得る。Windows は `CreateFileW`（`FILE_FLAG_BACKUP_SEMANTICS`、`FILE_FLAG_OPEN_REPARSE_POINT` なし）で開いて `GetFinalPathNameByHandleW(…, VOLUME_NAME_GUID)` で `\\?\Volume{GUID}\…` を得て、handle を閉じる（https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew 、https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew ）。junction・symbolic link・mounted folder は辿った先の実体になる。handle は保たない（junction の target を指すので、保っても drive 文字の移動は防げない）。Windows 以外は `std::fs::canonicalize`（symbolic link を辿る）。(3) まだ無い末尾の component を、正規化した形のまま `Path::join` で付けて `actual` にする。どこかで失敗したら `Err`（固定できない）
-- `pin_backup_dir(backup_dir) -> Result<PinnedPath, BackupDirError>`（`BackupDirError::{Unpinnable, RegisterSd { sd_folder: PathBuf }}`）: `pin_to_volume` が `Err` なら `Unpinnable`。`normalized` の祖先（自身から drive の root まで）と `actual` の祖先（自身から volume の root まで）の両方で、どれかの直下に `CASIO\SR500_550_4000` が directory としてあれば `RegisterSd`（junction が SD を指す・junction が SD の上にある、のどちらも拒む）。`sd_folder` は見つけた `{祖先}\CASIO\SR500_550_4000` の path（`normalized` の側で見つけたらその path、`actual` の側だけで見つけたら実体の path）で、CMD が原因の folder として名指す（43 §43.6）
-- 作成・公開・掃除は `actual` で行い、返す `BackupResult.file_path`（wire・表示）は `{backup_dir}/{ファイル名}` のまま。drive 文字の割当ては抜き差しで変わり、volume GUID path は 1 つの volume しか指さない（https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-volume ）ので、判定の後に drive 文字が別の媒体（レジの SD を含む）へ移っても `actual` は元の volume しか指さず、元の volume が抜かれていれば書込みは失敗する（`DbError::QueryFailed`）
-- 固定できない保存先（Mount Manager を通らない仮想 drive・RAM disk・network。`GetFinalPathNameByHandleW` の Remarks は、Mount Manager に無い volume は `VOLUME_NAME_GUID` で失敗しうるとする）には書かない。手動の backup では CMD が原因を名指す固定の文を出す（43 §43.6、68 §68.11）。network の保存先は旧い形でも `VACUUM INTO` が失敗する既知の問題（`docs/backlog.md` の UNC の保留）で、固定の追加による退行ではない
-- test は Windows 以外の同じ関数を通す（symbolic link を junction の代わりにし、判定の後に link の指す先を替える注入で drive 文字の移動を模す。§71.8 の注入境界と同じ形）。`VACUUM INTO` が実体の path（`\\?\Volume{GUID}\…`）の作業名へ書けて上書きしない公開で正式名へ移せること（P7）、取外し可能な drive と NTFS の folder で `GetFinalPathNameByHandleW(VOLUME_NAME_GUID)` が成功すること（P8）、公開の後の親 directory の sync（P9）、§71.12 の URI の open（P10）は、Windows に同梱の SQLite の probe で 2026-10-23 に FAT32・NTFS、2026-10-31 に exFAT で PASS（PR #190 の Contract Probe）。実の binary での確かめは同じ PR の L3。使う API（`GetFullPathNameW`・`CreateFileW`・`GetFinalPathNameByHandleW`・`MoveFileExW`）は既存の feature `Win32_Storage_FileSystem` にある（`windows-sys 0.61.2` の source、2026-11-01）
+- `pin_to_volume(dir)` は、実体の path（下の `actual`）を返す。(1) `dir` を正規化する。Windows は `GetFullPathNameW`（絶対化、`.`・`..`・`/` の解決、末尾の空白・ピリオドの扱い。`\\?\` の path は文字の解釈を止めるので、正規化を先にしないと判定した folder と作る folder が別になる。https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file の Win32 File Namespaces）。Windows 以外は絶対化と `.`・`..` の字句の解決（同じ役割）。(2) 正規化した path のうち既に在る最も近い祖先を開き、実体の path を得る。Windows は `CreateFileW`（`FILE_FLAG_BACKUP_SEMANTICS`、`FILE_FLAG_OPEN_REPARSE_POINT` なし）で開いて `GetFinalPathNameByHandleW(…, VOLUME_NAME_GUID)` で `\\?\Volume{GUID}\…` を得て、handle を閉じる（https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew 、https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew ）。junction・symbolic link・mounted folder は辿った先の実体になる。handle は保たない（junction の target を指すので、保っても drive 文字の移動は防げない）。Windows 以外は `std::fs::canonicalize`（symbolic link を辿る）。(3) まだ無い末尾の component を、正規化した形のまま `Path::join` で付けて `actual` にする。どこかで失敗したら `Err`（固定できない）
+- 作成・公開・掃除は `actual` で行い、返す `BackupResult.file_path`（wire・表示）は `{backup_dir}/{ファイル名}` のまま。drive 文字の割当ては抜き差しで変わり、volume GUID path は 1 つの volume しか指さない（https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-volume ）ので、固定の後に drive 文字が別の媒体へ移っても `actual` は元の volume しか指さず、元の volume が抜かれていれば書込みは失敗する（`DbError::QueryFailed`）
+- 固定できない保存先（Mount Manager を通らない仮想 drive・RAM disk・network。`GetFinalPathNameByHandleW` の Remarks は、Mount Manager に無い volume は `VOLUME_NAME_GUID` で失敗しうるとする）には書かない。ふつうの失敗として返し（43 §43.6・§43.7）、理由は診断ログに書く。network の保存先は旧い形でも `VACUUM INTO` が失敗する既知の問題（`docs/backlog.md` の UNC の保留）で、固定の追加による退行ではない
+- test は Windows 以外の同じ関数を通す（symbolic link を junction の代わりにし、固定の後に link の指す先を替える注入で drive 文字の移動を模す。§71.8 の注入境界と同じ形）。`VACUUM INTO` が実体の path（`\\?\Volume{GUID}\…`）の作業名へ書けて上書きしない公開で正式名へ移せること（P7）、取外し可能な drive と NTFS の folder で `GetFinalPathNameByHandleW(VOLUME_NAME_GUID)` が成功すること（P8）、公開の後の親 directory の sync（P9）、§71.12 の URI の open（P10）は、Windows に同梱の SQLite の probe で 2026-10-23 に FAT32・NTFS、2026-10-31 に exFAT で PASS（PR #190 の Contract Probe）。実の binary での確かめは同じ PR の L3。使う API（`GetFullPathNameW`・`CreateFileW`・`GetFinalPathNameByHandleW`・`MoveFileExW`）は既存の feature `Win32_Storage_FileSystem` にある（`windows-sys 0.61.2` の source、2026-11-01）
 
 **エラーハンドリング**:
 - ディレクトリ作成失敗 → `DbError::QueryFailed` に変換して返す
@@ -125,12 +123,12 @@ pub fn pin_backup_dir(backup_dir: &Path) -> Result<PinnedPath, BackupDirError>
 - Compatibility: file 名の規約・`BackupResult` / `BackupInfo` の形・操作ログの形は変えない。MNT-01-D6 の「生成済み file が残る可能性」は、未検査の残りについては作業名の file に限られる。公開の後の失敗（metadata の取得・親 directory の sync）では、検査済みの正式名が残りうる（§71.4 のエラーハンドリング）
 - 見直し契機: backup の作り方を `rusqlite::backup` 等の接続 API へ替えるとき
 
-**MNT-01-D10: backup の file をレジの SD の上に書かない（D-114）**
+**MNT-01-D10: 書く先を、確かめた volume に固定する（D-114、D-242）**
 
-- 決定: backup の file を書く・消す処理（`create_backup` の手順 0、`cleanup_old_backups`〈§71.5〉、PC の外の控えの保存先の用意と写し〈§71.11〉）は、書く先の folder 自身とその祖先（volume の root まで）のどれかの直下に `CASIO\SR500_550_4000`（レジの SD の folder 名。定数 `io::REGISTER_SD_FOLDER`）が directory としてあれば、書かない・消さない。判定と、その後の作成・公開・掃除は、固定の関数（§71.4 の「書く先の固定」の `pin_to_volume`）で得た実体の path で行う。判定は正規化した元の path と実体の path の両方の祖先で行う（`pin_backup_dir`）。媒体の側は root の判定で足りる（書く先 `{root}\InventoryBackup` の祖先は root だけで、SD の目印は root にしかない。§71.11.2 手順 3、§71.11.3）。固定 disk の root の直下に置いた SD の写し（`C:\CASIO\SR500_550_4000` 等）でも書かない・消さない（reader が固定 disk に見える PC の SD と見分けられないため）。SD の写しは drive の root の直下に置かず、folder の中に置く（root の直下にあると、その drive の上の保存先への backup が全部止まる。止まった原因の folder と直し方は手動の backup の文が名指す、43 §43.6）。`create_backup` は `DbError::QueryFailed`、`cleanup_old_backups` は `io::Error`、§71.11 は `OffsiteError::RegisterSd` を返す。folder 名は祖先の直下だけで見る（`E:\backups` のような保存先の sub folder を SD と判定しない）
-- Why: Windows の drive 文字は差した順で変わる。`backup_path` や PC の外の保存先を drive 文字で覚えると、USB メモリを抜いてレジの SD を差した日に、同じ文字の SD へ backup を書きうる。SD はレジが使う媒体なので、backup は SD に書かない
-- Rejected alternatives: 取外し可能な drive を `backup_path` に選べなくする（既に選んだ人の設定を壊す。PC の外の控えは §71.11 の目印で別に扱う）／ volume の root の直下の判定を `DRIVE_REMOVABLE` の drive に限る（reader が固定 disk に見える PC で SD に書く）／ 何もしない（上の Why）
-- 見直し契機: 旧いレジの SD が店に残らなくなったとき（この守りを外す）
+- 決定: backup の file を書く・消す処理（`create_backup` の手順 0、`cleanup_old_backups`〈§71.5〉、PC の外の控えの用意と写し〈§71.11〉）は、固定の関数（上の `pin_to_volume`）で得た実体の path で行う。固定できなければ、書かない・消さない
+- Why: Windows の drive 文字は差した順で変わる。文字のまま使うと、処理の途中で媒体が入れ替わったときに、別の媒体へ書くか、別の媒体の file を消しうる
+- Rejected alternatives: 取外し可能な drive を `backup_path` に選べなくする（既に選んだ人の設定を壊す。PC の外の控えは §71.11 の目印で別に扱う）
+- 見直し契機: network の保存先を使うとき
 
 #### 71.4.1 上書きしない公開（MNT-01-D7・D8 で共有）
 
@@ -159,7 +157,7 @@ fn cleanup_old_backups(
 戻り値: 削除したファイル数
 
 **処理ステップ**:
-0. §71.4 手順 0 と同じ `pin_backup_dir` を通す（MNT-01-D10）。レジの SD の上・固定できないなら何も消さずに `io::Error`（`ErrorKind::Other`）。以後の一覧と削除は実体の path で行う
+0. §71.4 手順 0 と同じ `pin_to_volume` を通す（MNT-01-D10）。固定できなければ何も消さずに `io::Error`。以後の一覧と削除は実体の path で行う。自動の 1 回（§71.8 手順 4）は、固定ずみの path で手順 1 から始める
 1. `backup_dir` 内のファイル一覧を `std::fs::read_dir` で取得
    - ディレクトリが存在しない → `Ok(0)` を返す
 2. 各ファイルについて:
@@ -386,17 +384,16 @@ fn check_auto_backup(
    - directory iterator の個別 entry error → 「entryなし」に変換せず
      `DbError::QueryFailed` を返し、backup作成・cleanup判定へ進まない
 4. 今日のバックアップが1件もない場合:
-   - `create_backup(conn, backup_dir)` を実行
-   - `cleanup_old_backups` を実行（保持日数は **MNT-01-D3** の確定条件を満たす場合のみ）
+   - `pin_to_volume`（§71.4）で `backup_dir` を 1 度だけ固定し、その path のまま、§71.4 の作成（手順 1〜6）と §71.5 の掃除（手順 1〜3。30 日。**MNT-01-D3**）を行う。間に保存先の先が別の媒体へ替わっても、書いた側だけを掃除する（MNT-01-D10）。もう一度固定しないのは、Windows の正規化が名の終わりの空白とピリオドを落とし、固定ずみの path が別の folder を指しうるため。固定できなければ、どちらもせずに `DbError::QueryFailed`
    - `Ok(true)` を返す
 5. 今日のバックアップがある場合:
-   a. `system_repo::get_setting(conn, "backup_time")` を取得
+   a. `system_repo::get_setting(conn, "backup_time")` を取得（初めの値は `16:00`。店がパソコンを切る時刻より前にする、[D-221](../decision-log.md)）
    b. `None` or 空文字 → `Ok(false)` を返す（定時バックアップ未設定）
    c. `backup_time` を `HH:MM` 形式でパース。現在時刻と比較
    d. 現在時刻 < `backup_time` → `Ok(false)` を返す（まだ時間前）
    e. `backup_time` 以降に作成されたバックアップがあるか確認
       - ファイル名の `HHMMSS` 部分を `backup_time` と比較
-   f. `backup_time` 以降のバックアップなし → `create_backup` + `cleanup_old_backups` を実行 → `Ok(true)`
+   f. `backup_time` 以降のバックアップなし → 手順 4 と同じ
    g. `backup_time` 以降のバックアップあり → `Ok(false)`
 
 **エラーハンドリング**:
@@ -405,7 +402,6 @@ fn check_auto_backup(
   今日のbackup有無を推測しない
 - `backup_time` のパース失敗 → 定時バックアップをスキップ（`tracing::warn!` で警告）
 - `create_backup` 失敗 → エラーをそのまま返す
-- `backup_retention_days` の読取失敗・parse 失敗 → **MNT-01-D3** に従い cleanup をスキップ
 
 **MNT-01-D6: filesystem failure の継続 / 伝搬境界**
 
@@ -449,13 +445,14 @@ create / cleanup 副作用なしを検証する。実装レビューでは publi
 entry error / filename filter の production-only / test-only 分岐が存在しないことを
 明示確認する。
 
-**MNT-01-D3: 破壊的 cleanup は保持日数を確定できた場合のみ実行**
+**MNT-01-D3: パソコンの中の物は、30 日残す**
 
-- 決定: `cleanup_old_backups`（ファイル削除）を駆動する保持日数は、(a) `backup_retention_days` の読取が成功しかつ数値として parse できた、または (b) 設定行が存在しない（未設定 = 初期状態、既定 3 日を適用）、のどちらかの場合のみ確定とする。**DB error での読取失敗、および設定値はあるが数値として parse できない場合は、既定値へ fallback せず cleanup 自体をスキップ**して `tracing::warn!` を記録する（バックアップ作成の成否には影響させない）
-- Why: 読取失敗を既定 3 日へ潰すと、例えば 90 日保持を設定済みの利用者の設定読取だけが失敗したとき、4 日目以降のバックアップを誤って削除する（監査 P3-1 の中核経路）。cleanup の skip は「バックアップが溜まる」方向の安全な失敗であり、次回成功時に自然回復する
-- Rejected alternatives: 前の実装の `.ok().flatten().unwrap_or(3日)`（destructive fallback そのもの）/ parse 失敗も既定適用（未設定と設定破損を区別できず、破損時に削除が走る）
-- 保持日数（既定 3 日、PC の日付で消す）を今のまま使うことは owner が決めた（D-162 の (1)、TD-673）。書込みの時の検査（1 以上の整数だけ保存する）も決めた（D-162 の (3)、TD-841。実装は backlog の項目）
-- 見直し契機: 設定値の書込み時 validation（数値以外を保存不能にする）が導入され、parse 失敗経路が構造的に消えたとき
+- 決定: 残す日数は 30 日で、`mnt/backup.rs` の決まった値 1 つが持つ。設定からは読まず、画面からも変えられない。自動の 1 本がとれた後に、名の日付が、パソコンの今日から 30 日を越えて前の物を消す（owner の決定、repo 外の回答台帳 TD-1975。[D-221](../decision-log.md)）
+- Why: 前の 3 日だと、3 日続けて店を休んだ次の朝に、前の物が全部消える。選べる形だと、間違えて短くしたときに、古い物が消えて戻せない。設定に置くと、前の時点へ戻したときに、日数まで前の値に戻る
+- Rejected alternatives: 画面で選ばせ、消えることを知らせる（知らせと、選び直せる条件が増える。上の Why）／ 設定に残し、初めの値だけを 30 にする（前の時点へ戻すと変わりうる。読めない値の扱いも要る）
+- 残ること: 掃除は 1 本とれた後にだけ動くので、ディスクの空きが無くてとれない間は、古い物も消えず、空きは自分では増えない。とれない理由はバックアップの画面に出る（43 §43.7）。パソコンの日付が先へずれると、ずれた日数だけ、残る日が減る。昔の日付でとった物は、日付を直した後に消える
+- 店に配った後に、この決まりを入れた変更を戻すとき: 30 日の決まりとその試験、起点の SQL（[22](22-mnt-migration.md) の MNT-03-D21）は残し、ほかの所だけを戻す。日数まで戻すと、次に 1 本とれたときに、3 日より前の物が消える
+- 見直し契機: 店の DB が大きくなり、30 日ぶんで空きが足りなくなったとき
 
 **MNT-01-D16: 自動の控えと USB メモリへの写しは、画面に頼らず裏側の時計で動かす（D-213）**
 
@@ -543,14 +540,14 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | `test_check_auto_backup_req901_disabled` | backup_enabled=0 でスキップ |
 | `test_check_auto_backup_req901_no_backup_today` | 今日のバックアップなしで即実行 |
 | `test_check_auto_backup_req901_already_backed_up` | 今日のバックアップありでスキップ |
-| `test_check_auto_backup_req901_scheduled_time` | backup_time到達で2回目のバックアップ実行 |
+| `test_check_auto_backup_req901_scheduled_time` | backup_time の前は、とらず消さない。過ぎれば 2 本目をとり、30 日前の物は残り、31 日前の物は消える |
 | `test_check_auto_backup_req901_entry_error_propagates_without_creating_backup` | 個別entry errorをQueryFailedへ返し、create/cleanup副作用なし |
 | `test_check_auto_backup_req901_d17_*` | MNT-01-D17: 印が空なら、今日の分が在っても、自動を切ってあっても 1 本とって名を書き、次の回はとらない。とれなければ空のまま、次の回でとる。この回は掃除をしない。印が無いか名なら、ほかの条件のまま |
 | `test_restore_mark_req901_d17_*`（`cmd/settings_cmd.rs`） | MNT-01-D17: 戻した後に、操作ログを書けなくても、DB を開き直しても、最初の回が戻した中身でとる。印に前の名が入ったバックアップへ戻しても、また 1 本とる。戻せなかった後は、印が変わらない |
 | `test_restore_once_req901_d19_*`・`test_restore_command_req901_d19_*`（`cmd/settings_cmd.rs`） | MNT-01-D19: command の口が、要求の番号を渡す。同じ番号は 1 回だけ動かし、同じ結果を返す。動いている間に来た物は待つ。途中で落ちた番号は `restore_durability_unknown`。違う番号は動かす |
 | `test_list_medium_backups_req901_d18_*`（`mnt/offsite.rs`・`cmd/settings_cmd.rs`） | MNT-01-D18: 記録の無い PC でも、目印のある USB メモリの正式な名の物だけを新しい順に返し、何も書かない。返した path で確かめが通る。返した名は、30 本を超えても残る |
 | `test_last_operation_req901_d9_*` | §71.12 手順 4: 最後の記録は、バックアップと復元を除く。今の DB と、バックアップの file で、同じ値になる |
-| `test_auto_backup_timer_req901_d16_*`（`cmd/settings_cmd.rs`） | MNT-01-D16: 起動の直後と間隔の後に動く。回が重なっても 1 本。DB を持つ操作を待つ。空の接続では何も作らない。一覧に出した控えと選んだ控えが、PC の中と USB メモリの掃除で残る。失敗の始まりと原因の文。どこで panic しても次の回・保存・確かめが動く。控えをとれない回も写す |
+| `test_auto_backup_timer_req901_d16_*`（`cmd/settings_cmd.rs`） | MNT-01-D16: 起動の直後と間隔の後に動く。回が重なっても 1 本。DB を持つ操作を待つ。空の接続では何も作らない。一覧に出した控えと選んだ控えが、PC の中と USB メモリの掃除で残る。失敗の始まりと文。どこで panic しても次の回・保存・確かめが動く。控えをとれない回も写す |
 | `test_create_backup_req901_metadata_error_propagates_without_success_log` | metadata errorをsize 0成功へ変換しない |
 | `test_list_backups_req901_metadata_error_propagates` | metadata errorでpartial/inaccurate listを返さない |
 | `test_restore_req901_manifest_temp_cleanup_failure_warns_and_preserves_recovered_error` | temp cleanup failureをwarnし、元のRecovered分類を維持 |
@@ -574,8 +571,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | 補完処理の行分類・集約（MNT-01-D5 / R4、Codex 第 8 round P2 の回帰固定） | 既存 `backup_restore` 記録の fixture 5 種 — (1) `detail_json = NULL` の旧形式 row、(2) valid JSON だが `attempt_id` キー欠落、(3) 別 attempt ID、(4) malformed JSON、(5) exact match + malformed row の併存 — に対し、(1)(2)(3) = NoMatch として INSERT へ進み記録がちょうど 2 件（旧 + 新）になる、(4) = Failed で manifest 残置、(5) = AlreadyPresent が勝ち INSERT なしで manifest 削除、を検証 |
 | cleanup durability 順序（MNT-01-D5 (d)/(e) / T0・R1・R4） | phase=committed 更新と cleanup の**各操作直後**の failpoint 中断で「manifest なし + 退避あり」（fail-closed 誤爆）に入らないことを検証（temp 残骸の前処理 = T0、rename 前中断の復帰 = R1、committed 再開 = R4）。oracle は中断点で分割する（Codex 第 5 round P2-2）: canonical への rename **前**（temp write / sync 直後）= temp を durable 削除して active 一致分岐で旧 snapshot へ復帰。rename の dir sync **完了後** = committed 分岐で冪等に完了。rename 後〜dir sync 前 = 実際に回復した canonical phase に従い旧 / 新 snapshot の**双方を許容**（temp を commit 判定に使わないことを assert）。cleanup（退避 unlink / dir sync / manifest unlink / dir sync）各操作直後 = committed 分岐で冪等完了（manifest unlink 後の sync 中断は committed 残置 / absent の双方を許容）。temp 残骸（canonical あり / temp 単独 × 退避有無）は**実 startup dispatcher 経由**で reconcile に到達し durable 削除され遺物ゼロになることを統合テストで固定（Codex 第 5 round P2-1）。phase 更新失敗の 2 分類（rename 前 = active 確定 Err / rename 後 sync 失敗 = durability 不明 unrecoverable + 非断定文言）と cleanup 失敗時の復元成功維持 + warn を固定する。**log 補完の恒久性**（Codex 第 6 round P2 の回帰固定）: 7c INSERT 直前 / 直後・manifest 削除直前の各中断、および committed 分岐再開時の `open_configured_database`（起動の `prepare_database` が呼ぶ）の失敗 → 再々起動、の全系列で operation_log の `backup_restore` 記録が**ちょうど 1 件**（`detail_json.attempt_id` 冪等）存在し manifest 残骸ゼロへ収束することを assert する。補完処理の 3 値 oracle（Codex 第 7 round P2-1/P2-2 の回帰固定）: (1) 7c INSERT commit 成功 → 7d 前中断 → 次回起動で `AlreadyPresent` → manifest durable 削除、で記録ちょうど 1 件 + 残骸ゼロ（既存一致 row + committed marker の専用 fixture）。(2) committed recovery → 補完 `Failed` 持続 → 新規 restore 開始で最終補完も `Failed` → warn + durable 削除で restore がブロックされず、log は best-effort（診断ログに warn が残る）という採用方針どおりの挙動。(3) active / temp / 退避遺物では committed 例外が発火せず従来どおり fail-closed。起動が warn のみで継続すること、manifest 残置で次回再試行されることを含む |
 | single-instance ガード（MNT-01-D5 前提） | 二重起動時に後発 instance が restore / reconcile へ到達しないことを検証（`tauri-plugin-single-instance` 等の導入は実装 PR1 の前提条件） |
-| retention 読取失敗（MNT-01-D3） | `backup_retention_days` の読取 DB error / 非数値値を注入し、cleanup が実行されず（削除 0 件）warn が記録されることを検証 |
-| retention 未設定（MNT-01-D3） | 設定行なしで既定 3 日が適用されることを検証（既存挙動の固定） |
+| 残す日数（MNT-01-D3） | 自動の 1 本をとった後に、30 日前の物が残り、31 日前の物が消える。前の設定の行（`backup_retention_days`）が在っても変わらない |
 | resolve_backup_dir の DB error（MNT-01-D2） | `get_setting` の DB error 注入で `Err` が返ることを検証（未設定/空文字 → 既定 dir と区別） |
 
 **D-114 の追加（(a) の行は runtime の (a) が、PC の外の控えの行は (b) が入れる。test 名は runtime の lane が決め、`req901` と決定 ID を含める）**:
@@ -583,7 +579,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | 対象 | 検証内容 |
 |---|---|
 | MNT-01-D14 控えに無い品の一覧の、復元の前の値の 1 組 | ステップ 2a・6a: 保存した一覧と復元の結果の行が同じ `previous` を持ち、値が復元の直前の products と一致する（部門・取引先は名前、`m` の品は cm、負の在庫数、廃番の印、要再確認の範囲）。1 組の拾い方（商品 → 有効な前回の一覧の行 → `null`）を、片方だけが使えない両方向と戻し直しで確かめる。同じキーは 1 行。範囲の値の並びに合わない商品の写しは、キーと番号を残して 1 組だけを使わない。復元は在庫の記録を作らない（`test_restore_missing_req901_previous_set_keeps_products_values_right_before_restore`、`test_restore_missing_req901_previous_set_comes_from_product_then_valid_previous_list_then_null`） |
-| 消えた商品の入れ直し（REQ-901、TD-1229） | 同じキーと同じ番号で入り、番号は進まない。2 回目と、一覧に無いキーは断る。JAN で入れ直しても店内コードが残る。前の番号を別の商品が使っていれば渡さない（`test_restore_missing_req901_product_comes_back_with_its_key_and_number`、`test_restore_missing_req901_number_taken_by_another_product_is_not_given_back`）。手順 6a の 2 で数える物の中で、2 つの商品が同じ番号を持てば渡さない。片方が控えに在るか、キーを読めないか、その番号を一覧にだけ残すか、元 JAN に持っていても同じ（`test_restore_missing_req901_number_shared_by_two_products_goes_to_neither`）。元 JAN どうしが同じだけなら、警告なしで元 JAN も店内コードも残す（`test_restore_missing_req901_products_sharing_jan_keep_jan_and_numbers`）。キーを読めない商品と一覧の同じ商品が同じ番号を持つときも渡さず、キーで入れ直せる（`test_restore_missing_req901_number_held_by_unreadable_key_is_not_given_back`）。同じ再送の鍵で、入れ直す商品だけを替えた要求は断る（`test_restore_missing_req901_same_request_for_another_product_is_refused`）。傷んだ行があっても、読めた商品は一覧と次の番号に残る（`test_restore_missing_req901_unreadable_rows_do_not_lose_readable_ones`）。読取りが途中で止まれば、そこまでの商品を残す（`test_restore_missing_req901_broken_page_keeps_rows_read_before_it`）。部門・取引先・次の番号の表が壊れていても、商品の表から読めた番号は失わない（`test_restore_missing_req901_broken_other_tables_do_not_lose_keys_and_numbers`）。主キーの索引、商品の表の行番号、部門・取引先の登録日時が壊れても、キー・番号・復元の前の値はその商品のもの。行番号と部門の表の両方が壊れても、キーと番号は残る（`test_restore_missing_req901_damaged_bytes_keep_each_products_own_key_number_and_values`）。商品の店内コードだけを読めなければ、前回の一覧の番号を使う（`test_restore_missing_req901_unreadable_number_comes_from_previous_list`）。商品の表か前回の一覧を読めなくても復元は続く（`test_restore_missing_req901_unreadable_products_or_list_warns_and_continues`） |
+| 消えた商品の入れ直し（REQ-901、TD-1229） | 同じキーと同じ番号で入り、番号は進まない。2 回目と、一覧に無いキーは断る。JAN で入れ直しても店内コードが残る。前の番号を別の商品が使っていれば渡さない（`test_restore_missing_req901_product_comes_back_with_its_key_and_number`、`test_restore_missing_req901_number_taken_by_another_product_is_not_given_back`）。レジに残った、その商品自身の品が同じ番号を持っていても、前の番号で入る（`test_restore_missing_req901_own_item_on_the_register_keeps_the_number`）。手順 6a の 2 で数える物の中で、2 つの商品が同じ番号を持てば渡さない。片方が控えに在るか、キーを読めないか、その番号を一覧にだけ残すか、元 JAN に持っていても同じ（`test_restore_missing_req901_number_shared_by_two_products_goes_to_neither`）。元 JAN どうしが同じだけなら、警告なしで元 JAN も店内コードも残す（`test_restore_missing_req901_products_sharing_jan_keep_jan_and_numbers`）。キーを読めない商品と一覧の同じ商品が同じ番号を持つときも渡さず、キーで入れ直せる（`test_restore_missing_req901_number_held_by_unreadable_key_is_not_given_back`）。同じ再送の鍵で、入れ直す商品だけを替えた要求は断る（`test_restore_missing_req901_same_request_for_another_product_is_refused`）。傷んだ行があっても、読めた商品は一覧と次の番号に残る（`test_restore_missing_req901_unreadable_rows_do_not_lose_readable_ones`）。読取りが途中で止まれば、そこまでの商品を残す（`test_restore_missing_req901_broken_page_keeps_rows_read_before_it`）。部門・取引先・次の番号の表が壊れていても、商品の表から読めた番号は失わない（`test_restore_missing_req901_broken_other_tables_do_not_lose_keys_and_numbers`）。主キーの索引、商品の表の行番号、部門・取引先の登録日時が壊れても、キー・番号・復元の前の値はその商品のもの。行番号と部門の表の両方が壊れても、キーと番号は残る（`test_restore_missing_req901_damaged_bytes_keep_each_products_own_key_number_and_values`）。商品の店内コードだけを読めなければ、前回の一覧の番号を使う（`test_restore_missing_req901_unreadable_number_comes_from_previous_list`）。商品の表か前回の一覧を読めなくても復元は続く（`test_restore_missing_req901_unreadable_products_or_list_warns_and_continues`） |
 | 43 §43.9 の行の形の決まり（MNT-01-D14 (5)） | 正しい行を型から作り、欄を 1 つずつ（入れ子の中も）除いた行と、範囲の値の並びが違う行を、形が違う行として扱い、記録を残して引き継がない。広げる前の形も同じ（`test_restore_missing_req901_row_shape_rule_rejects_missing_fields_and_out_of_order_range`） |
 | ステップ 6a の書込み（REQ-901、MNT-01-D5・D14） | 復元のたびに `restore_missing_products` を書き（0 件なら空配列）、書込みを拒まれたら `RestoreError::Recovered` で元の DB に戻る。結果の控えの日時は控えの一覧と同じ文字列で、名が規約に合わない控えでは file 名になる（`test_restore_missing_req901_list_is_written_on_every_restore_and_write_failure_recovers`）。次の番号か一覧の書込みが、断られても、error なしに無視されても、元の DB に戻る（`test_restore_numbering_req901_write_failure_recovers_current_db`） |
 | ステップ 6a の次の番号（REQ-901、TD-108・TD-1173） | 同じ PC・新しい PC・まだ 1 つも出していない控え・戻し直しのどれでも、控えの後の番号を出さない（`test_restore_numbering_req901_never_reissues_numbers_after_the_backup`）。次の番号の表だけが読めなくても、読めた商品と一覧の番号より先から始める（`…_starts_past_every_readable_number`）。上限では使い切りの値で止まる（`…_unreadable_or_full_counter_does_not_stop_restore`）。残る限界は `test_restore_limit_req901_same_backup_on_two_pcs_reissues_same_number` が固定する |
@@ -591,8 +587,8 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | MNT-01-D7 作業名 | `VACUUM INTO` の失敗・検査の失敗を注入し、正式名の file が無く、作業名の file が消え、成功の操作ログが無い。作業名の削除の失敗も注入すると `tracing::warn!` で、次の `create_backup` の手順 3 が消す（中断の残りと同じ）。前回の作業名の掃除は規約に合う名前の `.partial` だけを消し、`notes.db.partial` 等を残す |
 | MNT-01-D7 公開 | 同じ名前の正式名が既にあるとき、既存の file の bytes が前後で同じで、作業名が消え、`DbError::QueryFailed`（§71.4.1）。注入した file 操作の記録で `sync_file` → 上書きしない公開 → `sync_parent` の順。sync・公開・親 directory の sync の各点の失敗で、成功の操作ログが無い |
 | MNT-01-D7 今日の判定 | 作業名 `inventory_backup_{今日}_{HHMMSS}.db.partial` だけ、または規約外の `inventory_backup_{今日}_manual.db` だけがある dir で `check_auto_backup` が backup を作る（今日の backup と数えない） |
-| MNT-01-D10 | `{tmp}/CASIO/SR500_550_4000` を置き、`backup_dir = {tmp}/backups`（まだ無い sub folder）にした `create_backup`・`cleanup_old_backups` と、§71.11 の用意・写しが、何も書かず・消さずに失敗する（`backup_dir` の直下だけを見る実装が red）。書く先の固定（`pin_to_volume`）: 判定の後に `backup_dir` の途中の link の指す先をレジの SD を模した folder へ替える注入で、SD を模した folder の一覧と bytes が前後で同じ。別の folder への link を含む保存先は実体の folder に作る。`..`・`.` を含む保存先は判定と作成が同じ folder。固定できない保存先は何も書かない |
-| MNT-01-D8 用意 | 取外し可能でない root・レジの SD の root を拒む。目印が既にある媒体は同じ `medium_id` を使い、写しの file を消さない |
+| MNT-01-D10 | 固定の後に `backup_dir` の途中の link の指す先を別の folder へ替える注入で、作成も掃除も、替えた先の一覧と bytes が前後で同じ。自動の 1 回（§71.8）は、固定の直後に替えても、作成の公開の後に替えても同じで、固定は 1 度だけ。別の folder への link を含む保存先は実体の folder に作る。`..`・`.` を含む保存先は判定と作成が同じ folder。固定できない保存先では、何も書かず・消さない。祖先か媒体の root に関係の無い folder が在っても、作成・掃除・写し・一覧は変わらない |
+| MNT-01-D8 用意 | 取外し可能でない root を拒む。目印が既にある媒体は同じ `medium_id` を使い、写しの file を消さない |
 | MNT-01-D8 写し | 用意していない（`NotPrepared`）・媒体が見えない（`MediumMissing`）ときは何も書かず `last_success` を変えない。写しの成功で正式名の file・`last_success`（hash を含む）が残る。同じ名前・同じ size が既にあれば写さない。写す元が共有の検査に通らない（壊れた・空の・このアプリのものでない正式名）と、媒体に何も書かず `last_failure` が `source_unverified`、`last_success` は前後で同じ |
 | MNT-01-D8 中断 | 公開の前（copy・`sync_all`・公開そのもの）の失敗の注入: 正式名が無い、`last_success` が前後で同じ、`last_failure` が `io` / `storage_full`、次の呼出しで作業名が消えて写り `Copied`。公開の後（親 directory の sync）の失敗の注入: 検査済みの正式名が残り、`last_success` は前後で同じ、`last_failure` が `io`、次の呼出しは `UpToDate`（状態を変えない）、PC の中に新しい backup を置いた後の呼出しで `Copied` と `last_success` の更新 |
 | MNT-01-D8 媒体の固定 | 探した後に媒体の目印の `medium_id` を別の値に替える（注入）と、その媒体に以後書かず、正式名・掃除の変化が無い。替える時点は作業名へ写す直前・公開の直前・掃除の直前の 3 つで、それぞれ「作業名への copy を呼ばない」「公開を呼ばない」「`OFFSITE_KEEP` を超える古い写しを 1 本も消さず、成功の記録を書かない」を別々に見る（後段の確かめ直しに拾わせない） |
@@ -604,7 +600,7 @@ pub fn resolve_backup_dir(conn: &DbConnection, app_data: &Path) -> Result<PathBu
 | MNT-01-D8 状態 | 状態の file が壊れていると写さずに `StateUnreadable` を返し、状態は「控えが古い」側に倒れる（黙って `NotPrepared` にならない）。`OFFSITE_STALE_DAYS` の境界（2 日前は古くない・3 日前は古い）。`local_backup_old` は §71.11.4 手順 2 の写す元（§71.11.5）が無い・3 日以上前で `true`、2 日前で `false`、一覧の失敗で `false` |
 | MNT-01-D8 やめる | 状態の file（読める・壊れた・`format: 2` の 3 つ）で `stop_offsite_backup` が、元の bytes を `offsite-backup.json.stopped-*` に残し、`offsite_status` が `prepared = false`・`stale = false`。媒体の `InventoryBackup` の一覧と bytes、PC の中の backup の一覧が前後で同じ。また用意すると同じ `medium_id` で写る。移せない注入で `StopFailed`、状態の file は元のまま。移した後の親 directory の sync の失敗の注入で `StopFailed`・`offsite_status` が `prepared = false` |
 | MNT-01-D8 作り直し | 壊れた状態の file と目印のある媒体で `reset_offsite_state` が、元の bytes を `offsite-backup.json.unreadable-*` に copy し、状態の file を新しい内容に置き換え、媒体を登録し直し、写す（新しい backup があれば `Copied`）。`format` が 1 でない数の状態は `StateUnsupported`、媒体が 0 本なら `NoMediumAttached` で、どちらも状態の file の bytes と app data の一覧が前後で同じ。手順 4〜6 の置き換えまでの各点の失敗の注入で `StateResetFailed`、状態の file の bytes が元のまま、`offsite_status` が `state_unreadable`、押し直しで回復する。置き換えの後の親 directory の sync の失敗の注入で `StateResetFailed`・`offsite_status` が `prepared = true`・`last_failure_kind = None`（`state_unreadable` でない）。手順 7 の写しの失敗の注入で §71.11.4 の失敗・`offsite_status` がその `last_failure_kind`。手順 7 の中の成功の記録の置き換えの後の親 directory の sync の失敗の注入で、結果が `Copied`（成功のまま、§71.11.4 のエラーの表）・`offsite_status` が `stale = false`・`last_failure_kind = None` |
-| MNT-01-D11 | `backup_dir` を媒体の `InventoryBackup` そのものにした場合と、別の一時 directory の symbolic link でそこを指した場合の両方で、用意が `BackupDirIsMediumFolder` で何も書かず（目印・状態の file ができない、媒体の一覧と bytes が前後で同じ）、用意の後に `backup_dir` をそこへ替えた確認が `BackupDirIsMediumFolder`・`last_failure.kind = backup_dir_is_medium_folder`・`last_success` と媒体の一覧と bytes が前後で同じ（判定を消すと `UpToDate`、文字列で比べると link の case が通って red）。`check_backup_dir_choice` は目印のある媒体の `InventoryBackup`（直接・link）を止め、`InventoryBackup` の中の folder・媒体の root・目印の無い媒体の `InventoryBackup` は `Ok`（判定を前方一致にすると red） |
+| MNT-01-D11 | `backup_dir` を媒体の `InventoryBackup` そのものにした場合と、別の一時 directory の symbolic link でそこを指した場合の両方で、用意が `BackupDirIsMediumFolder` で何も書かず（目印・状態の file ができない、媒体の一覧と bytes が前後で同じ）、用意の後に `backup_dir` をそこへ替えた確認が `BackupDirIsMediumFolder`・`last_failure.kind = backup_dir_is_medium_folder`・`last_success` と媒体の一覧と bytes が前後で同じ（判定を消すと `UpToDate`、文字列で比べると link の case が通って red）。`InventoryBackup` の中の folder と媒体の root は、用意が止めない（判定を前方一致にすると red） |
 | MNT-01-D12 | 写す元: 今日の `23:59:59` の名前の file と明日の `00:00:00` の名前の file がある dir で、今日の file が写り、明日の file は写らない（比べる先を明日にしても、今日を外しても red）。先の日付の file だけなら `NoLocalBackup` で何も書かない。成功の記録: 時計が先のときに写した記録は、時計が直った後の `offsite_status` が無いものとして返し（成功の 3 項目が `None`・`stale = true`、媒体が見えなくても同じ）、今日の backup を写すと記録の `at` が今の時刻、`file_name` が今日の file に置き換わって `stale = false` になる。時計が戻っている間も、その日付の backup が写る。`local_backup_old` は先の日付の file を数えない。写した日と控えの日付の片方だけが先の記録は、今までどおり古い方から数える。状態の file は `offsite_status` で変わらない。媒体の掃除: 媒体に先の日付の名前の写しが 30 本、今日より前の名前の写しが 5 本あるとき、今日の file を写した後に 36 本の全部が残る（名前の全部で 30 本を数えると今日より前の 5 本が消えて red）。先の日付の名前が無い媒体では、今日以前の名前が 30 本ちょうどなら消えず、31 本なら最も古い 1 本だけが消える |
 | MNT-01-D9 | 新しすぎる版・`quick_check` の失敗・読めない file の 3 つを `inspect_backup` が区別し、どれも対象の file と folder を変えない（hash と folder の一覧が前後で同じ、journal の file を作らない）。空の file・`schema_versions` の無い DB・起点より小さい版（0 と負を含む）の DB・必須の表の無い DB は `Err`（読めない控え） |
 
@@ -641,7 +637,6 @@ struct OffsiteCopyRecord { at: String, file_name: String, medium_id: String, sha
 struct OffsiteFailureRecord { at: String, kind: OffsiteFailureKind, medium_id: Option<String> }
 
 enum OffsiteFailureKind {   // wire は snake_case
-    RegisterSd,             // 書く先がレジの SD（MNT-01-D10）
     NotRemovable,           // 取外し可能な drive でない
     StorageFull,            // 媒体の空きが足りない（io::ErrorKind::StorageFull）
     VerifyMismatch,         // 読み戻しの bytes が元と違う
@@ -650,11 +645,10 @@ enum OffsiteFailureKind {   // wire は snake_case
     SourceUnverified,       // 写す元の backup が共有の検査（§71.12）に通らない
     BackupDirIsMediumFolder, // PC の中の保存先（backup_dir）が媒体の InventoryBackup と同じ実体の folder（MNT-01-D11）
 }
-// mnt::offsite の関数が返す失敗。上の 8 値と同じ名前の 8 つに、用意（§71.11.2）だけが返す 2 つと、記録の作り直し（§71.11.5a）だけが返す 3 つと、やめる（§71.11.5b）だけが返す 1 つを足す
+// mnt::offsite の関数が返す失敗。上の 7 値と同じ名前の 7 つに、用意（§71.11.2）だけが返す 2 つと、記録の作り直し（§71.11.5a）だけが返す 3 つと、やめる（§71.11.5b）だけが返す 1 つを足す
 enum OffsiteError {
-    RegisterSd { sd_folder: PathBuf },   // 見つけた {root}\CASIO\SR500_550_4000（root は drive 文字の形。43 §43.8.2 の表の文が名指す）
     NotRemovable, StorageFull, VerifyMismatch, Io, StateUnreadable, SourceUnverified,
-    BackupDirIsMediumFolder, // 用意・確認・保存先の選択の確かめ（§71.11.5c）が返す
+    BackupDirIsMediumFolder, // 用意と確認が返す
     MarkerUnsupported,      // 用意だけ: 媒体の目印の format が 1 でない（新しい版のアプリが用意した媒体）
     Redirected,             // 用意だけ: 媒体の InventoryBackup・目印・目印の作業名が reparse point（§71.11.3 の「reparse point を追わない」）
     StateUnsupported,       // 作り直しだけ: 状態の file の format が 1 でない数（新しい版のアプリの記録）
@@ -662,7 +656,7 @@ enum OffsiteError {
     StateResetFailed,       // 作り直しだけ: 新しい記録の作業名・原本の退避の copy・置き換え・置き換えの後の親 directory の sync の失敗（置き換わったかは offsite_status で読む、§71.11.5a）
     StopFailed,             // やめるだけ: 状態の file を退避名へ移す・親 directory の sync の失敗（移ったかは offsite_status で読む、§71.11.5b）
 }
-// OffsiteError::kind() -> Option<OffsiteFailureKind>: 同じ名前の 8 つは Some(同じ値)、MarkerUnsupported・Redirected・StateUnsupported・NoMediumAttached・StateResetFailed・StopFailed は None
+// OffsiteError::kind() -> Option<OffsiteFailureKind>: 同じ名前の 7 つは Some(同じ値)、MarkerUnsupported・Redirected・StateUnsupported・NoMediumAttached・StateResetFailed・StopFailed は None
 // （用意の失敗で何も書かないので last_failure に残さない。CMD は 43 §43.8.2 の表の固定の文に写す）
 
 const OFFSITE_DIR_NAME: &str = "InventoryBackup";
@@ -694,20 +688,19 @@ struct OffsiteMediumView { label: String, drive_root: String, newest_copy: Optio
 **処理ステップ**:
 1. `selected` を、見えている取外し可能な drive の root（§71.11.3 の列）のうち `selected` を含むものにする（component ごとに比べ、Windows は ASCII の大文字小文字を区別しない）。以後の手順の読み書きは、その root を `pin_to_volume`（§71.4 の「書く先の固定」）で固定した実体の path（§71.11.3 の「媒体の固定」）を通して行う
 2. 無ければ `OffsiteError::NotRemovable`（固定 disk・network・PC の内蔵の drive は PC の外と言えない）
-3. root に `CASIO\SR500_550_4000` があれば `OffsiteError::RegisterSd`（MNT-01-D10 の判定。書く先 `{root}\InventoryBackup` の祖先は root だけ）。判定は手順 1 の固定の後に、drive 文字の root と固定した実体の root の両方で行う（判定と固定の間に drive 文字の割当てが替わっても、書く先の volume の側で SD を見る。PC の中の保存先の `pin_backup_dir` が正規化した path と実体の path の両方で見るのと同じ）。返す `sd_folder` は drive 文字の形
-3a. PC 側の状態を読む。file が無ければ空の状態として続ける。読めなければ、媒体に何も書かずに `OffsiteError::StateUnreadable`（手順 4 の目印を書く前に止める。上書きで媒体の一覧を失わない）
+3. PC 側の状態を読む。file が無ければ空の状態として続ける。読めなければ、媒体に何も書かずに `OffsiteError::StateUnreadable`（手順 4 の目印を書く前に止める。上書きで媒体の一覧を失わない）
 3b. `{root}\InventoryBackup`・目印の file・目印の作業名（`offsite-medium.json.tmp`、§71.11.1 の公開の順で手順 4 が書く名前）のどれかが reparse point（junction・symbolic link・mounted folder）なら、追わずに何も書かず `OffsiteError::Redirected`（§71.11.3 の「reparse point を追わない」。作業名への書込みは既存の entry を辿って開くので、link を残したまま書くと転送先〈媒体の外の file〉を目印の JSON で書き換える。dangling link なら転送先を作る。読める目印があって作業名を書かない場合も同じに止める）
 3c. `{root}\InventoryBackup` が `backup_dir` と同じ実体の folder（§71.11.3 の「PC の中の保存先と同じ folder の判定」）なら、何も書かずに `OffsiteError::BackupDirIsMediumFolder`（MNT-01-D11。folder がまだ無くても、`backup_dir` がその名前を指していれば止める）
 4. `{root}\InventoryBackup\offsite-medium.json` を読む。`format` が 1 で `medium_id` と `label` が読めればそれを使い、目印を書き換えない（別の PC での登録し直し・入れ替えの後。知らない field は問わない）。`format` が 1 でない数（新しい版のアプリが用意した媒体）なら、目印・folder・状態を変えずに `OffsiteError::MarkerUnsupported`（新しい版のアプリが置いた目印を古い版が上書きしないため。field が読めても読めなくても作り直さない）。file が無い・JSON として読めない・`format` が無い・`format` が 1 で `medium_id` か `label` が無ければ folder を作り、新しい `medium_id` と `label` で目印を書く（§71.11.1 の公開の順）。`label` は「控え N」で、N は PC 側の状態の `media` の札の最大の N + 1（`media` が空なら 1。数 + 1 にすると、ある札の媒体を失った後に登録し直した札と重なる）。目印を置き換えても folder の写しは消さない
-5. 手順 3a で読んだ状態に媒体を足す（同じ `medium_id` があれば変えない）。状態の file が無ければ作る
+5. 手順 3 で読んだ状態に媒体を足す（同じ `medium_id` があれば変えない）。状態の file が無ければ作る
 6. 続けて §71.11.4 を 1 回行い、用意した媒体へ最新の控えを写す（用意した直後に「写せた」まで見せる）。写しの失敗は用意を取り消さず、状態の `last_failure` に残す
 7. `OffsiteMediumView` を返す
 
-**エラーハンドリング**: `NotRemovable` / `RegisterSd` / `StateUnreadable` / `Redirected` / `BackupDirIsMediumFolder` / `MarkerUnsupported` は何も書かない（どれも手順 4 の書込みより前に判定する。`last_failure` にも残さない）。媒体の folder・目印の書込みの失敗は `OffsiteError::Io`（媒体の空きなしは `StorageFull`）。PC 側の状態の file の書込みの失敗は、空き不足を含め `Io`（`StorageFull` は 43 の文が「USB メモリの空き」を名指すので媒体に限る）。
+**エラーハンドリング**: `NotRemovable` / `StateUnreadable` / `Redirected` / `BackupDirIsMediumFolder` / `MarkerUnsupported` は何も書かない（どれも手順 4 の書込みより前に判定する。`last_failure` にも残さない）。媒体の folder・目印の書込みの失敗は `OffsiteError::Io`（媒体の空きなしは `StorageFull`）。PC 側の状態の file の書込みの失敗は、空き不足を含め `Io`（`StorageFull` は 43 の文が「USB メモリの空き」を名指すので媒体に限る）。
 
 #### 71.11.3 媒体を探す（内部）
 
-- `GetLogicalDrives` で drive 文字を並べ、`GetDriveTypeW` が `DRIVE_REMOVABLE` の root だけを見る。root に `CASIO\SR500_550_4000` があれば見ない（MNT-01-D10。§71.11.2 手順 3 と同じく、drive 文字の root と固定した実体の root の両方で見る）。目印が `format` 1 で読めて、その `medium_id` が PC 側の状態の `media` にある root だけを「用意済みの媒体」とする（目印の無い媒体・別の PC で用意した媒体・`format` が 1 でない目印の媒体には書かない）
+- `GetLogicalDrives` で drive 文字を並べ、`GetDriveTypeW` が `DRIVE_REMOVABLE` の root だけを見る。目印が `format` 1 で読めて、その `medium_id` が PC 側の状態の `media` にある root だけを「用意済みの媒体」とする（目印の無い媒体・別の PC で用意した媒体・`format` が 1 でない目印の媒体には書かない）
 - 取外し可能な drive を並べる `removable_drive_roots` と、error mode の guard `ErrorModeGuard`（作ると下の「error の dialog を出さない」の設定をし、drop で元の値へ戻す。Windows 以外は何もしない）は、`crate::io` の module `io::removable_drive`（`src-tauri/src/io/removable_drive.rs`）に置く。network・固定 disk・CD の drive は見ない（応答しない network drive で止まらない）
 - 媒体の入っていない読取り機・読めない root は黙って飛ばす（探すたびに error にしない）
 - **reparse point を追わない**（媒体の上の規則）: 媒体の `InventoryBackup` が reparse point なら、その媒体を「用意済みの媒体」としない（目印を読まず、何も書かない）。`InventoryBackup` の中の entry（目印・目印の作業名〈`offsite-medium.json.tmp`〉・正式名・写しの作業名〈`.partial`〉）が reparse point なら、その entry を目印・写し・作業名として数えず、開かず、消さない（目印の作業名を書くのは用意だけなので、その判定は §71.11.2 手順 3b が持つ）。判定は Windows では `GetFileAttributesW` の `FILE_ATTRIBUTE_REPARSE_POINT`。Microsoft の資料: directory が reparse point かは `GetFileAttributes` の戻り値の `FILE_ATTRIBUTE_REPARSE_POINT` で見る。symbolic link を指す path には link 自身の属性を返す。junction は同じ PC の別の local volume の directory も指せる（https://learn.microsoft.com/en-us/windows/win32/fileio/determining-whether-a-directory-is-a-volume-mount-point 、https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileattributesw 、https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions ）。volume GUID path への固定は root を固定するだけで、その下の junction の転送先を制限しないので、別に要る。Windows 以外（test）は `std::fs::symlink_metadata` の `file_type().is_symlink()`。`GetFileAttributesW` は既存の feature `Win32_Storage_FileSystem`。判定は目印の読み直しと同じ時点（作業名へ写す直前・公開の直前・掃除の直前）にも行う
@@ -715,7 +708,7 @@ struct OffsiteMediumView { label: String, drive_root: String, newest_copy: Optio
 - **error の dialog を出さない**: §71.11 の、媒体を探す・読み書きする入口（どの関数も本体の初めから。やめる〈§71.11.5b〉は媒体に触れないので入らない）では、その thread の error mode を `SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old)` にし、終わったら `old` へ戻す。自動の控えの時計（MNT-01-D16）は PC の中の保存先も 60 秒ごとに読むので、thread の入口で同じ設定をし、thread が生きている間は戻さない。Microsoft の資料: `SEM_FAILCRITICALERRORS` は critical-error-handler の message box を出さず error を呼んだ thread へ返す。`SetThreadErrorMode` は呼んだ thread だけの設定で（thread は process の error mode を継ぎ、process 全体の `SetErrorMode` より「system の通常の振舞いを乱さない」ので Windows 7 以降は推奨される）、Windows 7 以降（https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-setthreaderrormode 、https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode ）。空の読取り機で dialog が出るかを前提にしない（packet の Contract Probe の P3）。`windows-sys` の `Win32::System::Diagnostics::Debug::SetThreadErrorMode` で、feature `Win32_System_Diagnostics_Debug` は #172 で既存の `windows-sys` に追加済みで、そのまま使う（依存・feature の追加は不要）
 - drive 文字は覚えない（入れ替えで変わる。MNT-01-D10 の Why）
 - **媒体の固定**: 探して照合した媒体への 1 回の確認の中の読み書きは、drive 文字ではなく volume の識別で行う。root（`E:\`）を `pin_to_volume`（§71.4 の「書く先の固定」。PC の中の保存先と同じ関数と test の注入点）に通して実体の volume GUID path（`\\?\Volume{GUID}\`）を得て、以後その path の下の `InventoryBackup\` を使う（媒体の `InventoryBackup` の reparse point の判定は下の規則のまま別に行う）。Microsoft の資料: drive 文字の割当ては volume の抜き差しで変わり、volume GUID path は 1 つの volume しか指さない（OS が volume の導入・format のときに割り当てる）（https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-volume）。途中で抜かれれば path が無くなって `Io` になり、同じ文字に別の媒体が割り当たってもそちらへ書かない。加えて、作業名へ写す直前・公開の直前・掃除の直前に目印を読み直し、`medium_id` が照合した値と違う・読めなければその媒体の残りをやめる（`Io`。Windows 以外の test は root の path を `pin_to_volume` で固定し、この読み直しで入れ替わりを見る）
-- **PC の中の保存先と同じ folder の判定**（MNT-01-D11。用意〈§71.11.2 手順 3c〉・確認〈§71.11.4 手順 3〉・保存先の選択の確かめ〈§71.11.5c〉で同じ 1 つの関数を使う）: 比べる 2 つの path を、どちらも `pin_to_volume`（§71.4 の「書く先の固定」）で固定した `actual` にしてから比べる。片方は PC の中の保存先（`backup_dir`、または保存先に選ぼうとしている folder）を固定した `actual`、もう片方は上の「媒体の固定」で得た root の実体の path に `InventoryBackup` を付けた path。component ごとに同じなら同じ実体の folder とする（Windows は ASCII の大文字・小文字を区別しない。在る component は `GetFinalPathNameByHandleW` が disk の上の名前で返し、まだ無い末尾の component は正規化した形のまま付くので、まだ無い `inventorybackup` も同じ folder と見なす）。設定の `backup_path` の文字列・drive 文字の path は比べない（junction・symbolic link・drive 文字の違いで同じ folder を見落とさないため。`pin_to_volume` は辿った先の volume GUID path を返す）。保存先を固定できない（`pin_to_volume` が `Err`）ときは同じ folder と見なさない（固定できない保存先には PC の中の backup も書かれず〈§71.4 手順 0〉、その古さは `local_backup_old` が知らせる、§71.11.5）。同じ folder だけを止め、保存先が `InventoryBackup` の中の folder や媒体の root のときは止めない（PC の中の保持日数の掃除〈§71.5〉と媒体の掃除〈§71.11.4 手順 4g〉は、どちらも自分の folder の直下の規約の名前の file だけを見るので、互いの file を消さない）。Windows 以外（test）も `pin_to_volume`（在る祖先を `std::fs::canonicalize` し、まだ無い末尾を付ける）で同じ関数を通し、symbolic link を junction の代わりにする
+- **PC の中の保存先と同じ folder の判定**（MNT-01-D11。用意〈§71.11.2 手順 3c〉と確認〈§71.11.4 手順 3〉で同じ 1 つの関数を使う）: 比べる 2 つの path を、どちらも `pin_to_volume`（§71.4 の「書く先の固定」）で固定した `actual` にしてから比べる。片方は PC の中の保存先（`backup_dir`）を固定した `actual`、もう片方は上の「媒体の固定」で得た root の実体の path に `InventoryBackup` を付けた path。component ごとに同じなら同じ実体の folder とする（Windows は ASCII の大文字・小文字を区別しない。在る component は `GetFinalPathNameByHandleW` が disk の上の名前で返し、まだ無い末尾の component は正規化した形のまま付くので、まだ無い `inventorybackup` も同じ folder と見なす）。設定の `backup_path` の文字列・drive 文字の path は比べない（junction・symbolic link・drive 文字の違いで同じ folder を見落とさないため。`pin_to_volume` は辿った先の volume GUID path を返す）。保存先を固定できない（`pin_to_volume` が `Err`）ときは同じ folder と見なさない（固定できない保存先には PC の中の backup も書かれず〈§71.4 手順 0〉、その古さは `local_backup_old` が知らせる、§71.11.5）。同じ folder だけを止め、保存先が `InventoryBackup` の中の folder や媒体の root のときは止めない（PC の中の保持日数の掃除〈§71.5〉と媒体の掃除〈§71.11.4 手順 4g〉は、どちらも自分の folder の直下の規約の名前の file だけを見るので、互いの file を消さない）。Windows 以外（test）も `pin_to_volume`（在る祖先を `std::fs::canonicalize` し、まだ無い末尾を付ける）で同じ関数を通し、symbolic link を junction の代わりにする
 - Windows 以外は空の列を返す。test は root の列を受ける内部関数（`check_offsite_backup_with_roots` 等）へ一時 directory を渡す。production と test は同じ内部関数を通し、test だけの判定を作らない（§71.8 の注入境界と同じ形）
 
 #### 71.11.4 check_offsite_backup
@@ -774,7 +767,7 @@ enum OffsiteCheckResult {
 | 状態の file が読めない | `StateUnreadable` | 変えない（読めないので書かない） |
 | 写す元の一覧の失敗（`list_backups` の `Err`） | `Io` | `last_failure`（`medium_id: None`。どの媒体にも書かない、`last_success` は変えない） |
 | 写す元が共有の検査に通らない | `SourceUnverified` | `last_failure`（どの媒体にも書かない、`last_success` は変えない） |
-| 見えている媒体の `InventoryBackup` が `backup_dir` と同じ実体の folder（手順 3、MNT-01-D11） | `BackupDirIsMediumFolder` | `last_failure`（`medium_id` はその媒体。どの媒体にも書かず・消さない、`last_success` は変えない）。保存先を選び直した次の確認で直る |
+| 見えている媒体の `InventoryBackup` が `backup_dir` と同じ実体の folder（手順 3、MNT-01-D11） | `BackupDirIsMediumFolder` | `last_failure`（`medium_id` はその媒体。どの媒体にも書かず・消さない、`last_success` は変えない）。同じ folder でなくなった次の確認で直る |
 | 公開の前の失敗: 媒体への copy・`sync_all`・公開そのもの（写す途中の抜去・目印や reparse point の確かめ直しの不一致・同じ名前の entry を含む） | `Io` / `StorageFull` | `last_failure`。正式名を作らず、作業名だけが残りうる（次の確認の手順 4b が消して写し直す）。`last_success` は前後で同じ |
 | 公開の後の失敗: 親 directory の sync | `Io` | `last_failure`。検査済みの正式名は残し、`last_success` は書かない。次の確認は同じ名前・同じ size の正式名があるので手順 4a で写さず `UpToDate`（状態を変えない）。`last_success` は、次に新しい backup を写せた時に直る（それまでの日数は `stale` の判定に入る。安全側） |
 | 読み戻しの不一致 | `VerifyMismatch` | `last_failure`、作業名の file を消す |
@@ -820,7 +813,7 @@ fn reset_offsite_state(app_data_dir: &Path, backup_dir: &Path) -> Result<Offsite
 **処理ステップ**:
 1. §71.11.4 の `Mutex<()>` を取る（入口で 1 回）
 2. 状態の file を読む。無い・読める → 何もせず手順 7 へ（作り直す要が無い）。JSON として読めて `format` が 1 でない数 → 何も変えず `OffsiteError::StateUnsupported`（新しい版のアプリの記録を古い版が退避・上書きしない）
-3. （作り直す要がある枝だけ）見えている媒体を §71.11.3 の規則で探す（取外し可能・レジの SD でない・reparse point でない・目印が `format` 1 で読める。状態の `media` との照合だけを外す）。0 本なら何も変えず `OffsiteError::NoMediumAttached`（作り直しは登録し直す相手の媒体が要る。記録は読めないまま残り、知らせも残る。画面は「USB メモリを差して「記録を作り直す」」と「PC の外の控えをやめる」〈§71.11.5b〉の 2 つを名指す、68 UI-11b-D14）
+3. （作り直す要がある枝だけ）見えている媒体を §71.11.3 の規則で探す（取外し可能・reparse point でない・目印が `format` 1 で読める。状態の `media` との照合だけを外す）。0 本なら何も変えず `OffsiteError::NoMediumAttached`（作り直しは登録し直す相手の媒体が要る。記録は読めないまま残り、知らせも残る。画面は「USB メモリを差して「記録を作り直す」」と「PC の外の控えをやめる」〈§71.11.5b〉の 2 つを名指す、68 UI-11b-D14）
 4. 各目印の `medium_id`・`label`・`prepared_at` で `media` を作り、`last_success` と `last_failure` の無い新しい状態を、状態の file の作業名へ書いて `sync_all`（前回の中断の作業名はここで上書きする）
 5. 読めない原本を `offsite-backup.json.unreadable-{YYYYMMDD_HHMMSS}` へ **copy** する（移動でなく。`OpenOptions::create_new` で開いて `io::copy` → `sync_all` → 親 directory の sync。既にある名前は上書きしない）
 6. 作業名で状態の file を置き換え（§71.4.1 の最後の `replace`）、親 directory を sync する
@@ -855,24 +848,6 @@ fn stop_offsite_backup(app_data_dir: &Path) -> Result<(), OffsiteError>
 - PC の中の backup（`backup_dir`・自動 backup・保持日数の掃除）には一切触れない
 - 移した状態の file は消さない（owner が中身を確かめて消してよい）
 - 読めない記録でも、作り直し（§71.11.5a）に要る媒体が無くても、やめられる
-
-#### 71.11.5c check_backup_dir_choice（保存先に選ぼうとする folder を確かめる）
-
-**関数要求**: バックアップ画面の「保存先を選ぶ」で選んだ folder が、差してある PC の外の控えの媒体の `InventoryBackup` と同じ実体の folder なら、保存する前に止める（MNT-01-D11。用意の後に保存先を選ぶ順でも、起きたその画面で原因と直し方を名指す、D-127）。書込みはしない。
-
-**シグネチャ**:
-```
-fn check_backup_dir_choice(selected: &Path) -> Result<(), OffsiteError>
-```
-
-**処理ステップ**:
-1. 見えている媒体を §71.11.5a 手順 3 と同じ規則で探す（取外し可能・レジの SD でない・`InventoryBackup` と目印が reparse point でない・目印が `format` 1 で読める。PC 側の状態の file は読まず、状態の `media` との照合を外す）。目印のある `InventoryBackup` は、この PC の控えでも別の PC の控えでも、PC の中の保持日数の掃除（§71.5）が日付で写しを消すため
-2. どれかの媒体の `InventoryBackup` と `selected` が同じ実体の folder（§71.11.3 の「PC の中の保存先と同じ folder の判定」。`selected` 側は `selected` を固定した `actual`）なら `OffsiteError::BackupDirIsMediumFolder`
-3. `Ok(())`
-
-- lock を取らない（書かない。`offsite_status` と同じ）。thread の error mode の guard は §71.11.3 のとおり使う
-- 媒体の探し方の失敗（読めない root）は §71.11.3 のとおり黙って飛ばし、`Ok` に倒す（保存を止めるのは同じ folder と分かったときだけ。用意した後に同じ folder になっても、次の確認〈§71.11.4 手順 3〉が止めて知らせる）
-- 既に保存してある `backup_path` は書き換えない（MNT-01-D10 の棄却案と同じく、選んだ設定を壊さない。その組み合わせは確認が止めて知らせる）
 
 #### 71.11.6 運用の型と脅威（D-114 の比較の要旨）
 
@@ -914,14 +889,14 @@ fn list_medium_backups() -> Vec<BackupInfo>
 
 - 読み戻しの照合は、写した直後に OS が返す bytes が元と同じことを確かめる。Windows の file cache から返る可能性があり、媒体の記憶素子の故障までは保証しない。媒体を抜き差しした後の「控えを確かめる」（§71.12）は媒体から読み直す（packet の Contract Probe の P2）
 - 写すのは確かめ済みの最新の backup で、その後の入力（その日の作業）は次の backup（その日の最初の回・設定時刻、§71.8）まで PC の中だけにある
-- 目印の無い媒体・別の PC で用意した媒体・`format` が 1 でない目印の媒体・レジの SD・固定 disk・network には書かない（例外: 記録の作り直し〈§71.11.5a〉は状態との照合を外すので、別の PC で用意した目印の媒体も差してあれば登録して写す。owner の明示の操作）。レジの SD は、固定 disk の root の直下に置いた SD の写しも含めて書く先にしない（reader が固定 disk に見える PC と見分けられないため、MNT-01-D10）。SD の写しは root の直下に置かない。媒体の上でも `InventoryBackup\` の外には書かない。探して照合した後に抜かれ、同じ drive 文字に別の媒体が割り当たっても、その媒体には書かない（volume の識別と目印の読み直し、§71.11.3）
+- 目印の無い媒体・別の PC で用意した媒体・`format` が 1 でない目印の媒体・固定 disk・network には書かない（例外: 記録の作り直し〈§71.11.5a〉は状態との照合を外すので、別の PC で用意した目印の媒体も差してあれば登録して写す。owner の明示の操作）。媒体の上でも `InventoryBackup\` の外には書かない。探して照合した後に抜かれ、同じ drive 文字に別の媒体が割り当たっても、その媒体には書かない（volume の識別と目印の読み直し、§71.11.3）
 - 媒体の上の正式名は、共有の検査に通った写す元と同じ bytes で、既存の正式名を上書きしない（§71.4.1）。例外: 検査の後・copy の前に PC の中の写す元の file が替わった場合（同じ process の中で backup の file を書き換える経路は無く、利用者の手の操作に限る）と、利用者が `InventoryBackup\` に手で置いた規約の名前の file（下の `InventoryBackup\` の項。検査を通らないまま写しと数えられうる。復元の前の確かめ〈§71.12〉が壊れた・このアプリのものでない file を止める）。公開の後の親 directory の sync の失敗では、検査済みの正式名が媒体に残り、`last_success` は次に写せた時まで変わらない（§71.11.4 のエラーの表）
 - 用意した後に状態の file が壊れたら、写さずに知らせる（黙って止まらない）。ホームとバックアップ画面は「記録を読めない」側の文と、直す操作「記録を作り直す」を出す（UI-00-D12、68 §68.11）。作り直しは読めない file を退避して差してある控えを登録し直す（§71.11.5a）。`format` が 1 でない数の記録（新しい版のアプリの記録）は作り直さず、新しい版のアプリを入れる文を出す。用意の前（状態の file が無い）は何もせず、ホームも知らせない
 - 作り直しは用意済みの媒体が 1 本も見えないと止まる（`NoMediumAttached`。知らせが消える側でなく、残る側に倒した）。媒体を全部失ったとき・USB の控えを使わないときは、画面の「PC の外の控えをやめる」（§71.11.5b）で知らせを止める
 - 作り直しのときに差していない媒体は登録されないまま残り、入れ替えの後はその媒体が「用意済み」にならず USB の確認の文が出る（差してあるのに未登録の目印の媒体を名指す文は範囲の外。出所: Final Review の closure〈AI の review〉が出した改善の候補で、owner の確認の前の要件にしない）
-- 原因が PC の中の backup の古さ（自動 backup の無効・保存先への書込みの失敗の継続）のときは、USB を差し直しても直らないので、画面とホームは USB の文でなく PC の中の backup の直し方を出す（§71.11.5 の `local_backup_old`）。その文が導く「今すぐバックアップを作成」が失敗すれば、その文が原因を名指す（レジの SD の判定〈MNT-01-D10〉なら見つけた folder の path と直し方、43 §43.6）
+- 原因が PC の中の backup の古さ（自動 backup の無効・保存先への書込みの失敗の継続）のときは、USB を差し直しても直らない。`local_backup_old`（§71.11.5）で見分ける
 - 媒体の `InventoryBackup\` はアプリが持つ。中の §71.3 の規約の名前の file は、手で置いた物も写しとして数え（同じ名前・同じ size なら写さない、§71.11.4 手順 4a）、名前の日付が今日以前のものの新しい 30 本と、一覧に出した控え・選んだ控え（MNT-01-D16）を残して、古いものを消す（同 手順 4g。今日より後の名前のものは下の MNT-01-D12 の項）。手で保つ控え（更新の前の backup 等）は `InventoryBackup\` の外に置く
-- PC の中の保存先（`backup_path`）を媒体の `InventoryBackup` と同じ folder にしない（MNT-01-D11）: 保存先を選ぶとき（§71.11.5c）・用意するとき（§71.11.2 手順 3c）・確認のたび（§71.11.4 手順 3）に、固定した path で比べて止め、card とホームが「保存先を選ぶ」で選び直す直し方を名指す（43 §43.8.2〜§43.8.7 の表、68 UI-11b-D14 の (4)、53 UI-00-D12 の (4)）。例外: 保存先を選んだ時点で目印の無かった folder（手で作った `InventoryBackup` 等）が後で用意された場合と、選んだ後に drive 文字の割当てが替わって保存先の path が別の用意済みの媒体の `InventoryBackup` を指すようになった場合は、選ぶときに止まらない。前者は用意が、後者は次の確認が止めて知らせる。確認が止めている間も PC の中の保持日数の掃除（§71.5。本決定は変えない）はその folder の古い写しを日付で消すので、保存先を選び直すまで、その媒体の写しは保持日数の分に減る（data は PC の中の backup と同じ file で、失うのは媒体の上の古い世代）
+- PC の中の保存先（`backup_path`）を媒体の `InventoryBackup` と同じ folder にしない（MNT-01-D11）: 用意するとき（§71.11.2 手順 3c）と確認のたび（§71.11.4 手順 3）に、固定した path で比べて止める（文は 43 §43.8.2〜§43.8.7 の表）。確認が止めている間も PC の中の保持日数の掃除（§71.5。本決定は変えない）はその folder の古い写しを日付で消すので、同じ folder の間、その媒体の写しは保持日数の分に減る（data は PC の中の backup と同じ file で、失うのは媒体の上の古い世代）
 - 「PC の外の控えをやめる」（§71.11.5b）は全部の媒体の登録をまとめて外す。1 本だけを外す操作は持たない（1 本だけ外したいときは、やめてから残す媒体を用意し直す。見直し契機に置く）
 - PC の日付より先の日付の名前の backup の file（PC の時計が先へ進んでいた間に作った file、時計が戻っている間の本当の日付の file、手で置いた file）は、PC の中では写す元と backup の古さの判定に使わず、媒体の上では掃除の 30 本に数えない（MNT-01-D12、§71.11.4 手順 2・4g）。アプリはその file を PC の中でも媒体の上でも消さず・名前を変えない。PC の中では一覧（§71.6）に今のまま出て、保持日数の掃除（§71.5）は PC の日付がその日付 + 保持日数を過ぎるまで消さない。媒体の上では PC の日付がその日付になるまで 30 本の外に残るので、その間の媒体の写しは 30 本より多くなる（先の日付の名前の本数に上限は無い。空きが足りなくなれば写しが `StorageFull` で失敗して `last_failure` に残り〈§71.11.4 のエラーの表〉、`stale` の知らせは「USB メモリの空きが足りません」の文を続ける〈68 UI-11b-D14 の (4)〉）。PC の日付がその日付になった日には写す元と 30 本の数に戻り、同じ日の backup より名前の時刻が後なら、その日は古い中身のその file が最新として写る（それより名前の日時が後の backup ができた時に直る）。先の日付の成功の記録は無いものとして知らせる側に倒すので、写す元が既に媒体にあって確認が `UpToDate` でも「まだ写せていません」の知らせが出る（§71.11.4 のエラーの表の「公開の後の失敗」と同じ扱い）。成功の記録の有効さは読取りの日と記録の `min(写した日, 控えの日付)` を比べて決め（§71.11.5）、記録の更新は §71.11.4 手順 5・6 に従う
 - 持ち帰った媒体の古さはアプリから見えない。店の型 C では、PC と差しっぱなしの 1 本を同時に失ったとき（盗難・火事）に戻れるのは最後の入れ替えの時点までで、訪問の間隔は決まっていない（TD-199）ので失う日数に上限は無い（§71.11.6、D-114 の Guarantee range）
@@ -929,18 +904,18 @@ fn list_medium_backups() -> Vec<BackupInfo>
 **MNT-01-D8: PC の外の控えは、目印を置いた取外し可能な媒体へ、確かめ済みの backup を写して読み戻しで照合する（D-114）**
 
 - 決定: 上の §71.11.1〜§71.11.7。媒体は目印（`InventoryBackup\offsite-medium.json` の `medium_id`）と PC 側の状態の一覧の両方で見分け、drive 文字で覚えず、1 回の確認の中は volume の識別に書込み先を固定する。写すのは共有の検査（§71.12）に通った正式名の backup（MNT-01-D7）だけで、作業名へ写して SHA-256 で読み戻しを照合してから上書きしない公開で正式名にする。状態は DB の外（`offsite-backup.json`）に置く。媒体ごとに、名前の日付が今日以前の写しの新しい 30 本を残す（今日より後の名前の写しは数えず消さない、MNT-01-D12）。最後に写せた日（写した控えの日付の方が古ければその日付、§71.11.5）から 3 日以上で「控えが古い」とする
-- Why: owner 決定（2026-10-07、repo 外の回答台帳 TD-190 の Q4）「外付けの保存先へ自動で書き、確かめて画面に出す」。店主が毎回手で backup を取れるかは分からない（TD-187）ので、差してあれば何もしなくても写る形にする。drive 文字は入れ替えで変わり、レジの SD と同じ文字になりうる（MNT-01-D10）。状態を DB に置くと復元で巻き戻り、用意した媒体を忘れて黙って写さなくなる。3 日は店主の許容（3 日程度前まで戻れれば OK、L-220）で、店の定休日（1 日）や連休の朝でも、起動時の確認ですぐ写るので知らせが出続けない
-- Rejected alternatives: `backup_path` を USB メモリにする（照合が無く、作成途中の file が正式名で残り〈D7 の前〉、drive 文字が変わると別の drive やレジの SD へ書く）／ 固定 disk・network（UNC）も保存先にする（PC の内蔵の別 partition は PC の外でない。UNC は `VACUUM INTO` が失敗する既知の問題〈`docs/backlog.md` の保留〉）／ 写した後に照合しない（「file がある」と「使える控え」を分けない）／ 読み戻しの代わりに size だけ比べる（中身の化けを見ない）／ クラウドへ置く（外部のサービスに頼らない owner の方針、本 lane の範囲外）／ 媒体の上で日付で掃除する（入れ替えで久しぶりに差した媒体の古い写しを、今日の 1 本を除き一度に消す。数で残す方が古い時点を残す）／ 写しを暗号化する（鍵を PC と別に保つ運用が要る。持ち出すときの露出は owner が受けた〈D-114 の owner の決定 1、TD-196〉）
+- Why: owner 決定（2026-10-07、repo 外の回答台帳 TD-190 の Q4）「外付けの保存先へ自動で書き、確かめて画面に出す」。店主が毎回手で backup を取れるかは分からない（TD-187）ので、差してあれば何もしなくても写る形にする。drive 文字は入れ替えで変わる（MNT-01-D10）。状態を DB に置くと復元で巻き戻り、用意した媒体を忘れて黙って写さなくなる。3 日は店主の許容（3 日程度前まで戻れれば OK、L-220）で、店の定休日（1 日）や連休の朝でも、起動時の確認ですぐ写るので知らせが出続けない
+- Rejected alternatives: `backup_path` を USB メモリにする（照合が無く、作成途中の file が正式名で残り〈D7 の前〉、drive 文字が変わると別の drive へ書く）／ 固定 disk・network（UNC）も保存先にする（PC の内蔵の別 partition は PC の外でない。UNC は `VACUUM INTO` が失敗する既知の問題〈`docs/backlog.md` の保留〉）／ 写した後に照合しない（「file がある」と「使える控え」を分けない）／ 読み戻しの代わりに size だけ比べる（中身の化けを見ない）／ クラウドへ置く（外部のサービスに頼らない owner の方針、本 lane の範囲外）／ 媒体の上で日付で掃除する（入れ替えで久しぶりに差した媒体の古い写しを、今日の 1 本を除き一度に消す。数で残す方が古い時点を残す）／ 写しを暗号化する（鍵を PC と別に保つ運用が要る。持ち出すときの露出は owner が受けた〈D-114 の owner の決定 1、TD-196〉）
 - Compatibility: 既存の command・DTO・`app_settings` の key・DB の schema は変えない（command と DTO を足す、43 §43.8.2〜§43.8.7）。`backup_path`（PC の中の保存先）とその一覧・掃除・復元は今のまま。DB の外に `offsite-backup.json` を足す（restore はこの file を変えない）
-- 見直し契機: 媒体の容量が 30 本に足りないとき。持ち帰った媒体の古さもアプリで扱いたくなったとき（入れ替えの日を記録する等）。USB の HDD（固定 disk に見える）を使いたくなったとき。媒体を 1 本だけ登録から外す操作が要るとき。レジの機種が変わるとき（MNT-01-D10 の folder）
+- 見直し契機: 媒体の容量が 30 本に足りないとき。持ち帰った媒体の古さもアプリで扱いたくなったとき（入れ替えの日を記録する等）。USB の HDD（固定 disk に見える）を使いたくなったとき。媒体を 1 本だけ登録から外す操作が要るとき
 
-**MNT-01-D11: PC の中の保存先を、PC の外の控えの媒体の `InventoryBackup` と同じ folder にしない（D-130）**
+**MNT-01-D11: PC の中の保存先を、PC の外の控えの媒体の `InventoryBackup` と同じ folder にしない（D-130、D-242）**
 
-- 決定: PC の中の保存先（`backup_dir`）と媒体の `{root}\InventoryBackup` を、どちらも `pin_to_volume` で固定した path で比べ（§71.11.3 の「PC の中の保存先と同じ folder の判定」）、同じ実体の folder なら書かずに `OffsiteError::BackupDirIsMediumFolder` を返す。判定の時点は 3 つで、同じ関数を使う: 保存先を選ぶとき（§71.11.5c。保存する前に止める）、用意するとき（§71.11.2 手順 3c。手順 4 の書込みの前）、確認のたび（§71.11.4 手順 3。写す元の検査と写しの前）。確認の失敗は `last_failure` に残し、card とホームは「保存先を選ぶ」で PC の中の別の folder を選び直す直し方を名指す（43 §43.8.2〜§43.8.7 の表、68 UI-11b-D14 の (4)、53 UI-00-D12 の (4)）
-- Why: owner 決定（2026-10-23、repo 外の回答台帳 TD-398。同じ日の TD-396 の B〈起票の推奨〉を置き換えた）。同じ folder のままだと、PC の中の保持日数の掃除（§71.5、既定 3 日）が媒体の写しを日付で消し（`OFFSITE_KEEP` の 30 本が 3 日分になる）、写す元と写す先が同じ file なので手順 4a が毎回 `UpToDate` になって `last_success` が書かれず、3 日後に「差してあるのに写せない」の知らせ（UI-11b-D14 の (5)）が原因を名指さずに出る。回避を手順書の文に回さず、起きたその画面で原因と直し方を名指す（D-127）。保存先を選ぶ時点でも止めるのは、用意の後に保存先を選ぶ順では、確認が止めても保持日数の掃除が媒体の写しを消し続けるため（確認の失敗では掃除を止められない）
-- Rejected alternatives: §71.11.7 に「PC の中の保存先にこの folder を選ばない」と 1 文足すだけ（起票の推奨の B。回避を文に回し、起きた画面で名指さない）／ backlog に残す（C）／ `backup_path` の文字列と drive 文字の path を比べる（junction・symbolic link・大文字・小文字の違いで見落とす）／ 用意と確認だけで止め、保存先の選択では止めない（上の Why の掃除）／ 保存先の選択だけで止める（用意の前に選んだ保存先と、drive 文字の割当ての変化を見落とす）／ 保存先に取外し可能な drive を選べなくする（既に選んだ人の設定を壊す。MNT-01-D10 の棄却案と同じ）／ 同じ folder のときは PC の中の保持日数の掃除を止める（§71.5 の契約を変え、PC の中の backup が無制限に溜まる）
-- Compatibility: 既存の `backup_path` の値は書き換えない。用意の前の店（状態の file が無い）は、保存先の選択だけが目印のある媒体の `InventoryBackup` を止め、ほかは今のまま。`OffsiteFailureKind` に 1 値、`OffsiteError` に 1 値、command を 1 つ（43 §43.8.8）足す。`CmdErrorKind` は変えない
-- 見直し契機: PC の中の保存先に USB メモリそのものを使う運用を owner が求めたとき。媒体の root や `InventoryBackup` の中の folder を保存先にした組み合わせで、互いの掃除が file を消す経路が見つかったとき
+- 決定: PC の中の保存先（`backup_dir`）と媒体の `{root}\InventoryBackup` を、どちらも `pin_to_volume` で固定した path で比べ（§71.11.3 の「PC の中の保存先と同じ folder の判定」）、同じ実体の folder なら書かずに `OffsiteError::BackupDirIsMediumFolder` を返す。判定の時点は 2 つで、同じ関数を使う: 用意するとき（§71.11.2 手順 3c。手順 4 の書込みの前）と、確認のたび（§71.11.4 手順 3。写す元の検査と写しの前）。確認の失敗は `last_failure` に残す。保存先を変える画面は無い（D-221）ので、選ぶときの判定は持たない
+- Why: owner 決定（2026-10-23、repo 外の回答台帳 TD-398。同じ日の TD-396 の B〈起票の推奨〉を置き換えた）。同じ folder のままだと、PC の中の保持日数の掃除（§71.5）が媒体の写しを日付で消し、写す元と写す先が同じ file なので手順 4a が毎回 `UpToDate` になって `last_success` が書かれず、3 日後に「差してあるのに写せない」の知らせ（UI-11b-D14 の (5)）が原因を名指さずに出る。保存先を変える画面が無くても残すのは、この判定が無いと、写せていないのに「写すものが無い」と答えるため
+- Rejected alternatives: §71.11.7 に「PC の中の保存先にこの folder を選ばない」と 1 文足すだけ（起票の推奨の B。回避を文に回し、起きた画面で名指さない）／ backlog に残す（C）／ `backup_path` の文字列と drive 文字の path を比べる（junction・symbolic link・大文字・小文字の違いで見落とす）／ 保存先に取外し可能な drive を選べなくする（既に選んだ人の設定を壊す。MNT-01-D10 の棄却案と同じ）／ 同じ folder のときは PC の中の保持日数の掃除を止める（§71.5 の契約を変え、PC の中の backup が無制限に溜まる）
+- Compatibility: 既存の `backup_path` の値は書き換えない。`OffsiteFailureKind` と `OffsiteError` に 1 値ずつ足す。`CmdErrorKind` は変えない
+- 見直し契機: 保存先を変える所を画面に置くとき（選んだその場で止める判定が要る。用意の後に選ぶと、確認が止めても、保持日数の掃除が媒体の写しを消し続けるため）。PC の中の保存先に USB メモリそのものを使う運用を owner が求めたとき。媒体の root や `InventoryBackup` の中の folder を保存先にした組み合わせで、互いの掃除が file を消す経路が見つかったとき
 
 **MNT-01-D12: PC の日付より先の日付の backup は写す元と古さの判定に使わず、媒体の掃除で数えず消さず、先の日付の成功の記録は無いものとして知らせる**
 
@@ -956,7 +931,7 @@ fn list_medium_backups() -> Vec<BackupInfo>
 
 控えの作成日時を復元結果へ渡す。移行停止は成功にせず、手順8の元DB復帰の結果を区別する。
 
-**関数要求**: 選んだ backup file を変えずに開き、この版のアプリで戻せるか（版）、壊れていないか（`quick_check`）、何が入っているか（商品の数・最後の記録）を返す。復元の前の確かめ（[51](51-ui-restore.md) の UI-RST-D2）と、復元の予行演習の短い確かめ（§71.13）と、`create_backup` の作業名の検査（MNT-01-D7 の手順 4a）と、PC の外へ写す元の検査（§71.11.4 手順 3a）が使う。どの入口も同じ 1 つの関数と下の「使える控え」の判定を使い、別の判定を書かない。
+**関数要求**: 選んだ backup file を変えずに開き、この版のアプリで戻せるか（版）、壊れていないか（`quick_check`）、何が入っているか（商品の数・最後の記録）を返す。復元の前の確かめ（[51](51-ui-restore.md) の UI-RST-D2）と、`create_backup` の作業名の検査（MNT-01-D7 の手順 4a）と、PC の外へ写す元の検査（§71.11.4 手順 3a）が使う。どの入口も同じ 1 つの関数と下の「使える控え」の判定を使い、別の判定を書かない。
 
 **シグネチャ**:
 ```
@@ -1006,9 +981,14 @@ PC の外の控えが「ある」だけでなく「戻せる」ことを、店�
 
 | 段 | いつ | だれ | 手順 | 合格 |
 |---|---|---|---|---|
-| 短い確かめ | 媒体を入れ替えるたび（店の型は C、§71.11.6。差しっぱなしだけの A なら月に 1 回） | owner（店主でもできる） | (1) 持ち帰っていた媒体を差した直後、アプリが今日の控えを写す前（差してから 60 秒の確認の前）に、バックアップの画面で「もっと前に戻す」を押し、「USBメモリ」とだけ書いてある行のうち、いちばん新しい行を押す（持ち帰っている間の媒体の記憶を、媒体から読ませて確かめる）。(2) 1 分ほど待って「USBメモリをもう一度見る」を押す（確かめている間も 60 秒ごとの確認は動く）。A も、同じ行で見る。このパソコンにも在る行は、パソコンの物から確かめるため（[51](51-ui-restore.md) の UI-RST-D2）。前の入れ替えから残す日数がたっていなければ、その行は無い。(2) だけを見て、(1) は次の回に見る | (1)「この時点に戻す」が出て（押さない）、最後の記録が、その行の日の作業と合う。(2) いちばん上の行が、今日の日時の「このパソコン・USBメモリ」になる |
+| 短い確かめ | 媒体を入れ替えるたび（店の型は C、§71.11.6。差しっぱなしだけの A なら月に 1 回） | owner（店主でもできる） | USB メモリを差して 1 分ほど待ち、バックアップの画面で「もっと前に戻す」か「USBメモリをもう一度見る」を押す。見るのは、今日の物が写ったことだけ。前から USB メモリに在った物を読めるかは、ここでは分からない（[backlog](../backlog.md#offsite-screen)） | いちばん上の行が、今日の日時の「このパソコン・USBメモリ」になる |
 | 通しの演習 | 運用を始める前（go-live の前。関門 12 の受入とは別の日でよい）と、migration を含むアプリの更新の後 | owner | 開発用の Windows で、[initial-load-runbook.md](../initial-load-runbook.md#復元の通しの演習) の「復元の通しの演習」の手順で行う | 戻った後の画面で、商品の数が、戻す前に控えた数と合う |
-| 本番の復元（PC を失ったとき） | — | owner | 新しい PC にアプリを入れて起動し、USB メモリを差す → バックアップの画面で、USB メモリのいちばん新しい物を選んで戻す（[51](51-ui-restore.md)）→「現在の保存先」が新しい PC の中の folder かを見て、古い PC の path（戻した DB の `backup_path`）なら「保存先を選ぶ」で選び直す →「新しいバックアップ」が「とりました」になるのを待つ（MNT-01-D17。先に媒体を登録すると、空の DB の控えが最新として写る）→「この USB メモリを控えの保存先にする」で媒体を登録し直す（目印の `medium_id` と札の名前を引き継ぐ）。残っている控えはすべて登録し直してから、新しい USB メモリを用意する（先に新しい媒体を用意すると、後で登録し直す控えと札が重なる） | 戻った後、ホームの「PC の外の控え」の知らせが消える（次の確認で写る）。バックアップの画面で「もっと前に戻す」を押し、「USBメモリ」とだけ書いてある行のうち、いちばん新しい行を押すと、「この時点に戻す」が出て（押さない）、商品の数と最後の記録が、その行の日の店の記録と合う。このパソコンにも在る行は、パソコンの物から確かめるので、USB メモリの中身を確かめたことにならない（上の短い確かめと同じ）。「USBメモリ」とだけ書いてある行が無ければ、この確かめは次の短い確かめの回に回す。登録し直した後に写った 1 本を USB メモリの側で確かめる操作は、まだ無い（[backlog](../backlog.md#offsite-screen)） |
+| 本番の復元（PC を失ったとき） | — | owner | 新しい PC にアプリを入れて起動し、USB メモリを差す → バックアップの画面で、USB メモリのいちばん新しい物を選んで戻す（[51](51-ui-restore.md)）→「新しいバックアップ」が「とりました」になるのを待つ（MNT-01-D17。先に媒体を登録すると、空の DB の控えが最新として写る）→「この USB メモリを控えの保存先にする」で媒体を登録し直す（目印の `medium_id` と札の名前を引き継ぐ）。残っている控えはすべて登録し直してから、新しい USB メモリを用意する（先に新しい媒体を用意すると、後で登録し直す控えと札が重なる） | 戻った後、ホームの「PC の外の控え」の知らせが消える（次の確認で写る）。バックアップの画面で「もっと前に戻す」を押し、「USBメモリ」とだけ書いてある行のうち、いちばん新しい行を押すと、「この時点に戻す」が出て（押さない）、商品の数と最後の記録が、その行の日の店の記録と合う。このパソコンにも在る行は、パソコンの物から確かめるので、USB メモリの中身を確かめたことにならない（上の短い確かめと同じ）。「USBメモリ」とだけ書いてある行が無ければ、この確かめは次の短い確かめの回に回す。登録し直した後に写った 1 本を USB メモリの側で確かめる操作は、まだ無い（[backlog](../backlog.md#offsite-screen)） |
 
+- **USB メモリの画面が入るまでは、PC の外の物に Google ドライブを使う**（owner の決定、repo 外の回答台帳 TD-1575・TD-1976 の 13）。店の PC の保存先の folder（バックアップの画面に出る）を、ドライブと同期しておく。上の表と手順書の、USB メモリに写す・USB メモリから選ぶ所は、次の形で行う。この道は、まだ誰も試していない。店へ入れる前に、[関門 3](../Plans.md#導入の前の関門)で通す
+  - 写ったかは、ブラウザーで開いたドライブで見る。保存先の folder は同期の元なので、エクスプローラーで見ると、送れていなくても file が在る
+  - 戻すときは、ドライブから取り出した file を、名を変えずに、戻す PC の保存先の folder に置いてから、「バックアップ」を開き直す。新しい PC は商品が 0 件なので、初めから一覧の全部が出る（51 の UI-RST-D1）。「このパソコン」の行から、名の日付と時刻で選ぶ。「USBメモリを差してください。」と出ても、差さなくてよい
+  - 媒体を登録し直す所の代わりに、戻した PC の保存先の folder をドライブと同期する。「新しいバックアップ」が「とりました」になったら、ブラウザーでドライブを開いたままにして、「今すぐバックアップ」を押す。開いた時に無かった file がドライブに増えれば合格で、増えるまで店の入力を再開しない。入れ替えをやめて古い PC へ戻るときも、古い PC の同期を元に戻してから、同じように見る
+  - 短い確かめの代わりに、使い始めた後は、owner が月に 1 回、ドライブを開いて、いちばん新しい物の日付を見る。前の営業日より古ければ、バックアップの画面で、パソコンの中のいちばん新しい物を見る。それも前の営業日より古ければ、バックアップがとれていない。前の営業日以降の物が在れば、同期が止まっている。アプリは、同期が止まったことに気づけない
 - 店の PC で通しの演習（実際の復元）をしない（演習の data と PC は TD-842、D-162）: 復元は店の今のデータを控えの時点へ戻す破壊的な操作（D-032）で、演習のために店の記録を巻き戻さない
 - 開発用の Windows に店のデータを置く間の扱い（消す時期）は owner の判断。repo に実データ・backup file を置かない（AGENTS.md の Safety）

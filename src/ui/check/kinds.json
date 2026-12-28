@@ -116,7 +116,8 @@
       "#wkind",
       "#wspan",
       "#cyear",
-      "#cmonth"
+      "#cmonth",
+      "#utime"
     ]
   },
   "ボタン": {
@@ -166,7 +167,6 @@
       "#tpane [data-act=inyear]",
       "#rpane [data-act=rhouse]",
       "#vpane [data-act=vset]",
-      "#vpane [data-act=vrename]",
       "#vpane [data-act=vjoin]",
       "#vpane [data-act=vsave]",
       "#cpane [data-act=cset]",
@@ -205,6 +205,7 @@
       "#pane [data-act=unrecv]"
     ],
     "表と欄を直す": [
+      "#vpane [data-act=vreset]",
       "[data-step]",
       ".clr",
       "#klist [data-del]",
@@ -243,18 +244,19 @@
       "#kdone [data-act=kagain]",
       "#kdone [data-go=goods]",
       "#lpane [data-act=lnext]",
-      "nav [data-go=home]",
-      "nav [data-go=boxes]",
-      "nav [data-go=goods]",
-      "nav [data-go=reprice]",
-      "nav [data-go=sales]",
-      "nav [data-go=take]",
-      "nav [data-go=hist]",
-      "nav [data-go=vendor]",
-      "nav [data-go=backup]",
-      "nav [data-go=config]",
-      "nav [data-go=goods][data-add]",
-      "nav [data-go=config][data-c=size]",
+      "#menu [data-go=home]",
+      "#menu [data-go=boxes]",
+      "#menu [data-go=goods]",
+      "#menu [data-go=reprice]",
+      "#menu [data-go=sales]",
+      "#menu [data-go=take]",
+      "#menu [data-go=hist]",
+      "#menu [data-go=vendor]",
+      "#menu [data-go=backup]",
+      "#menu [data-go=config]",
+      "#menu [data-go=goods][data-add]",
+      "#menu [data-go=config][data-c=size]",
+      "#menub",
       "#trail [data-crumb]",
       "#todo [data-go=box]",
       "#todo [data-go=sales]",
@@ -287,6 +289,7 @@
       "#sgoods",
       "#sprev",
       "#snext",
+      "#stoday",
       "#sgo",
       "#sback",
       "#pprev",
@@ -334,6 +337,7 @@
       "#gpane [data-act=edit]",
       "#gpane [data-act=lowedit]",
       "#gpane [data-act=noteedit]",
+      "#gpane [data-act=unhide]",
       "#gpane [data-act=mate]",
       "#pane [data-act=slipedit]",
       "#pane [data-act=costedit]",
@@ -350,7 +354,7 @@
       "#ipane [data-act=inext]",
       "#tpane [data-act=tpaper]",
       "#vpane [data-act=vmerge]",
-      "#vpane [data-act=vadd]",
+      "#vadd",
       "#vpane [data-act=vto]",
       "#clist [data-c=size]",
       "#clist [data-c=low]",
@@ -404,7 +408,10 @@
     ]
   },
   "覚える物": {
+    "この PC に残る": ["fit want"],
     "アプリを閉じるまで残る": [
+      "fit menu",
+      "fit grip",
       "S.started",
       "S.pick",
       "S.tpick",
@@ -430,6 +437,7 @@
       "Frame routes"
     ],
     "打ちかけ。済むか消すまで残る": [
+      "vendor half",
       "S.rnone",
       "S.kfrom",
       "bulk rows",

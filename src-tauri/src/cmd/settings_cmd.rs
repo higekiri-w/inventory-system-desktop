@@ -48,12 +48,6 @@ pub struct PrepareOffsiteMediumRequest {
     pub selected_path: String,
 }
 
-/// §43.8.8
-#[derive(Debug, serde::Deserialize, specta::Type)]
-pub struct BackupDirChoiceRequest {
-    pub selected_path: String,
-}
-
 // ---------------------------------------------------------------------------
 // ヘルパー
 // ---------------------------------------------------------------------------
@@ -82,10 +76,10 @@ fn validation(message: &str) -> CmdError {
     }
 }
 
-/// 保存先が原因でない自動の控えの失敗の固定の文（43 §43.7）
+/// 自動の控えの失敗の固定の文（43 §43.7）
 const AUTO_BACKUP_FAILED: &str = "自動のバックアップをとれませんでした";
 
-/// 保存先が原因でない、バックアップの失敗の固定の文（43 §43.6）
+/// バックアップの失敗の固定の文（43 §43.6）
 const BACKUP_FAILED: &str =
     "バックアップをとれませんでした。パソコンの空きが少ないと、とれないことがあります。";
 
@@ -93,25 +87,11 @@ const BACKUP_FAILED: &str =
 const UNREADABLE_BACKUP: &str =
     "このバックアップを読めませんでした。別のバックアップを選んでください。";
 
-/// 書く先の固定の失敗を 43 §43.6 の固定の文へ写す
-fn backup_dir_error(error: backup::BackupDirError) -> CmdError {
-    match error {
-        backup::BackupDirError::Unpinnable => validation(
-            "この保存先は PC の中の folder として確かめられません。PC の中の folder を選び直してください",
-        ),
-        backup::BackupDirError::RegisterSd { sd_folder } => validation(&format!(
-            "この保存先はレジの SD カードの上にあります（{} が見つかりました）。レジの SD の写しを PC に置いているなら、写しを drive の直下でなく folder の中へ移してください。そうでなければ「保存先を選ぶ」で PC の中の別の folder を選び直してください",
-            sd_folder.display()
-        )),
-    }
-}
-
-/// 書く先を確かめてから作る（43 §43.6 手順 3・4。MNT の中で同じ固定と判定をもう一度行う）
+/// バックアップを作り、失敗をふつうの文へ写す（43 §43.6 手順 3。§43.8.6 と共有）
 fn create_backup_at(
     conn: &DbConnection,
     backup_dir: &Path,
 ) -> Result<backup::BackupResult, CmdError> {
-    backup::pin_backup_dir(backup_dir).map_err(backup_dir_error)?;
     backup::create_backup(conn, backup_dir)
         .map_err(|error| CmdError::internal(BACKUP_FAILED, error))
 }
@@ -121,10 +101,6 @@ fn offsite_error(error: OffsiteError) -> CmdError {
     let internal = |message: &str| CmdError::internal(message, format!("{error:?}"));
     match &error {
         OffsiteError::NotRemovable => validation(NOT_REMOVABLE),
-        OffsiteError::RegisterSd { sd_folder } => validation(&format!(
-            "これはレジの SD カードです（{} が見つかりました）。控えは USB メモリに作ってください。USB メモリにレジの SD の写しを置いているなら、写しを drive の直下でなく folder の中へ移してください",
-            sd_folder.display()
-        )),
         OffsiteError::StorageFull => internal("USB メモリの空きが足りません"),
         OffsiteError::VerifyMismatch | OffsiteError::Io => {
             internal("PC の外の控えを写せませんでした")
@@ -158,8 +134,7 @@ fn offsite_error(error: OffsiteError) -> CmdError {
 }
 
 const NOT_REMOVABLE: &str = "USB メモリを選んでください（この場所は PC の外の控えに使えません）";
-const BACKUP_DIR_IS_MEDIUM_FOLDER: &str = "PC の中の保存先が、USB メモリの InventoryBackup フォルダと同じです。「保存先を選ぶ」で PC の中の別のフォルダを選び直してください";
-const EMPTY_BACKUP_DIR_CHOICE: &str = "保存先のフォルダを選んでください";
+const BACKUP_DIR_IS_MEDIUM_FOLDER: &str = "このパソコンのバックアップの保存先が、この USB メモリの中にあります。別の USB メモリを使ってください";
 
 fn app_data_dir<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) -> Result<PathBuf, CmdError> {
     app_handle
@@ -252,7 +227,7 @@ pub fn get_settings(state: State<AppState>) -> Result<Vec<AppSetting>, CmdError>
 }
 
 /// 設定値を更新する（§43.4）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn update_setting(
     state: State<AppState>,
@@ -413,15 +388,8 @@ fn run_auto_backup<R: tauri::Runtime>(
     // guard の内側で受ける。外で受けると Mutex が poison になり、DB を使う command が全部止まる
     catch_unwind(AssertUnwindSafe(|| {
         let backup_dir = dir.insert(get_backup_dir(&conn, app)?);
-        backup::check_auto_backup(&conn, backup_dir).map_err(|error| {
-            match backup::pin_backup_dir(backup_dir) {
-                Err(cause) => {
-                    tracing::warn!(error = %error, "自動の控えの保存先を確かめられません");
-                    backup_dir_error(cause)
-                }
-                Ok(_) => CmdError::internal(AUTO_BACKUP_FAILED, error),
-            }
-        })
+        backup::check_auto_backup(&conn, backup_dir)
+            .map_err(|error| CmdError::internal(AUTO_BACKUP_FAILED, error))
     }))
     .unwrap_or_else(|panic| {
         let detail = format!("自動の控えの途中で panic: {}", panic_text(&*panic));
@@ -442,7 +410,7 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
 ///
 /// `backup_path` 未設定時にアプリ既定フォルダ（`app_data/backups`）を利用者へ提示するための
 /// 読み取り専用コマンド。既存ヘルパ `get_backup_dir` を呼ぶだけの薄いラッパー。
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn get_effective_backup_dir(
     state: State<AppState>,
@@ -463,9 +431,13 @@ pub struct BackupScreenState {
     pub last_operation_at: Option<String>,
     /// 戻した後のバックアップの印（71 MNT-01-D17）
     pub restored_backup: Option<String>,
+    /// 毎日の自動バックアップをとるか。時計と同じ関数で読む
+    pub auto_backup: bool,
+    /// 毎日とる時刻（HH:MM）。空か、時計が読めなければ無い
+    pub backup_time: Option<String>,
 }
 
-/// 最後の記録の時刻と、戻した後のバックアップの印を返す（§43.8.0）
+/// 最後の記録の時刻、戻した後のバックアップの印、毎日の自動バックアップの決まりを返す（§43.8.0）
 #[tauri::command(async)]
 #[specta::specta]
 pub fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenState, CmdError> {
@@ -476,6 +448,10 @@ pub fn get_backup_screen_state(state: State<AppState>) -> Result<BackupScreenSta
     Ok(BackupScreenState {
         last_operation_at: backup::last_operation_at(&conn).map_err(db_err)?,
         restored_backup: backup::restored_backup(&conn).map_err(db_err)?,
+        auto_backup: backup::auto_backup_enabled(&conn).map_err(db_err)?,
+        backup_time: backup::auto_backup_time(&conn)
+            .map_err(db_err)?
+            .map(|time| time.format("%H:%M").to_string()),
     })
 }
 
@@ -530,7 +506,7 @@ pub fn inspect_backup(request: InspectBackupRequest) -> Result<backup::BackupIns
     })
 }
 
-// PC の外の控え（§43.8.2・§43.8.4・§43.8.6〜§43.8.8、71 §71.11）。
+// PC の外の控え（§43.8.2・§43.8.4・§43.8.6・§43.8.7、71 §71.11）。
 // どれも main thread の外で動かす（§43.8.2 の「実行の thread」）。MNT を呼ぶだけで規則を持たない
 
 /// USB メモリを PC の外の控えの保存先として用意する（§43.8.2）
@@ -605,16 +581,6 @@ fn reset_offsite_state_core<R: tauri::Runtime>(
 #[specta::specta]
 pub fn stop_offsite_backup(app_handle: tauri::AppHandle) -> Result<(), CmdError> {
     offsite::stop_offsite_backup(&app_data_dir(&app_handle)?).map_err(offsite_error)
-}
-
-/// 保存先に選ぼうとする folder を確かめる。DB を使わず、保存しない（§43.8.8）
-#[tauri::command(async)]
-#[specta::specta]
-pub fn check_backup_dir_choice(request: BackupDirChoiceRequest) -> Result<(), CmdError> {
-    if request.selected_path.is_empty() {
-        return Err(validation(EMPTY_BACKUP_DIR_CHOICE));
-    }
-    offsite::check_backup_dir_choice(Path::new(&request.selected_path)).map_err(offsite_error)
 }
 
 /// 最後に受けた復元の番号と、その結果。結果が無いのは、途中で落ちたとき
@@ -927,8 +893,8 @@ mod tests {
     }
 
     #[test]
-    fn test_create_backup_req901_d10_unpinnable_writes_nothing_and_names_cause() {
-        // REQ-901 / MNT-01-D10 / 43 §43.6: 固定できない保存先には書かず、手動の backup は原因を固定の文で名指す
+    fn test_create_backup_req901_d10_unpinnable_writes_nothing() {
+        // REQ-901 / MNT-01-D10 / 43 §43.6: 固定できない保存先には書かず・消さず、画面へは、ふつうの失敗の文を返す
         let dir = tempfile::tempdir().unwrap();
         let (_db_dir, conn) = setup_test_db();
         let backup_dir = dir.path().join("backups");
@@ -952,41 +918,32 @@ mod tests {
                 "pin_to_volume" => Err("injected unpinnable".to_string()),
                 _ => Ok(()),
             });
-            assert_eq!(
-                mnt_backup::pin_backup_dir(&backup_dir),
-                Err(mnt_backup::BackupDirError::Unpinnable)
+            let created = mnt_backup::create_backup(&conn, &backup_dir);
+            assert!(
+                matches!(&created, Err(DbError::QueryFailed(reason)) if reason.contains("injected unpinnable")),
+                "{created:?}"
             );
-            assert!(matches!(
-                mnt_backup::create_backup(&conn, &backup_dir),
-                Err(DbError::QueryFailed(_))
-            ));
-            assert!(mnt_backup::cleanup_old_backups(&backup_dir, 3).is_err());
+            let cleaned = mnt_backup::cleanup_old_backups(&backup_dir, 3);
+            assert!(
+                matches!(&cleaned, Err(reason) if reason.to_string().contains("injected unpinnable")),
+                "{cleaned:?}"
+            );
             assert_eq!(names(&backup_dir), before, "書かない・消さない");
 
-            let error = create_backup_at(&conn, &backup_dir).unwrap_err();
-            assert_eq!(error.kind, CmdErrorKind::Validation);
+            let (result, logs) =
+                crate::test_tracing::capture(|| create_backup_at(&conn, &backup_dir));
+            let error = result.unwrap_err();
+            assert_eq!(error.kind, CmdErrorKind::Internal);
             assert_eq!(
                 error.message,
-                "この保存先は PC の中の folder として確かめられません。PC の中の folder を選び直してください"
+                "バックアップをとれませんでした。パソコンの空きが少ないと、とれないことがあります。"
+            );
+            assert!(
+                logs.contains("injected unpinnable"),
+                "診断ログに理由が無い: {logs}"
             );
             assert_eq!(names(&backup_dir), before);
         }
-
-        // レジの SD の上: 見つけた folder の path と直し方を名指す
-        let sd_root = tempfile::tempdir().unwrap();
-        let [casio, model] = crate::io::REGISTER_SD_FOLDER;
-        let sd_folder = sd_root.path().join(casio).join(model);
-        std::fs::create_dir_all(&sd_folder).unwrap();
-        let error = create_backup_at(&conn, &sd_root.path().join("backups")).unwrap_err();
-        assert_eq!(error.kind, CmdErrorKind::Validation);
-        assert_eq!(
-            error.message,
-            format!(
-                "この保存先はレジの SD カードの上にあります（{} が見つかりました）。レジの SD の写しを PC に置いているなら、写しを drive の直下でなく folder の中へ移してください。そうでなければ「保存先を選ぶ」で PC の中の別の folder を選び直してください",
-                sd_folder.display()
-            )
-        );
-        assert!(!sd_root.path().join("backups").exists());
 
         // 書ける保存先は今までどおり作る
         let ok_dir = tempfile::tempdir().unwrap();
@@ -1074,12 +1031,13 @@ mod tests {
             "list_backups",
             "list_medium_backups",
             "get_backup_screen_state",
+            "get_effective_backup_dir",
+            "update_setting",
             "inspect_backup",
             "prepare_offsite_medium",
             "get_offsite_backup_status",
             "reset_offsite_state",
             "stop_offsite_backup",
-            "check_backup_dir_choice",
         ];
         for name in names {
             let command = file
@@ -1100,6 +1058,43 @@ mod tests {
                 "{name} は #[tauri::command(async)] でない"
             );
         }
+    }
+
+    #[test]
+    fn test_backup_screen_state_req901_time_is_what_the_timer_reads() {
+        // REQ-901 / 43 §43.8.0: 毎日とるかと、とる時刻は、時計が読むとおりに返す
+        let (_dir, conn) = setup_test_db();
+        let app = tauri::test::mock_builder()
+            .manage(app_state_for_test(conn))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let set = |key, value| {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().unwrap();
+            system_repo::upsert_setting(&conn, key, value).unwrap();
+        };
+        let screen = || get_backup_screen_state(app.state()).unwrap();
+        for (saved, shown) in [
+            ("16:00", Some("16:00")),
+            ("9:00", Some("09:00")),
+            ("", None),
+            ("24:60", None),
+            ("1600", None),
+        ] {
+            set("backup_time", saved);
+            assert_eq!(screen().backup_time.as_deref(), shown, "{saved:?}");
+        }
+        assert!(screen().auto_backup);
+        set("backup_enabled", "0");
+        assert!(!screen().auto_backup);
+        let state = app.state::<AppState>();
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM app_settings WHERE key = 'backup_enabled'", [])
+            .unwrap();
+        assert!(!screen().auto_backup);
     }
 
     /// app data を一時 directory にした mock app と、その app data・既定の backup_dir
@@ -1132,19 +1127,14 @@ mod tests {
 
     #[test]
     fn test_offsite_cmd_req901_maps_errors_to_fixed_kinds() {
-        // REQ-901 / 43 §43.8.2〜§43.8.8 のエラーの写像: message の文字列に依らず固定の kind と文
-        let sd_folder = PathBuf::from("E:\\CASIO\\SR500_550_4000");
+        // REQ-901 / 43 §43.8.2〜§43.8.7 のエラーの写像: message の文字列に依らず固定の kind と文
         let validation_cases = [
             (OffsiteError::NotRemovable, "USB メモリを選んでください（この場所は PC の外の控えに使えません）".to_string()),
-            (
-                OffsiteError::RegisterSd { sd_folder: sd_folder.clone() },
-                format!("これはレジの SD カードです（{} が見つかりました）。控えは USB メモリに作ってください。USB メモリにレジの SD の写しを置いているなら、写しを drive の直下でなく folder の中へ移してください", sd_folder.display()),
-            ),
             (OffsiteError::MarkerUnsupported, "この USB メモリは新しい版のアプリで用意されています。新しい版のアプリを入れてください".to_string()),
             (OffsiteError::Redirected, "この USB メモリの InventoryBackup フォルダは別の場所へのリンクのため使えません".to_string()),
             (OffsiteError::StateUnsupported, "PC の外の控えの記録は新しい版のアプリが書いたものです。新しい版のアプリを入れてください".to_string()),
             (OffsiteError::NoMediumAttached, "用意した USB メモリが差さっていません。USB メモリを差して「記録を作り直す」を押すか、使わないなら「PC の外の控えをやめる」を押してください".to_string()),
-            (OffsiteError::BackupDirIsMediumFolder, "PC の中の保存先が、USB メモリの InventoryBackup フォルダと同じです。「保存先を選ぶ」で PC の中の別のフォルダを選び直してください".to_string()),
+            (OffsiteError::BackupDirIsMediumFolder, "このパソコンのバックアップの保存先が、この USB メモリの中にあります。別の USB メモリを使ってください".to_string()),
         ];
         for (error, message) in validation_cases {
             let mapped = offsite_error(error.clone());
@@ -1177,11 +1167,6 @@ mod tests {
                 selected_path: String::new(),
             },
         )
-        .unwrap_err();
-        assert_eq!(error.kind, CmdErrorKind::Validation);
-        let error = check_backup_dir_choice(BackupDirChoiceRequest {
-            selected_path: String::new(),
-        })
         .unwrap_err();
         assert_eq!(error.kind, CmdErrorKind::Validation);
 
@@ -1231,30 +1216,21 @@ mod tests {
             other => panic!("Copied でない: {other:?}"),
         }
 
-        // 作成の失敗: 保存先の祖先にレジの SD の folder
+        // 作成の失敗: 保存先の名で file が在る
         std::fs::write(&state_file, b"{ broken again").unwrap();
-        let sd_base = data.path().join("sd");
-        let [casio, model] = crate::io::REGISTER_SD_FOLDER;
-        let sd_folder = sd_base.join(casio).join(model);
-        std::fs::create_dir_all(&sd_folder).unwrap();
+        let not_a_folder = data.path().join("not-a-folder");
+        std::fs::write(&not_a_folder, b"synthetic").unwrap();
         {
             let state = app.state::<AppState>();
             let conn = state.db.lock().unwrap();
-            system_repo::upsert_setting(
-                &conn,
-                "backup_path",
-                &sd_base.join("backups").to_string_lossy(),
-            )
-            .unwrap();
+            system_repo::upsert_setting(&conn, "backup_path", &not_a_folder.to_string_lossy())
+                .unwrap();
         }
-        let error = reset_offsite_state_core(&app.state::<AppState>(), app.handle()).unwrap_err();
-        assert_eq!(error.kind, CmdErrorKind::Validation);
+        let result = reset_offsite_state_core(&app.state::<AppState>(), app.handle())
+            .map_err(|error| (error.kind, error.message));
         assert_eq!(
-            error.message,
-            format!(
-                "この保存先はレジの SD カードの上にあります（{} が見つかりました）。レジの SD の写しを PC に置いているなら、写しを drive の直下でなく folder の中へ移してください。そうでなければ「保存先を選ぶ」で PC の中の別の folder を選び直してください",
-                sd_folder.display()
-            )
+            result,
+            Err((CmdErrorKind::Internal, BACKUP_FAILED.to_string()))
         );
         assert_eq!(std::fs::read(&state_file).unwrap(), b"{ broken again");
     }
@@ -1510,7 +1486,7 @@ mod tests {
         PathBuf,
     );
 
-    /// 定時の控えだけを切った mock app（ほかの設定は初めの値のまま。残す日数は 3）
+    /// 定時の控えだけを切った mock app（ほかの設定は初めの値のまま）
     fn timer_app(conn: DbConnection) -> TimerApp {
         system_repo::upsert_setting(&conn, "backup_time", "").unwrap();
         tick_app(conn)
@@ -1953,7 +1929,7 @@ mod tests {
 
     #[test]
     fn test_create_backup_req901_other_failures_say_so_in_plain_words() {
-        // REQ-901 / 43 §43.6: 保存先が原因でない失敗（空きが無いなど）も、店の人が読める文にする
+        // REQ-901 / 43 §43.6: 空きが無いなどの失敗も、店の人が読める文にする
         let (dir, conn) = setup_test_db();
         let _hook = mnt_backup::set_step_hook(|step, _| match step {
             "vacuumed" => Err("database or disk is full".to_string()),
@@ -2003,13 +1979,17 @@ mod tests {
         let (_db, conn) = setup_test_db();
         let (_data, app, _app_data, _backup_dir) = timer_app(conn);
         let _hook = mnt_backup::set_step_hook(|step, _| match step {
-            "pin_to_volume" => Err("probe".to_string()),
+            "pin_to_volume" => Err("injected unpinnable".to_string()),
             _ => Ok(()),
         });
-        auto_backup_tick(app.handle());
+        let ((), logs) = crate::test_tracing::capture(|| auto_backup_tick(app.handle()));
         assert_eq!(
             failure(&app).unwrap().message,
-            "この保存先は PC の中の folder として確かめられません。PC の中の folder を選び直してください"
+            "自動のバックアップをとれませんでした"
+        );
+        assert!(
+            logs.contains("injected unpinnable"),
+            "診断ログに理由が無い: {logs}"
         );
     }
 
@@ -2021,12 +2001,6 @@ mod tests {
             ("控えの作業名の前", "pinned", 1, true),
             ("控えの作業名の後", "vacuumed", 1, true),
             ("控えの公開の後", "sync_parent", 1, true),
-            (
-                "PC の中の掃除の日数の読取り",
-                "backup_retention_days",
-                1,
-                true,
-            ),
             ("PC の中の掃除（組の lock の中）", "exempt", 1, true),
             ("結果の記録（失敗の置き場の lock の中）", "record", 1, false),
             ("USB メモリの lock の中", "medium:lock_acquired", 1, false),

@@ -1,9 +1,11 @@
 // アプリの画面を、下絵と同じ「1 つの HTML」にまとめる。検査 19 本はこの file をそのまま読む。
+// 書体は中に入れる（file を 1 つ渡すだけで、同じ字で開けるように）。9MB 増えるので、字を描かない検査は LINK=1 で外す（compare.ts）
 import fs from "node:fs";
 import path from "node:path";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
 import { sites } from "./code.ts";
+import { embed } from "./fonts.ts";
 
 const root = path.join(import.meta.dirname, "../../..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -27,12 +29,20 @@ const mark = {
       : undefined,
 };
 
+// Vite は、1 つにまとめるときに書体も中に入れる。入れずに番地のまま残す
+const link = {
+  name: "link",
+  enforce: "pre",
+  transform: (code, id) =>
+    id.endsWith("/next.css") ? code.replaceAll("url(fonts/", "url(data:fonts/") : undefined,
+};
+
 const [{ output }] = await build({
   configFile: false,
   root,
   logLevel: "error",
   mode: "production",
-  plugins: [process.env.MARK && mark, react()],
+  plugins: [process.env.MARK && mark, link, react()],
   resolve: {
     alias: [
       {
@@ -50,8 +60,10 @@ const [{ output }] = await build({
   },
 });
 const js = output.find((f) => f.type === "chunk").code.replaceAll("</script", "<\\/script");
-const css = output.find((f) => f.fileName.endsWith(".css")).source;
+const css = output
+  .find((f) => f.fileName.endsWith(".css"))
+  .source.replaceAll("url(data:fonts/", "url(fonts/");
 const page = html
   .replace("</head>", () => `<style>${css}</style></head>`)
   .replace(entry[0], () => `<script>${js}</script>`);
-fs.writeFileSync(process.argv[2], page);
+fs.writeFileSync(process.argv[2], process.env.LINK ? page : embed(page));

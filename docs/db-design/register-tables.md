@@ -1,6 +1,6 @@
 # テーブル定義（レジの会計と商品）
 
-> [D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯。26〜31）と L3a（商品を送る芯。32・33）。[起点の SQL](../function-design/22-mnt-migration.md) が空の表を作る。書く関数をまだどこからも呼ばないので、表は空のままで、`inventory_movements` にも触れない。
+> [D-194](../adr/2026-12-18-square-register.md) の L4a（会計の芯。26〜31）と L3a（商品を送る芯。32・33）。[起点の SQL](../function-design/22-mnt-migration.md) が空の表を作る。会計の表は L10 まで空のままで、商品の表に書く関数もまだどこからも呼ばない。どちらも `inventory_movements` に触れない。
 > **親文書**: [DB_DESIGN.md](../DB_DESIGN.md)
 > **処理**: [34](../function-design/34-biz-sales-service.md)
 
@@ -17,7 +17,7 @@
 | 求めた結果の写し | `sales`・`sale_lines`・`sale_moves`・`sale_payments` | 上の 2 つから、会計ごとに作り直す |
 
 - 日計・月計・部門別・支払別の表は置かない。読むたびに求める（SPEC-SQ-D4）。行ごとの「もう入れた額」も持たない。
-- どこまで読んだかと、読めなかった期間は、[app_settings](tracking-system-tables.md) の 1 つの key `register_last_read` に置く。中身は `[印, [[始まり, 終わり], …]]` の JSON で、始まりが分からなければ null。読んだ記録と同じ transaction で書くので、印だけが進むことは無い。設定の更新からは書けない（[38 §38.3](../function-design/38-biz-system-service.md)）。
+- 読み終えた印、読めなかった期間、最後に成功した読取りを始めた時の PC の時刻（`read_at`）は、[app_settings](tracking-system-tables.md) の 1 つの key `register_last_read` に置く。中身は `[印, [[始まり, 終わり], …], read_at]` の JSON で、始まりが分からなければ null。時刻は日本時間（[28](../function-design/28-io-square-sales.md) の SPEC-SQR-D6）。読んだ記録と同じ transaction で書くので、印だけが進むことは無い。設定の更新からは書けない（[38 §38.3](../function-design/38-biz-system-service.md)）。
 - 表・列・値の名前に、特定のレジの語を使わない（SPEC-SQ-D1）。状態は、レジの言葉をアプリの言葉に直して本文に持つ。
 - レジや接続先を見分ける列は置かない。1 つの DB は 1 つの店舗にだけつなぐ（SPEC-SQ-D10）ので、いつも同じ値になるからだ。つないだ店舗は app_settings の `register_link` に 1 つだけ持つ（[45](../function-design/45-cmd-register-link.md) の SPEC-LINK-D3）。
 - 6 つの表はどれも `STRICT` で作る。ふつうの表では、主キーの列に NULL が入り、整数の列に 0.5 が入るからだ。NULL を含みうる列を比べる CHECK は、`=` でなく `IS` で書く。`=` だと、NULL との比較が NULL になって通ってしまう。
@@ -186,7 +186,7 @@ L4a では在庫の計算がこの表を読まない。`inventory_movements` に
 | external_id | TEXT | PK | レジの、色ごとの番号。会計の行が指す番号と同じ |
 | product_code | TEXT | NULLABLE, FK → products.product_code | 結んだ店の商品。NULL なら、まだ結んでいない |
 | mark | TEXT | NULLABLE | アプリが新しく作ったときに付けた印（`product_code`） |
-| seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`） |
+| seen | TEXT | NOT NULL | レジで最後に見た値（JSON、37 の `ItemValues`）。中の `sku` と `jan` は、店内コードを付けるときにも読む（[30](../function-design/30-biz-product-service.md) §4.3） |
 | base | TEXT | NOT NULL, DEFAULT '{}' | 前に両方が同じだった値。項目ごとの JSON で、無い項目は、一致した値が無い。`null` は「空で一致した」なので、無いことと分けて読む |
 | candidates | TEXT | NOT NULL, DEFAULT '[]' | 同じ物かもしれない店の商品（JSON、`product_code` の一覧）。足すだけで、値を直しても消さない。使うのは、`product_code` が NULL で、`register_only` と `gone` が 0 の間だけ（37 の SPEC-RITEM-D4） |
 | register_only | INTEGER | NOT NULL, DEFAULT 0, CHECK(0 か 1) | 店が「レジだけに置く」と決めるか、商品から外せば 1。商品に結ぶと 0 に戻る。`product_code` があれば 0（CHECK） |

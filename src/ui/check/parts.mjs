@@ -1,5 +1,5 @@
 // 欄・選ぶ欄・ボタンを動かした画面から、覚える物（画面の file のいちばん外の変数と、state.ts の項目）を code から取り出し、
-// kinds.json と照らす。足し忘れ・消し忘れがあれば落ちる。使い方: MARK=1 で build.mjs を流し、node parts.mjs <その出力.html>
+// kinds.json と照らす。足し忘れ・消し忘れがあれば落ちる。使い方: MARK=1 LINK=1 で build.mjs を流し、node parts.mjs <その出力.html>
 import fs from "node:fs";
 import path from "node:path";
 import { Window } from "happy-dom";
@@ -34,6 +34,9 @@ async function open(scene) {
   return w;
 }
 const seen = new Set();
+/** 新しい物を作り始めるボタン */
+const ADD =
+  /^#(bnewbox|bnew|more|vadd|ksame|kmore)$|\[data-act=(toreg|rnew|rnext|ragain|cadd)\]$|\[data-(new|treg)\]$/;
 const valueOf = (e) => kinds.欄[kindOf.get(`欄 ${nameOf(e)}`)]?.入れる;
 const visit = ({ document: d }, at) => {
   for (const e of d.querySelectorAll("[data-go]"))
@@ -55,6 +58,15 @@ const visit = ({ document: d }, at) => {
     if (!shown(e)) continue;
     seen.add(e.dataset.src);
     const name = nameOf(e);
+    // 押す字の決まり（D-220）。消す・やめるは .drop だけ、足すは青い塗りだけ
+    const word = e.tagName === "BUTTON" ? e.textContent.trim() : "";
+    const quits =
+      /(やめる|消す|取り消す|外す|空にする|保存しない|保存しないで移る|残さずに戻す)$/.test(word);
+    if (quits !== e.matches(".drop"))
+      bad.add(`${name}「${word}」は、.drop を${quits ? "付ける" : "外す"}`);
+    if (ADD.test(name) !== /^＋ ./.test(word))
+      bad.add(`${name}「${word}」は、「＋ 」を${ADD.test(name) ? "付ける" : "外すか、ADD に足す"}`);
+    if (ADD.test(name) && !e.matches(".go, .main")) bad.add(`${name}「${word}」は、青い塗りにする`);
     const label = e.getAttribute("aria-label") ?? e.closest("label")?.textContent ?? "";
     note(
       `${GROUP[e.tagName]} ${name}`,

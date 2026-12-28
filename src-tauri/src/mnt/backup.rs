@@ -7,7 +7,6 @@
 use super::restore::{RestoreFileOps, StdRestoreFileOps};
 use crate::db::system_repo::RESTORED_BACKUP_KEY;
 use crate::db::{self, DbConnection, DbError, NewOperationLog};
-use crate::io::REGISTER_SD_FOLDER;
 use std::path::{Path, PathBuf};
 
 pub(crate) use crate::db::open_existing_database;
@@ -155,8 +154,8 @@ const BACKUP_PREFIX: &str = "inventory_backup_";
 const BACKUP_EXT: &str = ".db";
 /// 作業名の接尾辞（MNT-01-D7。`.db` で終わらないので正式名の規約に掛からない）
 pub(super) const PARTIAL_SUFFIX: &str = ".partial";
-/// デフォルトのバックアップ保持日数（設定行が存在しない場合）
-const DEFAULT_RETENTION_DAYS: u32 = 3;
+/// パソコンの中のバックアップを残す日数（MNT-01-D3）
+const RETENTION_DAYS: u32 = 30;
 
 // ---------------------------------------------------------------------------
 // 型定義
@@ -199,35 +198,6 @@ pub struct BackupInspection {
     pub product_count: Option<i64>,
     /// 同上。最後の記録の時刻（`last_operation_at`）
     pub last_operation_at: Option<String>,
-}
-
-/// 書く先を固定した path（71 §71.4 の「書く先の固定」。wire に出さない）
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PinnedPath {
-    /// 正規化した元の path
-    pub normalized: PathBuf,
-    /// 判定した volume に固定した実体の path（書く・消すのはこちら）
-    pub actual: PathBuf,
-}
-
-/// backup の保存先に書けない理由（71 §71.4、43 §43.6）
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BackupDirError {
-    /// 実体の path を得られない（Mount Manager の外の drive・network 等）
-    Unpinnable,
-    /// 保存先かその祖先の直下にレジの SD の folder がある
-    RegisterSd { sd_folder: PathBuf },
-}
-
-impl std::fmt::Display for BackupDirError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unpinnable => write!(formatter, "保存先を固定できません"),
-            Self::RegisterSd { sd_folder } => {
-                write!(formatter, "レジの SD の上です ({})", sd_folder.display())
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -406,14 +376,6 @@ fn final_path(existing: &Path) -> std::io::Result<PathBuf> {
     result
 }
 
-/// `path` かその祖先の直下にある `CASIO\SR500…`（`REGISTER_SD_FOLDER`）の directory
-fn register_sd_folder_above(path: &Path) -> Option<PathBuf> {
-    let [casio, model] = REGISTER_SD_FOLDER;
-    path.ancestors()
-        .map(|ancestor| ancestor.join(casio).join(model))
-        .find(|candidate| candidate.is_dir())
-}
-
 /// 前回の中断の残りの作業名を消す（§71.4 手順 3。規約に合う名前の `.partial` だけ、失敗は warn）
 fn remove_stale_partials(ops: &dyn RestoreFileOps, dir: &Path) {
     let entries = match std::fs::read_dir(dir) {
@@ -473,10 +435,10 @@ fn sqlite_uri_path(path: &str) -> String {
 // 公開関数
 // ---------------------------------------------------------------------------
 
-/// 書く先を正規化し、判定した volume に固定する（71 §71.4 の「書く先の固定」）
+/// 書く先を正規化し、確かめた volume に固定する（71 §71.4 の「書く先の固定」）
 ///
-/// 既に在る最も近い祖先の実体の path に、まだ無い末尾の component を付けて `actual` にする。
-pub fn pin_to_volume(dir: &Path) -> std::io::Result<PinnedPath> {
+/// 既に在る最も近い祖先の実体の path に、まだ無い末尾の component を付けて返す。
+pub fn pin_to_volume(dir: &Path) -> std::io::Result<PathBuf> {
     #[cfg(test)]
     run_step_hook("pin_to_volume", dir).map_err(std::io::Error::other)?;
     let normalized = normalize_path(dir)?;
@@ -495,28 +457,11 @@ pub fn pin_to_volume(dir: &Path) -> std::io::Result<PinnedPath> {
         .map_err(std::io::Error::other)?
         .to_path_buf();
     let actual = final_path(existing)?;
-    let actual = if rest.as_os_str().is_empty() {
+    Ok(if rest.as_os_str().is_empty() {
         actual
     } else {
         actual.join(rest)
-    };
-    Ok(PinnedPath { normalized, actual })
-}
-
-/// backup の保存先を固定し、レジの SD の上でないことを確かめる（MNT-01-D10）
-///
-/// 正規化した元の path と実体の path の両方の祖先で判定する。
-pub fn pin_backup_dir(backup_dir: &Path) -> Result<PinnedPath, BackupDirError> {
-    let pinned = pin_to_volume(backup_dir).map_err(|error| {
-        tracing::warn!(path = %backup_dir.display(), error = %error, "バックアップの保存先を固定できません");
-        BackupDirError::Unpinnable
-    })?;
-    for base in [&pinned.normalized, &pinned.actual] {
-        if let Some(sd_folder) = register_sd_folder_above(base) {
-            return Err(BackupDirError::RegisterSd { sd_folder });
-        }
-    }
-    Ok(pinned)
+    })
 }
 
 /// 控えを変えずに開き、版・`quick_check`・中身を返す（71 §71.12、MNT-01-D9）
@@ -639,7 +584,7 @@ pub(crate) fn default_backup_dir(app_data: &Path) -> PathBuf {
 /// 71-mnt-backup.md §71.4
 ///
 /// 作業名へ `VACUUM INTO` し、共有の検査に通してから上書きしない公開で正式名にする（MNT-01-D7）。
-/// 書く先は判定した volume に固定する（MNT-01-D10）。
+/// 書く先は確かめた volume に固定する（MNT-01-D10）。
 pub fn create_backup(conn: &DbConnection, backup_dir: &Path) -> Result<BackupResult, DbError> {
     create_backup_with(
         conn,
@@ -655,15 +600,34 @@ fn create_backup_with(
     ops: &dyn RestoreFileOps,
     now: chrono::NaiveDateTime,
 ) -> Result<BackupResult, DbError> {
-    // 0. 書く先を固定して確かめる。以後は実体の path で行う
-    let pinned = pin_backup_dir(backup_dir)
-        .map_err(|e| DbError::QueryFailed(format!("バックアップの保存先に書けません: {e}")))?;
-    #[cfg(test)]
-    run_step_hook("pinned", &pinned.actual).map_err(DbError::QueryFailed)?;
-    let dir = pinned.actual;
+    let pinned = pin_for_create(backup_dir)?;
+    let (file_name, size_bytes) = create_in_pinned(conn, &pinned, ops, now)?;
+    // 7. 返す path は今までどおり {backup_dir}/{ファイル名}
+    Ok(BackupResult {
+        file_path: backup_dir.join(&file_name).to_string_lossy().to_string(),
+        file_name,
+        size_bytes,
+    })
+}
 
+/// 0. 書く先を固定して確かめる。以後は実体の path で行う
+fn pin_for_create(backup_dir: &Path) -> Result<PathBuf, DbError> {
+    let pinned = pin_to_volume(backup_dir)
+        .map_err(|e| DbError::QueryFailed(format!("バックアップの保存先を固定できません: {e}")))?;
+    #[cfg(test)]
+    run_step_hook("pinned", &pinned).map_err(DbError::QueryFailed)?;
+    Ok(pinned)
+}
+
+/// §71.4 の手順 1〜6。`pinned` は固定ずみの path だけ（ここでは固定しない）。ファイル名とサイズを返す
+fn create_in_pinned(
+    conn: &DbConnection,
+    pinned: &Path,
+    ops: &dyn RestoreFileOps,
+    now: chrono::NaiveDateTime,
+) -> Result<(String, u64), DbError> {
     // 1. ディレクトリ作成
-    std::fs::create_dir_all(&dir).map_err(|e| {
+    std::fs::create_dir_all(pinned).map_err(|e| {
         DbError::QueryFailed(format!("バックアップディレクトリの作成に失敗: {}", e))
     })?;
 
@@ -674,11 +638,11 @@ fn create_backup_with(
         now.format("%Y%m%d_%H%M%S"),
         BACKUP_EXT
     );
-    let published = dir.join(&file_name);
-    let partial = dir.join(partial_name(&file_name));
+    let published = pinned.join(&file_name);
+    let partial = pinned.join(partial_name(&file_name));
 
     // 3. 前回の残りの作業名を消す
-    remove_stale_partials(ops, &dir);
+    remove_stale_partials(ops, pinned);
 
     // 4. 作業名へ VACUUM INTO（シングルクォートをエスケープ）
     let escaped_path = partial.to_string_lossy().replace('\'', "''");
@@ -754,12 +718,7 @@ fn create_backup_with(
         tracing::warn!(error = %e, "バックアップ操作ログの記録に失敗");
     }
 
-    // 7. 返す path は今までどおり {backup_dir}/{ファイル名}
-    Ok(BackupResult {
-        file_path: backup_dir.join(&file_name).to_string_lossy().to_string(),
-        file_name,
-        size_bytes,
-    })
+    Ok((file_name, size_bytes))
 }
 
 static CLEANUP_EXEMPT: std::sync::Mutex<std::collections::BTreeSet<String>> =
@@ -787,13 +746,22 @@ pub(crate) fn exempt_from_cleanup(backup_path: &Path) {
 /// 保持日数を超えた古いバックアップファイルを削除する
 ///
 /// 71-mnt-backup.md §71.5
+#[cfg_attr(not(test), expect(dead_code))] // 自動の 1 回は、固定ずみの path で cleanup_pinned を直に呼ぶ
 pub fn cleanup_old_backups(backup_dir: &Path, retention_days: u32) -> Result<u32, std::io::Error> {
     // 0. 固定して確かめる（MNT-01-D10）。以後の一覧と削除は実体の path で行う
-    let pinned = pin_backup_dir(backup_dir)
-        .map_err(|e| std::io::Error::other(format!("バックアップの保存先で削除しません: {e}")))?;
+    let pinned = pin_to_volume(backup_dir).map_err(|e| {
+        std::io::Error::other(format!(
+            "バックアップの保存先を固定できず、削除しません: {e}"
+        ))
+    })?;
     #[cfg(test)]
-    run_step_hook("pinned", &pinned.actual).map_err(std::io::Error::other)?;
-    let entries = match std::fs::read_dir(&pinned.actual) {
+    run_step_hook("pinned", &pinned).map_err(std::io::Error::other)?;
+    cleanup_pinned(&pinned, retention_days)
+}
+
+/// §71.5 の手順 1〜3。`pinned` は固定ずみの path だけ（ここでは固定しない）
+fn cleanup_pinned(pinned: &Path, retention_days: u32) -> Result<u32, std::io::Error> {
+    let entries = match std::fs::read_dir(pinned) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
@@ -864,6 +832,28 @@ pub fn list_backups(backup_dir: &Path) -> Result<Vec<BackupInfo>, std::io::Error
     Ok(backups)
 }
 
+/// 毎日の自動バックアップをとるか（§71.8 手順 1）。時計と画面が同じ答えを使う
+pub(crate) fn auto_backup_enabled(conn: &DbConnection) -> Result<bool, DbError> {
+    let enabled = db::system_repo::get_setting(conn, "backup_enabled")?;
+    Ok(enabled.as_deref() == Some("1"))
+}
+
+/// 毎日とる時刻。空か、読めなければ無い（§71.8 手順 5）。時計と画面が同じ答えを使う
+pub(crate) fn auto_backup_time(conn: &DbConnection) -> Result<Option<chrono::NaiveTime>, DbError> {
+    let backup_time = match db::system_repo::get_setting(conn, "backup_time")? {
+        Some(t) if !t.is_empty() => t,
+        _ => return Ok(None),
+    };
+    let parsed = chrono::NaiveTime::parse_from_str(&backup_time, "%H:%M");
+    if parsed.is_err() {
+        tracing::warn!(
+            backup_time = %backup_time,
+            "backup_timeのパースに失敗（定時バックアップをスキップ）"
+        );
+    }
+    Ok(parsed.ok())
+}
+
 /// 自動バックアップの条件を判定し、必要なら実行する
 ///
 /// 71-mnt-backup.md §71.8
@@ -880,8 +870,7 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
     }
 
     // 1. backup_enabled チェック
-    let enabled = db::system_repo::get_setting(conn, "backup_enabled")?;
-    if enabled.as_deref() != Some("1") {
+    if !auto_backup_enabled(conn)? {
         return Ok(false);
     }
 
@@ -908,27 +897,13 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
 
     // 4. 今日のバックアップが無い → 即実行
     if today_files.is_empty() {
-        create_backup(conn, backup_dir)?;
-        run_cleanup(conn, backup_dir);
+        create_and_clean_up(conn, backup_dir)?;
         return Ok(true);
     }
 
-    // 5. backup_time チェック
-    let backup_time = match db::system_repo::get_setting(conn, "backup_time")? {
-        Some(t) if !t.is_empty() => t,
-        _ => return Ok(false),
-    };
-
-    // 6. HH:MM パース
-    let target_time = match chrono::NaiveTime::parse_from_str(&backup_time, "%H:%M") {
-        Ok(t) => t,
-        Err(_) => {
-            tracing::warn!(
-                backup_time = %backup_time,
-                "backup_timeのパースに失敗（定時バックアップをスキップ）"
-            );
-            return Ok(false);
-        }
+    // 5・6. backup_time チェックと HH:MM パース
+    let Some(target_time) = auto_backup_time(conn)? else {
+        return Ok(false);
     };
 
     // 7. 現在時刻がbackup_time より前 → スキップ
@@ -951,8 +926,7 @@ pub fn check_auto_backup(conn: &DbConnection, backup_dir: &Path) -> Result<bool,
     }
 
     // 9. backup_time以降のバックアップなし → 実行
-    create_backup(conn, backup_dir)?;
-    run_cleanup(conn, backup_dir);
+    create_and_clean_up(conn, backup_dir)?;
     Ok(true)
 }
 
@@ -985,33 +959,20 @@ where
     Ok(names)
 }
 
-/// cleanup_old_backups を設定値で実行するヘルパー（エラーはwarnのみ）
-fn run_cleanup(conn: &DbConnection, backup_dir: &Path) {
-    let retention_days = match get_backup_setting(conn, "backup_retention_days") {
-        Ok(Some(value)) => match value.parse::<u32>() {
-            Ok(days) => days,
-            Err(e) => {
-                tracing::warn!(
-                    backup_retention_days = %value,
-                    error = %e,
-                    "backup_retention_daysのparseに失敗（cleanupをスキップ）"
-                );
-                return;
-            }
-        },
-        Ok(None) => DEFAULT_RETENTION_DAYS,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "backup_retention_daysの読取に失敗（cleanupをスキップ）"
-            );
-            return;
-        }
-    };
-
-    if let Err(e) = cleanup_old_backups(backup_dir, retention_days) {
+/// 1 本とり、とれた後にだけ、残す日数を過ぎた物を消す（掃除のエラーは warn のみ）。
+/// 間に保存先の先が替わっても書いた側だけを掃除するよう、固定は 1 度だけで、その path のまま両方を行う（MNT-01-D10）
+fn create_and_clean_up(conn: &DbConnection, backup_dir: &Path) -> Result<(), DbError> {
+    let pinned = pin_for_create(backup_dir)?;
+    create_in_pinned(
+        conn,
+        &pinned,
+        &StdRestoreFileOps,
+        chrono::Local::now().naive_local(),
+    )?;
+    if let Err(e) = cleanup_pinned(&pinned, RETENTION_DAYS) {
         tracing::warn!(error = %e, "古いバックアップの削除に失敗");
     }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,76 +1079,36 @@ mod tests {
     }
 
     #[test]
-    fn test_run_cleanup_req901_d3_missing_setting_uses_default() {
-        // REQ-901 / MNT-01-D3 / Matrix D1
-        let (dir, conn) = setup_test_db();
-        conn.execute(
-            "DELETE FROM app_settings WHERE key = 'backup_retention_days'",
-            [],
-        )
-        .unwrap();
-        let backup_dir = dir.path().join("backups");
-        let expired = write_backup_days_old(&backup_dir, 4);
+    fn test_check_auto_backup_req901_d3_keeps_thirty_days() {
+        // REQ-901 / MNT-01-D3: 1 本とれたら、30 日前の物は残り、31 日前の物は消える。前の設定の行が在っても変わらない
+        for old_setting in [None, Some(""), Some("3"), Some("90"), Some("abc")] {
+            let (dir, conn) = setup_test_db();
+            if let Some(value) = old_setting {
+                db::system_repo::upsert_setting(&conn, "backup_retention_days", value).unwrap();
+            }
+            let backup_dir = dir.path().join("backups");
+            let kept = write_backup_days_old(&backup_dir, 30);
+            let expired = write_backup_days_old(&backup_dir, 31);
 
-        run_cleanup(&conn, &backup_dir);
+            // とれなかった回は、何も消さない
+            {
+                let _hook = set_step_hook(|step, _| match step {
+                    "vacuumed" => Err("probe".to_string()),
+                    _ => Ok(()),
+                });
+                assert!(check_auto_backup(&conn, &backup_dir).is_err());
+            }
+            assert!(expired.exists());
 
-        assert!(!expired.exists(), "未設定時は既定3日で削除するべき");
-    }
+            assert!(check_auto_backup(&conn, &backup_dir).unwrap());
 
-    #[test]
-    fn test_check_auto_backup_req901_d3_db_error_skips_cleanup_but_keeps_backup() {
-        // REQ-901 / MNT-01-D3 / Matrix D2
-        let (dir, conn) = setup_test_db();
-        db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
-        let backup_dir = dir.path().join("backups");
-        let expired = write_backup_days_old(&backup_dir, 4);
-        let _failure = fail_setting_read("backup_retention_days");
-
-        let (result, logs) = crate::test_tracing::capture(|| check_auto_backup(&conn, &backup_dir));
-
-        assert!(result.unwrap(), "cleanup失敗でもbackup作成は成功するべき");
-        assert!(
-            expired.exists(),
-            "保持日数を読めない場合は削除してはならない"
-        );
-        assert!(
-            list_backups(&backup_dir).unwrap().len() >= 2,
-            "既存syntheticファイルに加えて新規backupが作成されるべき"
-        );
-        assert!(
-            logs.contains("WARN") && logs.contains("cleanup"),
-            "logs={logs:?}"
-        );
-    }
-
-    #[test]
-    fn test_run_cleanup_req901_d3_parse_error_skips_cleanup() {
-        // REQ-901 / MNT-01-D3 / Matrix D3
-        let (dir, conn) = setup_test_db();
-        db::system_repo::upsert_setting(&conn, "backup_retention_days", "abc").unwrap();
-        let backup_dir = dir.path().join("backups");
-        let expired = write_backup_days_old(&backup_dir, 4);
-
-        let (_, logs) = crate::test_tracing::capture(|| run_cleanup(&conn, &backup_dir));
-
-        assert!(expired.exists(), "parse不能時は削除してはならない");
-        assert!(
-            logs.contains("WARN") && logs.contains("parse"),
-            "logs={logs:?}"
-        );
-    }
-
-    #[test]
-    fn test_run_cleanup_req901_d3_uses_valid_retention() {
-        // REQ-901 / MNT-01-D3 / Matrix D4
-        let (dir, conn) = setup_test_db();
-        db::system_repo::upsert_setting(&conn, "backup_retention_days", "90").unwrap();
-        let backup_dir = dir.path().join("backups");
-        let four_days_old = write_backup_days_old(&backup_dir, 4);
-
-        run_cleanup(&conn, &backup_dir);
-
-        assert!(four_days_old.exists(), "設定した90日基準を使うべき");
+            assert_eq!(
+                (kept.exists(), expired.exists()),
+                (true, false),
+                "前の設定: {old_setting:?}"
+            );
+            assert_eq!(list_backups(&backup_dir).unwrap().len(), 2);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1670,8 +1591,6 @@ mod tests {
         // backup_enabled を有効化
         db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
 
-        // 初期スキーマで backup_time='23:00' が設定されるため、明示的にクリア
-        // （23時以降にテスト実行すると定時バックアップ判定に入り失敗するため）
         db::system_repo::upsert_setting(&conn, "backup_time", "").unwrap();
 
         // 今日のダミーバックアップファイルを作成
@@ -1709,7 +1628,7 @@ mod tests {
         assert!(next().unwrap());
         assert_eq!(mark(), None);
 
-        let old = write_backup_days_old(&backup_dir, 10);
+        let old = write_backup_days_old(&backup_dir, 31);
         for enabled in ["0", "1"] {
             set("backup_enabled", enabled);
             set(RESTORED_BACKUP_KEY, "");
@@ -1737,48 +1656,43 @@ mod tests {
         assert!(old.exists(), "戻した後の 1 本をとる回は、掃除をしない");
     }
 
+    /// 0 時の前後の 3 分は待つ。今日の 000000 の物より後で、もう過ぎた時刻と、まだ来ない時刻の両方が要る
+    fn wait_out_midnight() {
+        while matches!(
+            chrono::Local::now().format("%H%M").to_string().as_str(),
+            "2358" | "2359" | "0000"
+        ) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
     #[test]
     fn test_check_auto_backup_req901_scheduled_time() {
-        // REQ-901: バックアップ
-        // Task: MNT-01
-        // MNT-01: backup_time到達で2回目のバックアップ実行
+        // REQ-901 / MNT-01-D3 / §71.8: 今日の 1 本が在れば、とる時刻の前は、とらず消さない。
+        // 過ぎれば 2 本目をとり、30 日前の物は残り、31 日前の物は消える
         let (dir, conn) = setup_test_db();
         let backup_dir = dir.path().join("backups");
-        std::fs::create_dir_all(&backup_dir).unwrap();
+        let set_time = |time| db::system_repo::upsert_setting(&conn, "backup_time", time).unwrap();
 
-        // backup_enabled を有効化
-        db::system_repo::upsert_setting(&conn, "backup_enabled", "1").unwrap();
+        wait_out_midnight();
+        let kept = write_backup_days_old(&backup_dir, 30);
+        let expired = write_backup_days_old(&backup_dir, 31);
+        let today = chrono::Local::now().format("%Y%m%d");
+        let early = backup_dir.join(format!("{BACKUP_PREFIX}{today}_000000{BACKUP_EXT}"));
+        std::fs::write(&early, "synthetic backup").unwrap();
 
-        // backup_time を 00:00 に設定（テスト実行時には必ず過ぎている）
-        db::system_repo::upsert_setting(&conn, "backup_time", "00:00").unwrap();
+        set_time("23:59");
+        let before = names_in(&backup_dir);
+        assert!(!check_auto_backup(&conn, &backup_dir).unwrap());
+        assert_eq!(names_in(&backup_dir), before);
 
-        // 今日の「早朝」バックアップ（00:00より前の00:00:00はありえないが、テスト用）
-        // backup_time(00:00) 以前のバックアップとして判定されるよう、
-        // check_auto_backup の「backup_time以降のバックアップがあるか」チェックを通過させる必要がある。
-        // ただし 00:00 の場合、000000 >= 000000 は true なので、
-        // backup_time を "00:01" にして 000000 < 000100 を成立させる。
-        db::system_repo::upsert_setting(&conn, "backup_time", "00:01").unwrap();
-
-        let today = chrono::Local::now().format("%Y%m%d").to_string();
-        let early_backup = backup_dir.join(format!(
-            "{}{}_{}{}",
-            BACKUP_PREFIX, today, "000000", BACKUP_EXT
-        ));
-        std::fs::write(&early_backup, "dummy").unwrap();
-
-        let result = check_auto_backup(&conn, &backup_dir).unwrap();
-        assert!(
-            result,
-            "backup_time以降のバックアップが無ければ実行されるべき"
+        set_time("00:01");
+        assert!(check_auto_backup(&conn, &backup_dir).unwrap());
+        assert_eq!(
+            (kept.exists(), expired.exists(), early.exists()),
+            (true, false, true)
         );
-
-        // 合計2ファイル（ダミー + 新規作成）
-        let list = list_backups(&backup_dir).unwrap();
-        assert!(
-            list.len() >= 2,
-            "ダミー + 新規のバックアップが存在するべき: 実際={}",
-            list.len()
-        );
+        assert_eq!(list_backups(&backup_dir).unwrap().len(), 3);
     }
 
     #[test]
@@ -1847,10 +1761,7 @@ mod tests {
         let (dir, conn) = setup_test_db();
         let backup_dir = dir.path().join("backups");
         let now = fixed_now("120000");
-        let published = pin_to_volume(&backup_dir)
-            .unwrap()
-            .actual
-            .join(name_at(now));
+        let published = pin_to_volume(&backup_dir).unwrap().join(name_at(now));
         let _failure = fail_metadata(&published);
         let result = create_backup_with(&conn, &backup_dir, &StdRestoreFileOps, now);
         assert!(matches!(result, Err(DbError::QueryFailed(message)) if message.contains("サイズ")));
@@ -1929,8 +1840,7 @@ mod tests {
     }
 
     fn make_register_sd(base: &Path) -> PathBuf {
-        let [casio, model] = REGISTER_SD_FOLDER;
-        let folder = base.join(casio).join(model);
+        let folder = base.join("CASIO").join("SR500_550_4000");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("synthetic.txt"), b"synthetic register file").unwrap();
         folder
@@ -2224,37 +2134,50 @@ mod tests {
     }
 
     #[test]
-    fn test_create_backup_req901_d10_refuses_register_sd_root() {
-        // REQ-901 / MNT-01-D10: 保存先の祖先にレジの SD の folder があれば書かない・消さない
+    fn test_create_backup_req901_d10_old_register_folder_changes_nothing() {
+        // REQ-901 / MNT-01-D3・D10: 保存先の祖先に旧レジの SD の写しが在っても、とれて、期限を過ぎた物だけが消える
         let dir = tempfile::tempdir().unwrap();
         let (_db_dir, conn) = setup_test_db();
-        make_register_sd(dir.path());
+        let old_register = make_register_sd(dir.path());
+        let before = snapshot(&old_register);
         let backup_dir = dir.path().join("backups");
-        let before = snapshot(dir.path());
+        let kept = write_backup_days_old(&backup_dir, 30);
+        let expired = write_backup_days_old(&backup_dir, 31);
 
         let created = create_backup(&conn, &backup_dir);
-        let cleaned = cleanup_old_backups(&backup_dir, 3);
+        assert!(created.is_ok(), "とれない: {created:?}");
+        let deleted = cleanup_old_backups(&backup_dir, 30).map_err(|error| error.to_string());
+        assert_eq!(deleted, Ok(1), "掃除が動かない");
 
-        assert!(matches!(created, Err(DbError::QueryFailed(_))));
-        assert!(cleaned.is_err());
-        assert_eq!(snapshot(dir.path()), before, "backups も作らない");
-        assert_eq!(backup_create_logs(&conn), 0);
+        let kept = kept.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            names_in(&backup_dir),
+            [kept, created.unwrap().file_name],
+            "31 日前の物だけが消える"
+        );
+        assert!(!expired.exists());
+        assert_eq!(snapshot(&old_register), before, "写しに触れない");
     }
 
-    /// `{tmp}/E` を `{tmp}/vol-a` への link にし、判定の直後に `{tmp}/sd` への link へ替える
+    /// `{tmp}/E` を `{tmp}/vol-a` への link にし、手順 `at` の直後に `{tmp}/other` への link へ替える。
+    /// 固定が 2 度目なら落とす（Windows の正規化は、名の終わりの空白とピリオドを落として、別の folder を指しうる）
     #[cfg(unix)]
-    fn swap_drive_after_pin(root: &Path) -> (PathBuf, StepHookGuard) {
+    fn swap_drive_at(at: &'static str, root: &Path) -> (PathBuf, StepHookGuard) {
         let vol_a = root.join("vol-a");
-        let sd = root.join("sd");
+        let other = root.join("other");
         std::fs::create_dir_all(&vol_a).unwrap();
-        make_register_sd(&sd);
+        std::fs::create_dir_all(&other).unwrap();
         let drive = root.join("E");
         std::os::unix::fs::symlink(&vol_a, &drive).unwrap();
         let swapped = drive.clone();
+        let mut pinned = false;
         let guard = set_step_hook(move |step, _| {
-            if step == "pinned" {
+            if step == "pin_to_volume" {
+                assert!(!std::mem::replace(&mut pinned, true), "もう一度固定した");
+            }
+            if step == at {
                 std::fs::remove_file(&swapped).unwrap();
-                std::os::unix::fs::symlink(&sd, &swapped).unwrap();
+                std::os::unix::fs::symlink(&other, &swapped).unwrap();
             }
             Ok(())
         });
@@ -2264,18 +2187,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn test_create_backup_req901_d10_writes_only_to_pinned_volume() {
-        // REQ-901 / MNT-01-D10 / 71 §71.4 手順 0: 判定の後に drive 文字が SD へ移っても固定した volume に書く
+        // REQ-901 / MNT-01-D10 / 71 §71.4 手順 0: 固定の後に drive 文字が別の媒体へ移っても、固定した volume に書く
         let dir = tempfile::tempdir().unwrap();
         let (_db_dir, conn) = setup_test_db();
-        let sd_before = {
-            make_register_sd(&dir.path().join("sd"));
-            snapshot(&dir.path().join("sd"))
-        };
-        let (backup_dir, _hook) = swap_drive_after_pin(dir.path());
+        let (backup_dir, _hook) = swap_drive_at("pinned", dir.path());
 
         let result = create_backup(&conn, &backup_dir).unwrap();
 
-        assert_eq!(snapshot(&dir.path().join("sd")), sd_before);
+        assert!(
+            names_in(&dir.path().join("other")).is_empty(),
+            "入れ替わった先に書いた"
+        );
         assert_eq!(
             names_in(&dir.path().join("vol-a/backups")),
             vec![result.file_name.clone()]
@@ -2291,64 +2213,77 @@ mod tests {
     fn test_cleanup_old_backups_req901_d10_deletes_only_on_pinned_volume() {
         // REQ-901 / MNT-01-D10 / 71 §71.5 手順 0: 掃除も固定した volume でだけ消す
         let dir = tempfile::tempdir().unwrap();
-        make_register_sd(&dir.path().join("sd"));
         let pinned_old = write_backup_days_old(&dir.path().join("vol-a/backups"), 10);
-        write_backup_days_old(&dir.path().join("sd/backups"), 10);
-        let sd_before = snapshot(&dir.path().join("sd"));
-        let (backup_dir, _hook) = swap_drive_after_pin(dir.path());
+        write_backup_days_old(&dir.path().join("other/backups"), 10);
+        let other = dir.path().join("other");
+        let before = snapshot(&other);
+        let (backup_dir, _hook) = swap_drive_at("pinned", dir.path());
 
         let deleted = cleanup_old_backups(&backup_dir, 3).unwrap();
 
         assert_eq!(deleted, 1);
         assert!(!pinned_old.exists());
-        assert_eq!(snapshot(&dir.path().join("sd")), sd_before);
+        assert_eq!(snapshot(&other), before, "入れ替わった先に触れた");
     }
 
     #[cfg(unix)]
     #[test]
-    fn test_pin_backup_dir_req901_d10_follows_links_to_actual_folder() {
-        // REQ-901 / MNT-01-D10: link を含む保存先は実体の folder に作り、元と実体の両方の祖先で SD を拒む
+    fn test_check_auto_backup_req901_d10_cleans_only_where_it_wrote() {
+        // REQ-901 / MNT-01-D3・D10 / 71 §71.8 手順 4・5f: 固定の直後か、1 本とれた後に、保存先の先が別の媒体へ替わっても、
+        // 固定した側にだけ書き、そこだけを掃除する
+        wait_out_midnight();
+        for (time_passed, at) in [
+            (false, "pinned"),
+            (false, "sync_parent"),
+            (true, "pinned"),
+            (true, "sync_parent"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (_db_dir, conn) = setup_test_db();
+            let written = dir.path().join("vol-a/backups");
+            let other = dir.path().join("other");
+            let expired = write_backup_days_old(&written, 31);
+            write_backup_days_old(&other.join("backups"), 31);
+            let mut left = 1;
+            if time_passed {
+                db::system_repo::upsert_setting(&conn, "backup_time", "00:01").unwrap();
+                std::fs::write(written.join(name_at(fixed_now("000000"))), "synthetic").unwrap();
+                left = 2;
+            }
+            let before = snapshot(&other);
+            let (backup_dir, _hook) = swap_drive_at(at, dir.path());
+
+            assert!(check_auto_backup(&conn, &backup_dir).unwrap());
+
+            assert_eq!(
+                std::fs::read_link(dir.path().join("E")).unwrap(),
+                other,
+                "fixture の前提"
+            );
+            assert_eq!(
+                snapshot(&other),
+                before,
+                "替わった先に触れた（時刻を過ぎた道: {time_passed}、替えた所: {at}）"
+            );
+            assert!(!expired.exists(), "書いた側を掃除していない");
+            assert_eq!(names_in(&written).len(), left);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_create_backup_req901_d10_follows_links_to_actual_folder() {
+        // REQ-901 / MNT-01-D10: 別の folder への link を含む保存先は、実体の folder に作る
         use std::os::unix::fs::symlink;
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let (_db_dir, conn) = setup_test_db();
 
-        // (1) 別の folder への link を含む保存先
         std::fs::create_dir_all(root.join("d/store")).unwrap();
         std::fs::create_dir_all(root.join("c")).unwrap();
         symlink(root.join("d/store"), root.join("c/backup-link")).unwrap();
         let result = create_backup(&conn, &root.join("c/backup-link/new")).unwrap();
         assert_eq!(names_in(&root.join("d/store/new")), vec![result.file_name]);
-
-        // (2) link の先が SD を模した folder の上
-        let sd = make_register_sd(&root.join("sd"));
-        std::fs::create_dir_all(root.join("sd/store")).unwrap();
-        std::fs::create_dir_all(root.join("c2")).unwrap();
-        symlink(root.join("sd/store"), root.join("c2/backup-link")).unwrap();
-        let sd_before = snapshot(&root.join("sd"));
-        let target = root.join("c2/backup-link/new");
-        assert_eq!(
-            pin_backup_dir(&target),
-            Err(BackupDirError::RegisterSd {
-                sd_folder: sd.clone()
-            })
-        );
-        assert!(create_backup(&conn, &target).is_err());
-        assert!(cleanup_old_backups(&target, 3).is_err());
-        assert_eq!(snapshot(&root.join("sd")), sd_before);
-
-        // (3) link 自身が SD を模した folder の中にある
-        let sd3 = make_register_sd(&root.join("sd3"));
-        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
-        symlink(root.join("elsewhere"), root.join("sd3/link")).unwrap();
-        let before = snapshot(&root.join("elsewhere"));
-        let target = root.join("sd3/link/new");
-        assert_eq!(
-            pin_backup_dir(&target),
-            Err(BackupDirError::RegisterSd { sd_folder: sd3 })
-        );
-        assert!(create_backup(&conn, &target).is_err());
-        assert_eq!(snapshot(&root.join("elsewhere")), before);
     }
 
     #[test]
@@ -2360,26 +2295,24 @@ mod tests {
         let configured = PathBuf::from(format!("{}/a/b/../c/./d", root.display()));
 
         let pinned = pin_to_volume(&configured).unwrap();
-        assert_eq!(pinned.normalized, root.join("a/c/d"));
         let expected = root.join("a/c/d");
         if cfg!(windows) {
             // 71 §71.4 (2): Windows の実体は Volume GUID の path で、prefix の後は同じ
             assert!(
-                pinned.actual.to_string_lossy().starts_with(r"\\?\Volume{"),
+                pinned.to_string_lossy().starts_with(r"\\?\Volume{"),
                 "{}",
-                pinned.actual.display()
+                pinned.display()
             );
             assert!(
                 pinned
-                    .actual
                     .components()
                     .skip(1)
                     .eq(expected.components().skip(1)),
                 "{}",
-                pinned.actual.display()
+                pinned.display()
             );
         } else {
-            assert_eq!(pinned.actual, expected);
+            assert_eq!(pinned, expected);
         }
 
         let result = create_backup(&conn, &configured).unwrap();

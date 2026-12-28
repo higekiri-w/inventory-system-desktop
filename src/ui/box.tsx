@@ -1,4 +1,4 @@
-// 仕入れの一覧（#boxes）、1 件（#box）、相手を選ぶ窓（#dlg）。下絵 45 の同じ所を JSX に替えたもの
+// 仕入れの一覧（#boxes）、1 件（#box）、相手を選ぶ窓（#dlg）。下絵 46 の同じ所を JSX に替えたもの
 import {
   Fragment,
   memo,
@@ -35,7 +35,7 @@ import {
 } from "./data/box";
 import { all as items, saveItem } from "./data/goods";
 import { priceStop } from "./data/price";
-import { brands, houses } from "./data/regist";
+import { DIRECT, brands, houses } from "./data/regist";
 import type { Delivery, Item, Line } from "./data/types";
 import {
   Ask,
@@ -58,7 +58,7 @@ import {
 } from "./parts";
 import { kadd } from "./screens/bulk";
 import { summary } from "./screens/home";
-import { enter, goTo } from "./screens/shell";
+import { Add, enter, goTo } from "./screens/shell";
 import { total } from "./screens/take";
 import {
   $,
@@ -216,7 +216,7 @@ function Asks({ l }: { l: Line }) {
         <Btn act="slipok" cls="main">
           決める
         </Btn>
-        <Btn act="noedit" cls="undo">
+        <Btn act="noedit" cls="undo drop">
           やめる
         </Btn>
       </Ask>
@@ -238,7 +238,7 @@ function Asks({ l }: { l: Line }) {
         <Btn act="costok" cls="main">
           決める
         </Btn>
-        <Btn act="noedit" cls="undo">
+        <Btn act="noedit" cls="undo drop">
           やめる
         </Btn>
       </Ask>
@@ -322,23 +322,31 @@ function Asks({ l }: { l: Line }) {
             <Undo act="reprice" />
           </Told>
         ) : l.tagged ? (
-          <Told text={`値札${l.tagged.reg ? "とレジ" : ""}を${l.tagged.price}円に替えました。`}>
+          <Told text={`値札${l.tagged.reg ? "とレジ" : ""}を${l.tagged.price}円にしました。`}>
             <Undo act="reprice" />
           </Told>
         ) : (
           <Ask title="新しい売価">
             <PriceBox l={l} />
             <Btn act="tag" cls="main">
-              値札を替えた
+              値札を貼った
             </Btn>
             <Undo act="reprice" />
           </Ask>
         ))}
       {!dv().old && (
         <p className="bare lnk">
-          <Btn act="slipedit">{l.slip === null ? "伝票と数が違う" : "伝票の数を直す"}</Btn>
-          <Btn act="costedit">原価が違う</Btn>
-          {!l.put && <Btn act="drop">この商品を消す</Btn>}
+          <Btn act="slipedit" cls="undo">
+            {l.slip === null ? "伝票と数が違う" : "伝票の数を直す"}
+          </Btn>
+          <Btn act="costedit" cls="undo">
+            原価が違う
+          </Btn>
+          {!l.put && (
+            <Btn act="drop" cls="undo drop">
+              この商品を消す
+            </Btn>
+          )}
         </p>
       )}
     </>
@@ -382,7 +390,7 @@ function PaneBody() {
           </p>
           <div className="ask">
             <Btn act="toreg" cls="main">
-              ＋ 商品を登録
+              ＋ 新しい商品
             </Btn>
           </div>
         </>
@@ -414,7 +422,7 @@ function PaneBody() {
         <H2>在庫に入れました</H2>
         <p className="label">{last}</p>
         <div className="ask bare">
-          <Btn act="unrecv" cls="undo">
+          <Btn act="unrecv" cls="undo drop">
             この仕入れを取り消す
           </Btn>
         </div>
@@ -805,7 +813,7 @@ function findKey(e: KeyboardEvent<HTMLInputElement>) {
     paint();
   }
 }
-/** 右の面の「値札を替えた」。打ち間違いらしい売価のときだけ出す */
+/** 右の面の「値札を貼った」。打ち間違いらしい売価のときだけ出す */
 export function priceWin(): Win | null {
   const l = dv().lines[cur()];
   const { i, oldCost } = l;
@@ -822,6 +830,11 @@ export function priceWin(): Win | null {
     rows: [{ who: l, no: i.no, name: i.name, stop, c }],
   };
 }
+/** 伝票の日付の答えで決まる、払う年と、棚卸しの金額に入れるか。cut が無いのは、12月分が翌年の問屋 */
+const payDay = (yes: boolean, cut: boolean) =>
+  yes
+    ? `${cut ? "12月の締めに入る分です。" : "11月までの分なので、年内払いです。"}年末の棚卸しの金額に入れます。`
+    : `${cut ? "12月の締めの後" : "12月分"}なので、翌年払いです。年末の棚卸しの金額には入れません。`;
 export function boxWin(): Win {
   const d = dv();
   const list = incoming(d);
@@ -852,7 +865,7 @@ export function boxWin(): Win {
           set: (a) => {
             saveDelivery(d, { year: [year.cut, a] });
           },
-          say: year.v && `${year.v === "yes" ? "今年" : "来年"}に払う分にします。`,
+          say: year.v && payDay(year.v === "yes", !!year.cut),
         }
       : undefined,
     note: left ? `数がまだの${left}商品は、入れずに残します。` : "",
@@ -956,7 +969,7 @@ function Head() {
         <button
           type="button"
           id="bdel"
-          className="tlink2"
+          className="tlink2 drop"
           hidden={!d.lines.length || d.lines.some((l) => l.put)}
           onClick={remove}
         >
@@ -972,6 +985,15 @@ function Head() {
           onInput={find}
           onKeyDown={findKey}
         />
+        <Add
+          id="bnew"
+          when={(at) => at.go === "box" && !at.d?.old}
+          onClick={() => {
+            kadd(S.dv);
+          }}
+        >
+          ＋ 新しい商品
+        </Add>
       </div>
     </>
   );
@@ -1107,6 +1129,37 @@ export const Boxes = memo(function Boxes() {
   return (
     <main id="boxes" className="split one" hidden>
       <div className="left">
+        <div className="find addrow">
+          <p id="bwill" role="status">
+            {!n
+              ? ""
+              : gone
+                ? `${gone[0].house} ${gone[0].day}の仕入れを消しました。`
+                : now.length
+                  ? `途中の仕入れが${now.length}つあります。`
+                  : "途中の仕入れはありません。"}
+          </p>
+          <button
+            type="button"
+            id="bundo"
+            className="tlink2"
+            hidden={!gone}
+            onClick={() => {
+              if (!S.bgone) return;
+              const [d, k] = S.bgone;
+              S.bgone = null;
+              restoreDelivery(d, k);
+              boxlist();
+              summary();
+              $("bnewbox").focus();
+            }}
+          >
+            元に戻す
+          </button>
+          <Add id="bnewbox" when={(at) => at.go === "boxes"} onClick={newBox}>
+            ＋ 新しい仕入れ
+          </Add>
+        </div>
         <div className="sheet">
           <table>
             <colgroup>
@@ -1148,34 +1201,6 @@ export const Boxes = memo(function Boxes() {
           </table>
         </div>
       </div>
-      <footer>
-        <p id="bwill">
-          {!n
-            ? ""
-            : gone
-              ? `${gone[0].house} ${gone[0].day}の仕入れを消しました。`
-              : now.length
-                ? `途中の仕入れが${now.length}つあります。`
-                : "途中の仕入れはありません。"}
-        </p>
-        <button
-          type="button"
-          id="bundo"
-          className="back"
-          hidden={!gone}
-          onClick={() => {
-            if (!S.bgone) return;
-            const [d, k] = S.bgone;
-            S.bgone = null;
-            restoreDelivery(d, k);
-            boxlist();
-            summary();
-            $("bnewbox").focus();
-          }}
-        >
-          元に戻す
-        </button>
-      </footer>
     </main>
   );
 });
@@ -1205,7 +1230,7 @@ function dlgClick(e: MouseEvent) {
     dlgopen("dlg", false);
     goTo(NAV("vendor"), "in");
     $("vh").click();
-    $("vpane").querySelector<HTMLElement>("[data-act=vadd]")?.click();
+    $("vadd").click();
     return;
   }
   if (!house) return;
@@ -1224,15 +1249,15 @@ export const Dlg = memo(function Dlg() {
         {n > 0 && (
           <Fragment key={n}>
             {none ? (
-              <button type="button" className="pick2" data-new="1">
-                問屋を足す
+              <button type="button" className="go" data-new="1">
+                ＋ 新しい問屋
               </button>
             ) : (
               <>
                 <Pick names={houses.map((h) => h.name)} />
                 {direct.length > 0 && (
                   <>
-                    <p>メーカーから直接</p>
+                    <p>{DIRECT}</p>
                     <Pick names={direct} />
                   </>
                 )}
@@ -1244,7 +1269,7 @@ export const Dlg = memo(function Dlg() {
       <button
         type="button"
         id="dstop"
-        className="link"
+        className="link drop"
         onClick={() => {
           dlgopen("dlg", false);
         }}

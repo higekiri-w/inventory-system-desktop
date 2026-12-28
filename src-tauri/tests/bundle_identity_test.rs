@@ -67,8 +67,8 @@ fn window_fits_store_pc() {
     );
     assert_eq!(
         (&window["minWidth"], &window["minHeight"]),
-        (&Value::from(1024), &Value::from(680)),
-        "最小は 1024×680。768 からタスクバー 48 と題の帯 31 を引いた 689 を超えると、下の端がタスクバーに隠れる"
+        (&Value::from(960), &Value::from(600)),
+        "最小は 960×600（D-208）。768 からタスクバー 48 と題の帯 31 を引いた 689 を超えると、下の端がタスクバーに隠れる"
     );
     assert_eq!(
         window["preventOverflow"], true,

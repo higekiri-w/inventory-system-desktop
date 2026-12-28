@@ -92,16 +92,16 @@ async function walk(N) {
   const G = (k) => N("商品", k);
   const T = (k, color = "") => [G(k), S, color].filter(Boolean).join(" ");
 
-  // 取引先: 名を直す、足す、結ぶ、まとめる、戻す
+  // 取引先: 名を直す、足す、結ぶ、統合する、戻す
   const rename = (from, to) => {
     row("vlist", from);
     put($("vpane").querySelector("[data-vr]"), to);
-    press("vpane", "この名前に直す");
+    enter($("vpane").querySelector("[data-vr]"));
     row("vlist", to);
     assert.equal(head("vpane"), to);
   };
   const add = (name) => {
-    press("vpane", "＋");
+    click($("vadd"));
     put($("vpane").querySelector("[data-vn]"), name);
     press("vpane", "足す");
     assert.equal(text("vwill"), `${name}を足しました。`);
@@ -118,17 +118,17 @@ async function walk(N) {
   assert.equal(text("vwill"), `${N("メーカー", 2)}を「${H}」にしました。`);
   press("vpane", "ほかの");
   pick("vpane", M);
-  assert.equal(head("vpane"), `${N("メーカー", 2)}をまとめる`);
-  says("vpane", `${M}にまとめますか`);
-  press("vpane", "まとめる");
-  press("vpane", "まとめたのを取り消す");
+  assert.equal(head("vpane"), "メーカーを統合する");
+  for (const x of [`なくなる${M}`, `残る${N("メーカー", 2)}`]) says("vpane", x);
+  press("vpane", "統合する");
+  press("vpane", "統合を取り消す");
   row("vlist", N("メーカー", 2));
 
   // 設定: 部門を足して開く
   nav("設定");
   press("clist", "部門");
   put($("cpane").querySelector("[data-newd]"), DEPT);
-  press("cpane", "部門を足す");
+  press("cpane", "＋ 新しい部門");
   says("config", `${DEPT}を足しました。`);
   pick("cpane", DEPT);
   assert.equal(head("cpane"), DEPT);
@@ -173,11 +173,11 @@ async function walk(N) {
   assert.deepEqual([...typed, text("rmk")], [G(1), S, N("色"), NOTE, DEPT, M]);
   nav("商品");
   const listed = () => [...$("list").querySelectorAll("tr[data-name]")].map((x) => x.dataset.name);
-  for (const [id, v, label] of [
-    ["nhouse", H, "問屋"],
+  for (const [id, v, label, value = v] of [
+    ["nhouse", H, "問屋", `=${H}`],
     ["ndept", DEPT, "部門"],
   ]) {
-    choose($(id), v);
+    choose($(id), value, v);
     assert.ok(listed().includes(A));
     assert.ok(!listed().some((x) => x.startsWith("綿テープ")));
     says("nchips", `${label}：${v}`);
@@ -247,7 +247,7 @@ async function walk(N) {
   assert.deepEqual([$("rsize").value, $("rdept").value, text("rmk")], [S, DEPT, M]);
   click($("rmk"));
   put($("rpane").querySelector("[data-mq]"), N("メーカー", 3));
-  press("rpane", `「${N("メーカー", 3)}」を新しく足す`);
+  press("rpane", `＋ 新しいメーカー「${N("メーカー", 3)}」`);
   assert.equal(head("rpane"), N("メーカー", 3));
   pick("rpane", H);
   assert.equal(text("rmk"), N("メーカー", 3));
@@ -293,7 +293,7 @@ async function walk(N) {
   says("pane", "在庫に入れました", T(2), T(9));
   put($("bq"), G(10));
   says("pane", "店にない商品です", G(10).replace(/[<&]/g, "")); // ここは下絵が自分で字を抜く
-  press("pane", "＋ 商品を登録");
+  press("pane", "＋ 新しい商品");
 
   // まとめて登録: 仕入れに足す、貼り付けて登録する
   const cell = (c) => $("klist").querySelector(`[data-c=${c}]`);

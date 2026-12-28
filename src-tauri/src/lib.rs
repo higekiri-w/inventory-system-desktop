@@ -356,12 +356,13 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::get_offsite_backup_status,
         cmd::settings_cmd::reset_offsite_state,
         cmd::settings_cmd::stop_offsite_backup,
-        cmd::settings_cmd::check_backup_dir_choice,
         cmd::settings_cmd::restore_backup,
         // CMD-14: レジとの接続
         cmd::register_link_cmd::check_register_key,
         cmd::register_link_cmd::connect_register,
         cmd::register_link_cmd::get_register_link,
+        // CMD-15: 会計の読取り
+        cmd::register_sales_cmd::read_register_sales,
     ]);
 
     // 一時 file（同じ directory 内）へ生成・整形・定数追記まで終えてから置換する。
@@ -1808,12 +1809,13 @@ pub fn run() {
             cmd::settings_cmd::get_offsite_backup_status,
             cmd::settings_cmd::reset_offsite_state,
             cmd::settings_cmd::stop_offsite_backup,
-            cmd::settings_cmd::check_backup_dir_choice,
             cmd::settings_cmd::restore_backup,
             // CMD-14: レジとの接続
             cmd::register_link_cmd::check_register_key,
             cmd::register_link_cmd::connect_register,
             cmd::register_link_cmd::get_register_link,
+            // CMD-15: 会計の読取り
+            cmd::register_sales_cmd::read_register_sales,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|error| {
