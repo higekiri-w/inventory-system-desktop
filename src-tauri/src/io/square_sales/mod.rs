@@ -386,11 +386,8 @@ fn sort_out(shop: &Shop, mark: &mut Mark, rows: &[(Kind, Value)]) -> Vec<Registe
         match (doc, mark.skipped.get_mut(&key)) {
             (Ok(doc), before) => {
                 docs.extend(doc);
-                if let Some(before) = before {
-                    before.ages.retain(|skipped| age.is_older(skipped));
-                    if before.ages.is_empty() {
-                        mark.skipped.remove(&key);
-                    }
+                if before.is_some_and(|before| !before.ages.iter().any(|one| age.is_older(one))) {
+                    mark.skipped.remove(&key);
                 }
             }
             (Err(_), Some(before)) => {

@@ -741,6 +741,11 @@ fn test_register_sales_req401_reading_same_order_as_saving() {
         let closed = json!({ "closed_at": "2026-11-30T14:59:59Z" });
         (list, with(body, closed))
     };
+    // 欄は在るが、中身が null
+    let null = |(list, mut body): (List, Value), name: &str| {
+        body[name] = Value::Null;
+        (list, body)
+    };
     let v = |version: i64, minute| sale(json!(version), minute);
     let (done, waiting) = ("COMPLETED", "PENDING");
     // 渡す順の内容と、その後に読めない日が残るか
@@ -825,6 +830,16 @@ fn test_register_sales_req401_reading_same_order_as_saving() {
                 (lacking(back(done, 9), "status"), true),
                 (back(waiting, 9), true),
                 (back(done, 9), false),
+            ],
+        ),
+        (
+            "外した内容に別々の回で 1 つずつ勝っても、どれよりも古くない内容が読めるまで消えない",
+            vec![
+                (null(v(2, 0), "line_items"), true),
+                (null(v(3, 9), "version"), true),
+                (v(2, 0), true),
+                (v(1, 9), true),
+                (v(3, 9), false),
             ],
         ),
         (

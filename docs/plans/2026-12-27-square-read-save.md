@@ -42,7 +42,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Scope
 
-設計の正本は 28 の SPEC-SQR-D1・D3・D4・D6・D7 と、34 の SPEC-REG-D1。計画と、その Amendment の commit で入れた。
+設計の正本は 28 の SPEC-SQR-D1〜D4・D6・D7 と、34 の SPEC-REG-D1。計画と、その Amendment の commit で入れた。
 
 **始める条件**: 商品の時計の 1 本目（L3b、branch `feat/square-item-sync`）が main に入っていること。その PR が作る物を 3 つ使う。`Link::call` が `now` を受ける形、`FakeSquare::answering`（要求を見て答える試験の口）、`biz/register_sync.rs` の `with_db`。
 
@@ -61,8 +61,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | file | 変更 | 重なる |
 |---|---|---|
-| `io/square_sales/mod.rs` | R1・R2。`Shop.start` の注記を 28 の D1 に合わせる | |
-| `io/square_sales/tests.rs`・`fake.rs` | R1 の試験。合成の Square に、よその店舗の行も混ぜて返す切替えと、path と中身で受ける口を足す | |
+| `io/square_sales/mod.rs` | R1・R2。`opened` は、読めたと言える形の応答と続きの印だけを通す（28 の D1）。番号でのまとめ読みも、ここを通る（D2）。続きが在るのに最後のページと読むと、返金が抜けるため。`Shop.start` の注記を 28 の D1 に合わせる | |
+| `io/square_sales/tests.rs`・`fake.rs` | R1 と、応答と続きの印の試験。合成の Square に、よその店舗の行も混ぜて返す切替えと、path と中身で受ける口を足す | |
 | `io/square_sales/translate.rs` | 欄の読み方を 1 つにし、在って `null` の欄を「無い」と読まない（28 の D3）。返品の一覧の `null` を空と読むと、200 円の日計が 500 円になるため | |
 | `io/register_document.rs` | 新旧の比べ方（`Age`）を `biz/register_sales/mod.rs` から移し、保存と、読めない日を消すときの両方で使う（34 の SPEC-REG-D1、28 の D4）。別々に決めると、読めない日が早く消えるか、いつまでも残るため | |
 | `io/mod.rs` | `square_sales` の `expect(dead_code)` を外す | ○ |
@@ -77,6 +77,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | `lib.rs`、`src/lib/bindings.ts` | `read_register_sales` の登録（2 か所）と、生成し直し。時計は始めない | |
 | `src-tauri/tests/design_compliance_test.rs` | 28 の行に `biz::register_sales_sync`・`cmd::register_sales_cmd` を足す | ○ |
 | `docs/ARCHITECTURE.md`・28・`docs/function-design/90-traceability.md` | ID の表に BIZ-13 と CMD-15、28 の「未実装」の行を消す、対応表の再生成 | ○（28 を除く） |
+| 39 | SPEC-RSYNC-D2 に、商品の側は `null` を「無い」と読むと書く。28 の決まりと違うため。時計の節（D5）が指す先を、28 の D7 に直す | |
 | 34 の頭、`docs/FUNCTION_DESIGN.md` の BIZ-05 の行、`docs/db-design/register-tables.md` の頭 | 会計の芯を「まだどこからも呼ばない」とする句を消す。register-tables は「会計の表は L10 まで空のまま」に替える | |
 
 - 使い回す物: 送り直しと失敗の分け方は `Link::call`、対応は `register_items::links`、保存は `receive`、時計の形は自動の控え（`start_auto_backup_timer`）。依存は足さない。
@@ -146,9 +147,9 @@ Rust の command は `src-tauri/` で流す。0 件でも成功するので、�
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
-| SPEC-SQR-D1（よその店舗・`start`） | 28 | `square_sales/mod.rs`（R1）、`register_sales_sync.rs` の定数 | `test_square_sales_req401_other_shop`・`…fixed_cases` | 画面が無い |
+| SPEC-SQR-D1（よその店舗・`start`・応答と続きの印の形） | 28 | `square_sales/mod.rs`（R1、`opened`）、`register_sales_sync.rs` の定数 | `test_square_sales_req401_other_shop`・`test_square_sales_req401_pages`・`…fixed_cases` | 画面が無い |
 | 28 の「型と関数」（`Request`） | 28、45 の D5 | R2 | AC2、今ある `square_sales` の試験 | — |
-| SPEC-SQR-D2・D5 | 28 | 変えない | 今ある試験 | 端末の答えは P2・P4 |
+| SPEC-SQR-D2・D5 | 28 | どの注文を足すかと、D5 は変えない。D2 の番号でのまとめ読みの応答は、D1 と同じ `opened` で開く | 今ある試験。応答の形は D1 の `test_square_sales_req401_pages` | 端末の答えは P2・P4 |
 | SPEC-SQR-D3（在って `null` の欄） | 28 | `square_sales/translate.rs` | `test_square_sales_req401_translates_every_field`・`test_register_sales_req401_reading_one_bad_record` | 端末の答えは P2・P4 |
 | SPEC-SQR-D4（読めない日） | 28、34 の SPEC-REG-D1 | `square_sales/mod.rs`・`square_sales/translate.rs`、`register_document.rs` の `Age`。`DaySpan` に直して渡す | `…fixed_cases`、`test_register_sales_req401_reading_same_order_as_saving`・`test_register_sales_req401_reading_stale_content_keeps_days`・`test_register_sales_req401_reading_unreadable_over_midnight` | 見せ方は L7 |
 | SPEC-SQR-D6（1 回分） | 28 | `register_sales_sync.rs` | `…fixed_cases`・`…one_at_a_time`・`…releases_db_while_calling` | — |
@@ -160,6 +161,7 @@ Rust の command は `src-tauri/` で流す。0 件でも成功するので、�
 | SPEC-LINK-D4・D6 | 45 | 変えない | 今ある試験、`…fixed_cases` の失敗の場面 | — |
 | SPEC-LINK-D5（送れる操作） | 45 | `ALLOWED` に読む 4 つ | `test_req905_square_operations_are_listed`（一覧を直す） | — |
 | SPEC-RSYNC-D1（DB を持つ所） | 39 | `register_sync.rs` は移した物を呼ぶだけ | 今ある試験 | — |
+| SPEC-RSYNC-D2（応答の形） | 39 | 説明だけ。`io/square_items/` は変えない | 今ある試験 | — |
 | 45 §45.5（`off_runtime`） | 45 | 見える範囲だけ | `…over_ipc`、今ある試験 | — |
 | MNT-01-D16（時計の形） | 71 | 形を借りるだけ | — | 控えの時計は変えない |
 | 設定の一覧・更新・`--reset` | 38 §38.2・§38.3 | 変えない（key は同じ） | 今ある試験 | — |
