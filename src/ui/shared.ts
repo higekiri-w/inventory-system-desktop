@@ -39,19 +39,25 @@ export function amount(v: string, unit?: string, max?: number) {
 /** 欄に書いてある単位（data-u）と上限（data-max）で読む。打ったときも、−＋ と矢印も、ここを通る */
 export const typedIn = ({ value, dataset: { u, max } }: HTMLInputElement) =>
   amount(value, u, max === undefined ? undefined : +max);
-/** 欄に入った時の字。1 度押したか、欄がまだ無ければ null */
-let entered: string | null = null;
+/** 打った数の欄。同じ字を打ち直しても、−＋ と矢印で動かしても、ここに入る。欄を作り直せば、また打っていない欄になる */
+export const touched = new WeakSet<HTMLInputElement>();
+/** 数の欄に入ってから、まだ打っても押してもいない */
+let entered = false;
 /** 数の欄に渡す。入ったら、中の数を全部選ぶ。選ばないと、8 の後ろに 12 を打って 812 になる（UI-WRITE-D7）。
  *  code から入った時は、打ちかけなら選ばない。押した時は click で選ぶ。mouseup までに選ぶと、browser が外すため。
- *  入ってから 1 字も打たずに押した 1 回だけなので、もう 1 度押せば、字の間に入れる */
+ *  選ぶのは 1 度目だけなので、もう 1 度押せば、字の間に入れる */
 export const pickAll = {
   onFocus: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
-    entered = box.value;
-    if (box.value === box.defaultValue) box.select();
+    entered = true;
+    if (!touched.has(box)) box.select();
+  },
+  onInput: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
+    entered = false;
+    touched.add(box);
   },
   onClick: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
-    if (box.value === entered) box.select();
-    entered = null;
+    if (entered) box.select();
+    entered = false;
   },
 };
 /** 店の在庫 */

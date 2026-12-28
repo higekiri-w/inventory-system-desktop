@@ -372,6 +372,7 @@ function bump(box: HTMLInputElement, n: number) {
   if (why) return;
   box.value = String(m ? Math.max(0, whole + n * 10) / 100 : Math.max(0, whole + n));
   box.dispatchEvent(new window.Event("input", { bubbles: true }));
+  if (document.activeElement === box) box.select(); // 続けて打つ数が、後ろにつながらない
 }
 /** どの画面にもある操作を受け始め、始めの画面を開く */
 export function init(all: Record<Go, Route>) {

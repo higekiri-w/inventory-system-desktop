@@ -748,7 +748,11 @@ const filter = () => {
 };
 it("UI-WRITE-D7・D8: 打っていない欄は、取り消した後の在庫で開き直す。前の数を、打たずに決められない", async () => {
   await open();
-  for (const hide of [false, true]) {
+  for (const [hide, typed] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ]) {
     pick(0);
     job("在庫数を直す", "9");
     took();
@@ -756,14 +760,19 @@ it("UI-WRITE-D7・D8: 打っていない欄は、取り消した後の在庫で�
     await ok({ id: 1, stock: 9 });
     press("在庫数を直す");
     expect(box()?.value).toBe("9");
-    // 打って、開いた時の数に戻したのも、打っていないのと同じ
-    if (hide) for (const v of ["7", "9"]) retype(box(), v);
+    if (typed) for (const v of ["7", "9"]) retype(box(), v);
     if (hide) filter();
     back(0);
     took();
     set("K-1", { stock_quantity: 3 });
     await ok();
     if (hide) filter();
+    if (typed) {
+      // 打って、開いた時の数に戻したのは、打った数。残って、決められる（c2664）
+      expect([box()?.value, big(), $("ggo").hidden]).toEqual(["9", "今の在庫3→直した後9玉", false]);
+      press("やめる");
+      continue;
+    }
     expect([hide, box()?.value, big(), $("ggo").hidden, why()]).toEqual([
       hide,
       "3",
@@ -1040,9 +1049,21 @@ it("UI-WRITE-D8: 先頭に残した商品が、別の商品の取り消しで一
   press("やめる");
   expect([did(), $("gpane").querySelectorAll("button").length]).toEqual(["", 0]);
   // 廃番も出せば、また書ける
-  $("ngone").value = "all";
-  $("ngone").dispatchEvent(new Event("change", { bubbles: true }));
+  const gone = (v: string) => {
+    $("ngone").value = v;
+    $("ngone").dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  gone("all");
   expect(did()).toBe("✓ 廃番 しない → する取り消す");
+  // 取り消して一覧から外れたまま Enter を押せば、一覧から選び直す
+  gone("only");
+  press("取り消す");
+  took();
+  set("K-1", { is_discontinued: false });
+  await ok();
+  expect([head(), $("gpane").querySelectorAll("button").length]).toEqual(["糸1", 0]);
+  $("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(head()).toBe("合う商品はありません");
 });
 it("UI-WRITE-D7: 日本語の変換中の上下の矢印では、数が動かない", async () => {
   await open();
@@ -1267,4 +1288,73 @@ it("UI-WRITE-D8: 一覧の「取り消す」を続けて押しても、2 回目�
   press("やめる");
   click(rows()[4].querySelector(".pick"), 100);
   expect(head()).toBe("紐5");
+});
+
+// 直しの確かめ（c2664）
+const count = (key: string, n: number) => [
+  "save_stock_count",
+  { request: { product_code: key, count_value: n, business_date: "2026-12-26" } },
+];
+it("UI-WRITE-D7・REQ-205: 開いた時と同じ数を打ち直しても、打った数。欄を押しても選び直さず、続きの字が入る", async () => {
+  set("K-1", { stock_quantity: 12 });
+  await open();
+  for (const [k, key, same, more, n] of [
+    [1, "K-2", "8", "0", 80],
+    [0, "K-1", "12", "3", 132],
+  ] as const) {
+    pick(k);
+    press("在庫数を直す");
+    type(box(), same);
+    poke(box() ?? $("q"), 1);
+    type(box(), more);
+    click($("ggo"));
+    expect(took()).toEqual([count(key, n)]);
+    await no(denied);
+  }
+});
+it("UI-WRITE-D7・D8、REQ-205: 取り消しを 2 回はさんでも、打ちかけは残る。1 回目の前の在庫と同じ数でも消えない", async () => {
+  await open();
+  for (const [v, n] of [
+    ["9", 90],
+    ["8", 80],
+  ] as const) {
+    pick(1);
+    job("売価を変える", "700");
+    took();
+    set("K-2", { selling_price: 700 });
+    await ok({ warnings: [] });
+    pick(0);
+    job("在庫数を直す", "9");
+    took();
+    set("K-1", { stock_quantity: 9 });
+    await ok({ id: 1, stock: 9 });
+    press("在庫数を直す");
+    type(box(), "7");
+    back(0);
+    took();
+    set("K-1", { stock_quantity: 3 });
+    await ok();
+    retype(box(), v);
+    expect(big()).toBe(`今の在庫3→直した後${v}玉`);
+    back(1);
+    took();
+    set("K-2", { selling_price: 510 });
+    await ok({ warnings: [] });
+    expect([v, box()?.value]).toEqual([v, v]);
+    type(box(), "0");
+    click($("ggo"));
+    expect(took()).toEqual([count("K-1", n)]);
+    await no(denied);
+  }
+});
+it("UI-WRITE-D7・REQ-205: 上下の矢印で動かした数は、選んである。続けて打った数が、後ろにつながらない", async () => {
+  await open();
+  pick(1);
+  press("在庫数を直す");
+  box()?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  expect(box()?.value).toBe("9");
+  type(box(), "12");
+  click($("ggo"));
+  expect(took()).toEqual([count("K-2", 12)]);
+  await no(denied);
 });
