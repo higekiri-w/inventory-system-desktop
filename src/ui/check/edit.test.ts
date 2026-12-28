@@ -588,6 +588,24 @@ it("UI-WRITE-D8: 同じ商品を取り消して在庫が減ったら、残した
   set("K-1", { stock_quantity: 3 });
   await ok();
   expect([box()?.value, why(), $("ggo").hidden]).toEqual(["15", "在庫より多い", true]);
+  // 開いた時と同じ数でも、打ち直して断られたら、残す
+  press("やめる");
+  job("在庫数を直す", "9");
+  took();
+  set("K-1", { stock_quantity: 9 });
+  await ok({ id: 2, stock: 9 });
+  press("在庫数を直す");
+  type(box(), "7");
+  back(0);
+  took();
+  set("K-1", { stock_quantity: 3 });
+  await ok();
+  expect([box()?.value, big()]).toEqual(["7", "今の在庫3→直した後7玉"]);
+  type(box(), "9");
+  click($("ggo"));
+  took();
+  await no(denied);
+  expect([box()?.value, why(), $("ggo").hidden]).toEqual(["9", "断る訳", false]);
 });
 it("UI-WRITE-D7: 絞り込みを開いて閉じても、打った字と訳は残り、見えない数は決められない", async () => {
   await open();
@@ -697,4 +715,156 @@ it("UI-WRITE-D8: 取り消して一覧から外れた商品の代わりに、ほ
   set("K-5", { stock_quantity: 3 });
   await ok();
   expect([names(), lit]).toEqual([["紐7"], []]);
+});
+const filter = () => {
+  click($("nopen"));
+};
+it("UI-WRITE-D7・D8: 打っていない欄は、取り消した後の在庫で開き直す。前の数を、打たずに決められない", async () => {
+  await open();
+  for (const hide of [false, true]) {
+    pick(0);
+    job("在庫数を直す", "9");
+    took();
+    set("K-1", { stock_quantity: 9 });
+    await ok({ id: 1, stock: 9 });
+    press("在庫数を直す");
+    expect(box()?.value).toBe("9");
+    // 打って、開いた時の数に戻したのも、打っていないのと同じ
+    if (hide) for (const v of ["7", "9"]) type(box(), v);
+    if (hide) filter();
+    back(0);
+    took();
+    set("K-1", { stock_quantity: 3 });
+    await ok();
+    if (hide) filter();
+    expect([hide, box()?.value, big(), $("ggo").hidden, why()]).toEqual([
+      hide,
+      "3",
+      "3玉",
+      true,
+      "",
+    ]);
+    // −＋ も、今の在庫から動く
+    click($("gpane").querySelector('[data-step="1"]'));
+    expect([box()?.value, big(), $("ggo").hidden]).toEqual(["4", "今の在庫3→直した後4玉", false]);
+    press("やめる");
+  }
+});
+it("UI-WRITE-D7: 絞り込みを開いている間は、見えない売価や数を決めるボタンを出さない。閉じれば決められる", async () => {
+  await open();
+  for (const [k, what, v] of [
+    [0, "売価を変える", "700"],
+    [2, "売価を変える", "750"], // 在庫が範囲の商品
+    [2, "在庫数を直す", "12"],
+    [0, "廃棄・破損", "1"],
+  ] as const) {
+    pick(k);
+    press(what);
+    type(box(), v);
+    filter();
+    expect([what, $("ggo").hidden, said()]).toEqual([what, true, "7商品"]);
+    click($("ggo"));
+    expect(took()).toEqual([]);
+    filter();
+    expect([what, $("ggo").hidden, box()?.value]).toEqual([what, false, v]);
+  }
+});
+it("UI-WRITE-D1・D8: 絞り込みの間に取り消しを断られたら、絞り込みを閉じて訳を見せる。続けて押しても、替わった面のボタンに当たらない", async () => {
+  await open();
+  pick(0);
+  job("廃棄・破損", "1");
+  took();
+  set("K-1", { stock_quantity: 2 });
+  await ok({ record_id: 5 });
+  for (const hide of [true, false]) {
+    pick(3);
+    press("在庫数を直す"); // 別の商品を打っている途中
+    type(box(), "2");
+    if (hide) filter();
+    back(0);
+    took();
+    await no(denied);
+    expect([hide, $("gpane").hidden, $("npane").hidden, head(), why()]).toEqual([
+      hide,
+      false,
+      true,
+      "糸1",
+      "断る訳",
+    ]);
+    press("廃番", 100);
+    expect([took(), why()]).toEqual([[], "断る訳"]);
+  }
+  press("廃番", 600);
+  expect(took()).toEqual([["set_discontinued", { productCode: "K-1", discontinued: true }]]);
+  await no(denied);
+});
+it("UI-WRITE-D1・D3: 打った数を断られた後も、続けて押した 1 回は受けない。打った字と訳は残る", async () => {
+  await open();
+  pick(0);
+  job("在庫数を直す", "9");
+  took();
+  await no(denied);
+  press("やめる", 100);
+  expect([box()?.value, why(), $("ggo").hidden]).toEqual(["9", "断る訳", false]);
+  press("やめる", 600);
+  expect(box()).toBeNull();
+});
+it("UI-WRITE-D1: 右の面が替わった直後の続け押しは、−＋ にも届かない", async () => {
+  await open();
+  pick(0);
+  press("在庫数を直す");
+  const plus = () => $("gpane").querySelector('[data-step="1"]');
+  click(plus(), 100);
+  expect([box()?.value, $("ggo").hidden]).toEqual(["3", true]);
+  click(plus(), 100, 0); // キーボードは待たせない
+  expect(box()?.value).toBe("4");
+  click(plus(), 600);
+  expect(box()?.value).toBe("5");
+});
+it("UI-WRITE-D7・REQ-204: 範囲の在庫の廃棄は、引いた後を 1 つの数で言わない。今の範囲と、捨てる数だけを出す", async () => {
+  await open();
+  pick(2);
+  press("廃棄・破損");
+  type(box(), "5");
+  expect([big(), said(), $("ggo").hidden]).toEqual(["3〜5玉", "−5点糸3", false]);
+  press("やめる");
+  // 数え直しは、差が決まらないので出さない。売価の差は決まる
+  press("在庫数を直す");
+  type(box(), "5");
+  expect([big(), said()]).toEqual(["今の在庫3〜5→直した後5玉", "糸3"]);
+  press("やめる");
+  press("売価を変える");
+  type(box(), "700");
+  expect(said()).toBe("＋200円糸3");
+});
+it("UI-WRITE-D7: 廃棄に 0 を打ったら、在庫より多いとは言わない", async () => {
+  await open();
+  pick(0);
+  press("廃棄・破損");
+  for (const [v, says] of [
+    ["0", "数を打つ"],
+    ["4", "在庫より多い"],
+    ["3", ""],
+  ]) {
+    type(box(), v);
+    expect([v, why(), $("ggo").hidden]).toEqual([v, says, !!says]);
+  }
+});
+it("UI-WRITE-D1・UI-READ-D7: 同じ番号の 2 つが絞り込みで外れているとき、片方を素早く 2 回押しても、押した商品が出るだけ", async () => {
+  for (const k of ["K-5", "K-6"]) set(k, { jan_code: "49012347" });
+  await open();
+  $("nstock").value = "zero";
+  $("nstock").dispatchEvent(new Event("change", { bubbles: true }));
+  type($("q"), "49012347");
+  const at = $("gpane").querySelectorAll("[data-act=unhide]")[1];
+  click(at);
+  const now = [...$("gpane").querySelectorAll("button")];
+  expect([head(), now.length > 0, now.includes(at as HTMLButtonElement)]).toEqual([
+    "紐6",
+    true,
+    false,
+  ]);
+  // 2 回目が、替わった面のどのボタンに当たっても、何も起きない
+  for (const b of now) click(b, 10, 2);
+  expect([head(), took(), box(), undos()]).toEqual(["紐6", [], null, []]);
 });

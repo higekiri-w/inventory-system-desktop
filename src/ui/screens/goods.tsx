@@ -74,6 +74,7 @@ import {
   inst,
   plain,
   sign,
+  soon,
   stock,
   yenOr,
   typedIn,
@@ -124,7 +125,6 @@ const drop = (i: Item) => {
 const undo = (i: Item) => didOf(i)?.undo();
 /** 右の面が、右の面の押しか返事で替わった時。素早い 2 回目を、替わった中身で受けない（UI-WRITE-D1） */
 let turned = 0;
-const soon = (e: MouseEvent) => !!e.detail && Date.now() - turned < 500;
 const Unb = ({ i }: { i: Item }) => (
   <button type="button" className="unb drop" data-un="" aria-label={`${i.name}の変更を取り消す`}>
     取り消す
@@ -145,7 +145,7 @@ interface Job {
   after: string;
   to: (i: Item, v: number) => number;
   ok: (i: Item, v: number) => boolean;
-  bad: string;
+  bad: (v: number) => string;
 }
 const jobs: Record<string, Job> = {
   loss: {
@@ -154,7 +154,7 @@ const jobs: Record<string, Job> = {
     after: "引いた後",
     to: (i, v) => R2(have(i) - v),
     ok: (i, v) => v > 0 && v <= (i.range?.[1] ?? have(i)),
-    bad: "在庫より多い",
+    bad: (v) => (v ? "在庫より多い" : "数を打つ"),
   },
   count: {
     ask: "棚で数えた数",
@@ -162,7 +162,7 @@ const jobs: Record<string, Job> = {
     after: "直した後",
     to: (_, v) => v,
     ok: (i, v) => v !== have(i) || !!i.range,
-    bad: "今の数と同じ",
+    bad: () => "今の数と同じ",
   },
   price: {
     ask: "新しい売価",
@@ -170,7 +170,7 @@ const jobs: Record<string, Job> = {
     after: "新しい売価",
     to: (_, v) => v,
     ok: (i, v) => v > 0 && v !== i.price,
-    bad: "今と同じか0円",
+    bad: () => "今と同じか0円",
   },
 };
 /** 打った数で進めるときだけ、仕事と数 */
@@ -381,16 +381,23 @@ function glist() {
 }
 let series: Item[] = []; // 選んでいるまとまりの商品
 let errs: Partial<Record<string, string>> = {}; // 欄ごとのエラー。ばらす欄は data-cut、ほかは "" で引く
-function gpane() {
-  // 数を打っている間は、絞り込みを開いても絞り直しても、欄と訳を作り直さない。欄だけ空に戻ると、下の帯のボタンが、見えない数で決まる
-  const typing = !!S.job && !!$("gpane").querySelector("[data-job]");
-  if (!typing) errs = {};
+/** 打ちかけの数が在る。欄の字が、開いた時のままなら無い */
+const half = () => {
+  const box = $("gpane").querySelector<HTMLInputElement>("[data-job]");
+  return !!S.job && !!box && box.value !== box.defaultValue;
+};
+/** keep なら、欄と訳を作り直さない。打ちかけの数は、絞り込みを開いても絞り直しても残す。打っていない欄は、今の在庫で開き直す */
+function gpane(keep = half()) {
+  if (!keep) {
+    errs = {};
+    if (S.job) S.job.v = null;
+  }
   turned = 0;
   const g = $("ngone").value;
   series = all()
     .filter((i) => serKey(i) === S.ser && goneOk(i, g))
     .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
-  if (typing) paneView.patch();
+  if (keep) paneView.patch();
   else paneView.redraw();
 }
 /** 右の面で、数や字を打っている */
@@ -400,8 +407,10 @@ const tagging = () =>
   !S.split && !S.job && $("ntag").value === "yet" && !S.nshow && !S.adding && shown().length > 0;
 let foot: { hidden: boolean; go: string; will: ReactNode } = { hidden: false, go: "", will: "" };
 export function gfoot(): void {
-  const { split, pick } = S;
-  const r = ready();
+  const { pick } = S;
+  // 絞り込みを開いている間は、打った数が見えないので、決めさせない
+  const split = S.nshow ? null : S.split;
+  const r = S.nshow ? null : ready();
   if (split) {
     const ok = splitOk(split);
     foot = {
@@ -426,7 +435,9 @@ export function gfoot(): void {
       go: r.go,
       will: (
         <>
-          {!pick.range && <b>{`${d > 0 ? "＋" : "−"}${Math.abs(d)}${unit}`}</b>}
+          {!(r.type === "count" && pick.range) && (
+            <b>{`${d > 0 ? "＋" : "−"}${Math.abs(d)}${unit}`}</b>
+          )}
           {pick.name}
         </>
       ),
@@ -452,10 +463,10 @@ export function gfoot(): void {
   }
   footView.patch();
 }
-export const gpaint = (): void => {
+export const gpaint = (keep?: boolean): void => {
   flush();
   glist();
-  gpane();
+  gpane(keep);
   gfoot();
   crumbs();
 };
@@ -582,9 +593,7 @@ const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 function walk(e: KeyboardEvent) {
   const step = STEP[e.key];
   // 右の面に打つ欄が見えている間と、打ちかけの数が絞り込みの裏に残っている間は、動かさない。動くと、その字が消える
-  const box = $("gpane").querySelector<HTMLInputElement>("[data-job]");
-  const typing =
-    document.querySelector("#gpane:not([hidden]) input") ?? (box && box.value !== box.defaultValue);
+  const typing = document.querySelector("#gpane:not([hidden]) input") ?? half();
   if (!step || e.nativeEvent.isComposing || typing) return false;
   const all = folds ?? lines().map((i) => [i]);
   const k = all.findIndex((v) => (S.ser ? serKey(v[0]) === S.ser : v.includes(S.pick)));
@@ -820,7 +829,7 @@ const trs = () => [...$("list").querySelectorAll("tr:not(.part)")];
 function listClick(e: MouseEvent) {
   const un = dataOf(e)?.un === "" && (e.target as HTMLElement).closest("tr");
   if (un) {
-    if (!soon(e)) undo(lines()[trs().indexOf(un)]);
+    if (!soon(e, turned)) undo(lines()[trs().indexOf(un)]);
     return;
   }
   if (dataOf(e)?.seegone) {
@@ -961,7 +970,8 @@ function Big({ i }: { i: Item }) {
   const did = still(i);
   const price = (S.job?.type ?? did?.at) === "price";
   const now = price ? `${i.price}` : stock(i);
-  const r = ready();
+  // 範囲の在庫から捨てた後の数は、裏側が決めるまで分からない
+  const r = S.job?.type === "loss" && i.range ? null : ready();
   const cut = S.split && splitOk(S.split) ? S.split : null;
   return (
     <p className={price ? "big yen" : "big"}>
@@ -1305,11 +1315,12 @@ function Body() {
   if (S.ser && !S.adding) return <Series i={series[0]} key={n} />;
   if (S.adding || !all().length) return <Ways key={n} />; // 使い始めの日は、商品が 1 つも無い
   if (i) return <One i={i} key={n} />;
-  if (missed().length)
+  const out = missed();
+  if (out.length)
     return (
       <Fragment key={n}>
         <H2>絞り込みで外れています</H2>
-        {missed().map((i, k) => (
+        {out.map((i, k) => (
           <button type="button" className="pick2 miss" data-act="unhide" data-k={k} key={k}>
             <span>
               {i.name}
@@ -1359,7 +1370,7 @@ function typed(e: ReactInputEvent) {
   else if (job) {
     const { n, whole, why } = typedIn(box);
     Object.assign(job, { v: why ? null : n, whole });
-    err(box, why || (job.v !== null && !ready() ? jobs[job.type].bad : ""));
+    err(box, why || (job.v !== null && !ready() ? jobs[job.type].bad(job.v) : ""));
     gfoot();
   } else err(box, "");
 }
@@ -1387,7 +1398,6 @@ function write<T>(
   undo?: (v: T) => () => void,
 ) {
   const a = TEXT[at](i);
-  const box = $("gpane").querySelector<HTMLInputElement>("[data-job]");
   send<Wrote<T>>({
     ask,
     done: ({ v, now }) => {
@@ -1404,8 +1414,8 @@ function write<T>(
       shownAgain(i, at);
     },
     refused: (why) => {
-      if (undo && box) {
-        err(box, why);
+      if (undo && S.job) {
+        shownAgain(i, at, why);
         return;
       }
       // もう取り消してあるときも断られる。今の値にすれば「取り消す」も消える
@@ -1414,36 +1424,37 @@ function write<T>(
         done: (now) => {
           saveItem(i, now);
           S.said = "";
+          S.nshow = false; // 訳は、右の面に出す
           choose(i);
-          errs.act = why;
-          paneView.patch();
-          focusIn("gpane", "h2");
+          shownAgain(i, at, why);
         },
         refused: () => undefined,
       });
     },
   });
 }
-/** 描き直す。打っている途中の欄は、作り直さない */
-function shownAgain(i: Item, at: At) {
-  const typing = busy();
-  flush();
-  glist();
-  if (typing) {
-    paneView.patch();
-    // 残した字を、今の在庫で確かめ直す
-    const box = $("gpane").querySelector("[data-job], [data-cut]");
-    box?.dispatchEvent(new window.Event("input", { bubbles: true }));
-  } else gpane();
-  gfoot();
-  crumbs();
+/** 返事の後は、書けても、取り消しても、断られても（why が訳）、ここで描き直す */
+function shownAgain(i: Item, at: At, why = "") {
+  // 断られた数と、ばらす数・備考・知らせる数は、開いた時のままでも残す
+  const keep = S.job && !why ? half() : busy();
+  gpaint(keep);
+  // 残した字を、今の在庫で確かめ直す
+  if (keep)
+    $("gpane")
+      .querySelector("[data-job], [data-cut]")
+      ?.dispatchEvent(new window.Event("input", { bubbles: true }));
   paint();
-  const cell = { price: ".stock + td", stock: ".stock", gone: ".word" }[at];
-  flash(
-    folds ? null : trs()[lines().indexOf(i)]?.querySelector(cell),
-    S.pick === i ? $("gpane").querySelector(".big") : null,
-  );
-  focusIn("gpane", typing ? "input" : "h2");
+  if (why) {
+    errs[keep ? "" : "act"] = why;
+    paneView.patch();
+  } else {
+    const cell = { price: ".stock + td", stock: ".stock", gone: ".word" }[at];
+    flash(
+      folds ? null : trs()[lines().indexOf(i)]?.querySelector(cell),
+      S.pick === i ? $("gpane").querySelector(".big") : null,
+    );
+  }
+  focusIn("gpane", busy() ? "input" : "h2");
   turned = Date.now();
 }
 const setPrice = (i: Item, price: number) => {
@@ -1682,7 +1693,7 @@ function Detail({ children }: { children: ReactNode }) {
       onInput={typed}
       onKeyDown={paneKey}
       onClick={(e) => {
-        if (soon(e)) return;
+        if (soon(e, turned)) return;
         const { act, un, k } = dataOf(e) ?? {};
         if (un === "") undo(S.pick);
         else if (act === "unhide") unhide(missed()[Number(k)]);

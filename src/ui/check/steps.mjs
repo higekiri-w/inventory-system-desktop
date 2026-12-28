@@ -1145,9 +1145,34 @@ function typeNew({ $, click, nav, row, put, w }) {
     // この中の操作は、record.mjs の時計が進まない
     click($("gpane").querySelector("[data-act=unhide]"));
     click($("gpane").querySelector("[data-act=gone]"));
+    click($("gpane").querySelector("[data-go=hist]"));
   });
   d.dispatchEvent(new w.Event("twice"));
   assert.equal($("gpane").querySelector("h2").textContent, "コットン糸 赤");
+  assert.equal($("goods").hidden, false, "続けて押しただけで、在庫の履歴へ移った");
+  // 開いた直後の押しは、−＋ にも、ほかの画面へ移るボタンにも届かない
+  const qty = () => $("gpane").querySelector("[data-job]");
+  const was = () => qty()?.defaultValue;
+  const later = () => click($("gpane").querySelector("h2")); // 時計を進めるだけ
+  later();
+  d.addEventListener("again", () => {
+    click($("gpane").querySelector("[data-act=count]"));
+    click($("gpane").querySelector('[data-step="1"]'));
+    assert.equal(qty().value, was());
+    click($("gpane").querySelector("[data-act=stop]"));
+  });
+  d.dispatchEvent(new w.Event("again"));
+  assert.ok(qty(), "続けて押した「やめる」が届いた");
+  later();
+  click($("gpane").querySelector('[data-step="1"]'));
+  assert.equal(qty().value, String(Number(was()) + 1));
+  d.addEventListener("leave", () => {
+    click($("gpane").querySelector("[data-act=stop]"));
+    click($("gpane").querySelector("[data-go=hist]"));
+  });
+  d.dispatchEvent(new w.Event("leave"));
+  later();
+  assert.equal($("goods").hidden, false, "続けて押しただけで、在庫の履歴へ移った");
 }
 {
   // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る

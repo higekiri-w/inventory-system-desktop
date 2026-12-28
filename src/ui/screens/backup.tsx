@@ -17,7 +17,7 @@ import {
 import { everything } from "../data/goods";
 import { send } from "../data/send";
 import { Btn, H2, List, Pane, Slim, Table, dataOf, view } from "../parts";
-import { dlgopen, focusIn } from "../shared";
+import { dlgopen, focusIn, soon } from "../shared";
 import { S, on } from "../state";
 
 /** 両方の一覧。読む間は null */
@@ -400,11 +400,9 @@ function One({ b }: { b: Bak }) {
     </>
   );
 }
-/** 素早い 2 回目の押しが、替わった中身のボタンに当たらないように（UI-WRITE-D1）。detail が 0 なのは、キーボードと検査 */
-const soon = (e: MouseEvent) => e.detail > 0 && Date.now() - turned < 500;
 function press(e: MouseEvent) {
   const a = dataOf(e)?.act;
-  if (!a || soon(e)) return;
+  if (!a || soon(e, turned)) return;
   if (a === "urun" || a === "ugone") {
     start(a === "ugone");
     return;
@@ -458,7 +456,7 @@ function Will() {
 }
 /** 今すぐとる */
 function take(e: MouseEvent) {
-  if (soon(e)) return;
+  if (soon(e, turned)) return;
   said = "";
   backView.patch();
   send({
