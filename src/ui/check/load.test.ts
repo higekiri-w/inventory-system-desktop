@@ -490,6 +490,10 @@ it("REQ-103: 絞り込みで外れた商品の番号を読むと、別の商品�
   // 読んだ後に絞っても、甲へは移らない
   set("nstock", "zero");
   expect([names(), text($("gpane"))]).toEqual([["甲"], "絞り込みで外れています乙222円"]);
+  // 手で絞り込みを外すと、番号の全部が合う乙を選び直す
+  set("nstock", "");
+  expect(head()).toBe("乙");
+  set("nstock", "zero");
   // 出した商品を押しても、Enter と同じ
   click($("gpane").querySelector("button"));
   expect([head(), cur(), $("nstock").value]).toEqual(["乙", "乙", ""]);
