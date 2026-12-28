@@ -748,6 +748,7 @@ it("REQ-201・UI-RCV-D3: 番号の全部が合う 1 商品だけに足す。足�
   await qty("刺しゅう糸 白", "9999");
   took();
   await scan(NO.twin);
+  find("#pane", "刺しゅう糸 白")?.focus(); // 本物の窓では、押すとボタンに焦点が移る
   await press("#pane", "刺しゅう糸 白");
   expect([took(), row("刺しゅう糸 白"), missed(), at() === $("bq")]).toEqual([
     [],
