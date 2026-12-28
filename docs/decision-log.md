@@ -1045,6 +1045,7 @@ Use concise ADR-style entries.
 - Revisit: 媒体の容量が 30 本に足りないとき。持ち帰った媒体の古さもアプリで扱いたくなったとき。USB の HDD（固定 disk に見える）や network を保存先にしたいとき。用意した媒体を 1 本だけ登録から外す操作が要るとき（全部をやめる操作は Decision (8)）。「3 日」を owner が変えるとき。レジの機種が変わるとき（MNT-01-D10 の folder）。写しを控えに含めたくなったとき（D-111 の (b) の lane で CV17 の取込みをやめるとき、写しの容量が分かったとき。71 §71.1 と §71.11 の写す対象）。常に差す USB 機器が増えて店の PC の口が足りなくなったとき（hub の要否）。更新・migration の前の保全（`docs/backlog.md` の同項の残り）を設計するとき。
 - Superseded in part by: D-162（Decision (1) の「媒体ごとに新しい 30 本」は、名前の日付が今日以前の写しの新しい 30 本。今日より後の名前の写しは数えず消さない〈71 MNT-01-D12 (4)〉）
 - Superseded in part by: D-194（2026-12-22）。媒体の識別、写しの検証・非上書き、復元前の検査と演習。③の旧 SD の検出は保護のため。残存媒体への誤書込みを防ぐ代替か維持を判断する。D11 だけで削除しない。
+- Superseded in part by: D-242（2026-12-27）。レジの SD に書かない守りを消した。書く先の固定は残る。
 
 ## D-116: 実測と POS の系列の対応は、資料の置き場の全数読取りの順で取り、EJ の欠けは取引一連番号の連続で決める（2026-10-11）
 
@@ -1236,6 +1237,7 @@ Use concise ADR-style entries.
 - Guarantee range: 保存先を選んだ時点で目印の無かった folder が後で用意された場合は用意が、選んだ後に drive 文字の割当てが替わって別の用意済みの媒体の `InventoryBackup` を指した場合は次の確認が止めて知らせる。確認が止めている間も保持日数の掃除はその folder の古い写しを消すので、保存先を選び直すまで、その媒体の写しは保持日数の分に減る（71 §71.11.7）。保存先が `InventoryBackup` の中の folder や媒体の root のときは止めない（互いの掃除が file を消さない、71 §71.11.3）。
 - Compatibility: D-114 に足す。D-114 の Compatibility の「command 6 つと DTO を足す」は、本決定で 7 つ（43 §43.8.8 と `BackupDirChoiceRequest`）になる。`OffsiteFailureKind` は 8 値、`OffsiteError` は 14 値になる。`CmdErrorKind`・`app_settings` の key・DB の schema・既に保存してある `backup_path` の値は変えない。
 - Revisit: PC の中の保存先に USB メモリそのものを使う運用を owner が求めたとき。保存先を媒体の root や `InventoryBackup` の中の folder にした組み合わせで、互いの掃除が file を消す経路が見つかったとき。D-114 の Revisit（USB の HDD・network の保存先）を設計するとき。
+- Superseded in part by: D-242（2026-12-27）。(2) の、保存先を選ぶときの判定（`check_backup_dir_choice`）と、(3) の「保存先を選ぶ」の案内を消した。用意と確認の判定は残る。
 ## D-132: MSI の製品名を「在庫管理システム」にし、upgrade code を今の既定の値で固定し、`identifier` を `com.inventory-system.desktop` へ変え、installer を MSI だけにする（2026-10-23）
 
 - Status: accepted（owner の決定、repo 外の回答台帳 TD-392、2026-10-23。MSI の固定の lane〈Plan Packet `docs/archive/plans/2026-10-23-msi-fix.md`〉の design の段で正本へ置いた）
@@ -2264,3 +2266,15 @@ Use concise ADR-style entries.
 - Guarantee range: 足りないことや余ったことは、店の人が自分で書き留めない限り、アプリに出ない。画面の見本（`src/ui/`）には、この決定の時点で、伝票の数と足りない・余りを答える所がまだ在る。別の PR で外す。
 - Compatibility: DB の表も版も変えない。
 - Revisit: 箱の半分だけを先に入れる場面が、店に本当に在ると分かった時。
+## D-242: 旧レジの SD を避ける守りと、保存先を選ぶときの確かめを消す（2026-12-27）
+
+- Status: accepted（設計の判断。D-201 の残り。旧レジの code を切替を待たずに消すことは owner の決定〈repo 外の回答台帳 TD-1755〉。Plan Packet `docs/plans/2026-12-27-drop-sd-guard.md`）
+- Decision:
+  1. バックアップの保存先か USB メモリに、旧レジの SD の folder が在るかを見る守りを消す。
+  2. 保存先に選ぶ folder を確かめる command（`check_backup_dir_choice`）と、「保存先を選ぶ」と案内する文を消す。
+  3. USB メモリの `InventoryBackup` が、このパソコンの保存先と同じ folder なら書かない判定は、用意と確認に残す（[71](function-design/71-mnt-backup.md) の MNT-01-D11）。
+- Why: 守りが防ぐのは、残っている SD へ間違えて書くことだった。今は、守りが無くても SD に書く道が無い。このパソコンの保存先は画面から変えられず（D-221）、USB メモリへは、用意して目印を置き、登録した物にだけ書く（MNT-01-D8）。守りが在ると、SD の写しがパソコンか USB メモリに残っているだけで、バックアップが止まるか、USB メモリの物が一覧に出ない。
+- Alternatives: 切替まで残す（アプリが SD に書く道は無いのに、上の害だけが残る）; 3 も消す（同じ folder になる道は今の画面に無いが、起きると、写せていないのに「写すものが無い」と答える。USB メモリの画面か、保存先を変える所を作るときに、また要る）。
+- Guarantee range: 人が SD を `backup_path` に直に書くか、USB メモリの代わりに用意すれば、SD にも書く。どちらも今の画面からはできない。既定の保存先の folder を、手で外の媒体への link に替えたパソコンも含まない。
+- Compatibility: D-114 の MNT-01-D10 のうち SD の判定と、D-130 の (2) の保存先を選ぶときの判定、(3) の案内の文を置き換える。`OffsiteFailureKind` から `register_sd` が消える。状態の file にこの値を書く code は無かったので、前の記録も読める。SD の写しで止まっていた所では、古い物の掃除（パソコンは 30 日、USB メモリは 30 本）も動き出す。
+- Revisit: 保存先を変える所を画面に置くとき。USB メモリを用意する画面を作るとき（SD の読取り機に在る物も、取外しできる物として見える）。
