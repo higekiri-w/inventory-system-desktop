@@ -1117,6 +1117,20 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal(cur(), gone, "先頭に出した行を飛ばした");
   key("ArrowDown");
   assert.equal(cur(), all()[1]);
+  // 全部の値札を替えた後は、結果の題で ↓ を押しても、結果の表が残る
+  put($("q"), "Dカン 15mm 10個入り");
+  click($("gpane").querySelector("[data-act=price]"));
+  put($("gpane").querySelector("[data-job]"), 700);
+  click($("ggo"));
+  put($("q"), "");
+  $("ntag").value = "yet";
+  $("ntag").dispatchEvent(new w.Event("change"));
+  click($("ggo"));
+  yes($);
+  assert.ok($("gpane").querySelector("table"), "値札を替えた結果の表が出ていない");
+  assert.ok(d.activeElement === title(), "焦点が結果の題に無い");
+  key("ArrowDown");
+  assert.ok($("gpane").querySelector("table"), "値札を替えた結果の表が消えた");
   nav("ホーム");
 }
 {
