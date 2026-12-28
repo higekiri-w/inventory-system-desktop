@@ -636,6 +636,12 @@ fn test_square_sales_req401_translates_every_field() {
         }
     }
     assert_eq!(passed, Vec::<String>::new());
+
+    // 使わない欄は、null でも読まない
+    let mut memo = with(line("a", "", 100), json!({ "note": "毛糸 3 玉" }));
+    memo["variation_name"] = Value::Null;
+    let cases = vec![("メモの行の、色の名", json!({}), named("毛糸 3 玉"))];
+    check(Kind::Order, &in_order(memo), cases);
 }
 
 #[test]
@@ -694,8 +700,11 @@ fn test_square_sales_req401_cases() {
             lines(vec![handed("a", "BLUE", 500), red_back()]),
         ),
         (
-            "金額だけの返金",
-            back_from("S", back("b", "", 20, "")),
+            "金額だけの返金。メモは読まない",
+            back_from(
+                "S",
+                with(back("b", "", 20, ""), json!({ "note": "ひみつ" })),
+            ),
             lines(vec![only_sale(only_money(gave_back(
                 back_id, "", 20, "S", "",
             )))]),

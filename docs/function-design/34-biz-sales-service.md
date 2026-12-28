@@ -6,7 +6,7 @@
 
 ```
 src-tauri/src/
-  io/register_document.rs      -- adapter が渡す型だけ。io は biz を呼べないので、ここに置く
+  io/register_document.rs      -- adapter が渡す型と新旧の比較。io は biz を呼べないので、ここに置く
   db/register_sales_repo.rs    -- 6 つの表の読み書き。符号・日・品の判断をしない
   biz/register_sales/
     mod.rs      -- 読取りと店の答えの入口、settle

@@ -195,7 +195,7 @@ fn sale(order: &Value) -> Result<SaleBody, Bad> {
     let state = sale_state(order)?;
     let mut lines = Vec::new();
     for line in rows(order, "line_items")? {
-        lines.push(handed_over(line)?);
+        lines.push(shared(line, Direction::HandedOver)?);
     }
     for back in rows(order, "returns")? {
         for line in rows(back, "return_line_items")? {
@@ -217,18 +217,8 @@ fn sale(order: &Value) -> Result<SaleBody, Bad> {
     })
 }
 
-fn handed_over(line: &Value) -> Result<LineBody, Bad> {
-    let mut body = shared(line)?;
-    if body.item_id.is_none() {
-        // 商品を選ばない行だけは、レジで打ったメモを名として残す（TD-1927）
-        let names = filled(line, ["note", "name"])?;
-        body.name = names.first().copied().unwrap_or_default().to_string();
-    }
-    Ok(body)
-}
-
 fn returned(back: &Value, line: &Value) -> Result<LineBody, Bad> {
-    let body = shared(line)?;
+    let body = shared(line, Direction::Returned)?;
     let sale_id = field(back, "source_order_id", text)?;
     let line_id = field(line, "source_line_item_uid", text)?;
     let only_money = field(line, "item_type", Value::as_str)? == Some("CUSTOM_AMOUNT");
@@ -242,7 +232,6 @@ fn returned(back: &Value, line: &Value) -> Result<LineBody, Bad> {
     };
     Ok(LineBody {
         line_id: json!([need(back, "uid", text)?, body.line_id]).to_string(),
-        direction: Direction::Returned,
         original,
         ..body
     })
@@ -257,13 +246,21 @@ fn filled(line: &Value, names: [Bad; 2]) -> Result<Vec<&str>, Bad> {
 }
 
 /// 渡した行と戻った行で同じ欄
-fn shared(line: &Value) -> Result<LineBody, Bad> {
+fn shared(line: &Value, direction: Direction) -> Result<LineBody, Bad> {
+    let item_id = field(line, "catalog_object_id", text)?;
+    let name = if direction == Direction::HandedOver && item_id.is_none() {
+        // 商品を選ばずに渡した行だけは、レジで打ったメモを名として残す（TD-1927）
+        let names = filled(line, ["note", "name"])?;
+        names.first().copied().unwrap_or_default().to_string()
+    } else {
+        filled(line, ["name", "variation_name"])?.join(" ")
+    };
     Ok(LineBody {
         line_id: need(line, "uid", text)?,
-        direction: Direction::HandedOver,
+        direction,
         original: None,
-        item_id: field(line, "catalog_object_id", text)?,
-        name: filled(line, ["name", "variation_name"])?.join(" "),
+        item_id,
+        name,
         jan: None,
         quantity: need(line, "quantity", text)?,
         unit: unit(line)?,
