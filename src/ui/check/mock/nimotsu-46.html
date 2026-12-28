@@ -2260,11 +2260,12 @@ function wpaint() {
   $("wlist").innerHTML = v.map((e, k) => `<tr data-k="${k}" class="${v[k + 1]?.day !== e.day ? "end" : ""} ${!wface && e === wpick ? "cur" : ""}"><td>${v[k - 1]?.day !== e.day ? e.day : ""}</td><td class="opt">${e.at}</td><td><button class="pick" style="font-size:18px">${e.i.name}</button></td><td>${e.kind}</td><td class="num"><b>${wcounted(e) ? "—" : sign(e.n)}</b></td><td class="num last">${e.after}</td></tr>`).join("") || `<tr><td colspan="6">${wempty()}</td></tr>`;
   $("wwill").textContent = `${f.length.toLocaleString("ja-JP")}件${f.length > 200 ? "（新しい200件を出しています）" : ""}`;
   if (wface) return;
-  const e = wpick, own = e?.m && ["廃棄・破損", "ばらした", "数を直した"].includes(e.kind);
+  const e = wpick, own = e?.m && ["廃棄・破損", "ばらした", "数を直した"].includes(e.kind), inside = $("wpane").contains(document.activeElement);
   $("wpane").innerHTML = !e ? `<h2 tabindex="-1">記録がありません</h2>` : !v.includes(e) ? `<h2 tabindex="-1">${e.i.name}</h2><p>この記録は、今の一覧にありません。</p>` : `<h2 tabindex="-1">${e.i.name}</h2><p class="quiet">${e.day}${e.at ? ` ${e.at}` : ""}　${e.kind}</p><p class="label">その後の在庫</p><p class="big">${e.after}<small>${e.i.unit}</small></p>`
     + slim2([["今の在庫", `${have(e.i)}${e.i.unit}`], ...(wcounted(e) ? [] : [["増減", `${sign(e.n)}${e.i.unit}`]]), ...(e.i.no ? [[inst(e.i.no) ? "店内コード" : "JAN", `<span class="jan">${e.i.no}</span>`]] : []), ...(e.b ? [["会計の番号", e.b.no], ["支払い", e.b.pay]] : []), ...(e.d ? [["仕入れ先", e.d.house]] : []), ...(e.m?.ms ?? []).filter(([i]) => i !== e.i).map(([i, m]) => [i.name, `${sign(m.n)}${i.unit}`])])
     + (wfix[e.kind] ? `<p>${wfix[e.kind]}今の数が違えば、商品の「在庫数を直す」で打ってください。</p>` : "")
     + `<div class="ask">${e.b ? btn("wbill", "この会計を見る", "sub2") : ""}${e.d ? btn("wbox", "この仕入れを見る", "sub2") : ""}${btn("witem", "この商品を見る", "sub2")}${own ? btn("wcancel", "この記録を取り消す", "undo drop") : ""}</div>`;
+  if (inside) $("wpane").querySelector("h2").focus();
 }
 // 取り消した後と、入れ直した後の面。a は前の在庫、day は廃棄の日。day が在れば、入れ直せる
 function wafter(i, title, a, stay, day, n) {
