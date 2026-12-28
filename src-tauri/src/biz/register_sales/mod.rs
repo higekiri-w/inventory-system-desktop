@@ -1,7 +1,7 @@
 //! 会計の芯（34、SPEC-REG-D1〜D7。D-194 の L4a）
 //!
-//! レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。まだどこからも呼ばない。
-//! 通信（L4b）・店が答える画面（L5）・在庫への反映（L6）は、この module の関数を使う側が持つ。
+//! レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。
+//! 通信（`register_sales_sync`）・店が答える画面（L5）・在庫への反映（L6）は、この module の関数を使う側が持つ。
 
 mod book;
 mod outcome;
@@ -16,16 +16,17 @@ use crate::db::product_repo::{self, Product};
 use crate::db::register_sales_repo::{self as repo, DocumentRow, LineRow, SaleRow};
 use crate::db::{system_repo, DbConnection, DbError};
 use crate::io::register_document::{
-    Direction, DocumentBody, MoneyState, OriginalLine, PaymentMethod, RegisterDocument, SaleBody,
-    SaleState,
+    Age, Direction, DocumentBody, MoneyState, OriginalLine, PaymentMethod, RegisterDocument,
+    SaleBody, SaleState,
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, Utc};
 use outcome::{Item, Moves, Outcome, SoldLine, Source};
 use rusqlite::Transaction;
 use std::collections::{BTreeSet, HashMap};
-use stock::{DaySpan, LineKey};
+pub(crate) use stock::DaySpan;
+use stock::LineKey;
 
-/// レジ側の商品の番号 → `product_code`。L3 の表ができるまで引数で受ける
+/// レジ側の商品の番号 → `product_code`
 pub(crate) type ItemLinks = HashMap<String, String>;
 
 /// 文に、応答の中身や番号を入れない
@@ -64,6 +65,8 @@ fn commit(tx: Transaction<'_>) -> Result<(), BizError> {
 pub(crate) struct ReadEnd {
     pub mark: String,
     pub unreadable: Vec<DaySpan>,
+    /// 最後に成功した読取りを始めた時の、PC の時刻。芯は比べない
+    pub read_at: String,
 }
 
 /// 最後まで読み終えた 1 回の読取りを、全部か無しで保存し、求め直して、印を進める
@@ -83,7 +86,7 @@ pub(crate) fn receive(
         changed.extend(keep(&tx, doc)?);
     }
     settle(&tx, &changed, links)?;
-    let json = serde_json::json!([end.mark, stock::spans_to_json(&end.unreadable)]);
+    let json = serde_json::json!([end.mark, stock::spans_to_json(&end.unreadable), end.read_at]);
     system_repo::upsert_setting(&tx, repo::LAST_READ_KEY, &json.to_string())?;
     commit(tx)
 }
@@ -92,10 +95,11 @@ pub(crate) fn last_read(conn: &DbConnection) -> Result<Option<ReadEnd>, BizError
     let Some(json) = system_repo::get_setting(conn, repo::LAST_READ_KEY)? else {
         return Ok(None);
     };
-    let (mark, unreadable) = parse_saved(&json)?;
+    let (mark, unreadable, read_at) = parse_saved(&json)?;
     Ok(Some(ReadEnd {
         mark,
         unreadable: stock::spans_from_json(unreadable)?,
+        read_at,
     }))
 }
 
@@ -159,21 +163,7 @@ fn checked(mut doc: RegisterDocument) -> Result<RegisterDocument, BizError> {
     Ok(doc)
 }
 
-// ---- 保存と、新旧の決め方（SPEC-REG-D1）
-
-/// 新旧。完了・成立した内容か、版、更新日時の順に比べる。版の無い内容は、版のある内容より古い
-fn age<'a>(
-    body: &DocumentBody,
-    version: Option<i64>,
-    updated_at: &'a str,
-) -> (bool, Option<i64>, &'a str) {
-    let settled = match body {
-        DocumentBody::Sale(sale) => sale.state == SaleState::Completed,
-        DocumentBody::Payment(payment) => payment.state == MoneyState::Settled,
-        DocumentBody::Refund(refund) => refund.state == MoneyState::Settled,
-    };
-    (settled, version, updated_at)
-}
+// ---- 保存（SPEC-REG-D1。新旧の決め方は `Age`）
 
 /// 前より古くない 1 件を保存し、写しを求め直す会計を返す
 fn keep(tx: &Transaction<'_>, doc: RegisterDocument) -> Result<Vec<String>, BizError> {
@@ -185,9 +175,8 @@ fn keep(tx: &Transaction<'_>, doc: RegisterDocument) -> Result<Vec<String>, BizE
     let saved = repo::find_document(tx, kind, &doc.external_id)?;
     if let Some(saved) = &saved {
         let body = parse_saved(&saved.body)?;
-        if age(&doc.body, doc.version, &doc.updated_at)
-            < age(&body, saved.version, &saved.updated_at)
-        {
+        let before = Age::of(&body, saved.version, &saved.updated_at);
+        if Age::of(&doc.body, doc.version, &doc.updated_at).is_older(&before) {
             return Ok(Vec::new());
         }
     }
