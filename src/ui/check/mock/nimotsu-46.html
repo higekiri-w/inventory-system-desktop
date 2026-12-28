@@ -2561,11 +2561,10 @@ $("bq").addEventListener("keydown", e => {
 });
 $("bnew").addEventListener("click", () => kadd(dv));
 let bgone = null;  // 最後に消した仕入れと、その場所。次の 1 件を消すまで、画面を移っても残る
-// 素早い 2 回目の押しが、替わった中身のボタンに当たらないように
-let bturned = 0; const bsoon = e => e.detail > 0 && Date.now() - bturned < 500;
+let bturned = 0;  // 右の面が替わった時
 // 前に入れた仕入れを取り消す。在庫を戻し、同じ中身の、途中の仕入れにする
 const unreceive = d => { d.lines.forEach(l => { l.i.moves = l.i.moves.filter(m => m.l !== l); l.i.base = R2(l.i.base - l.added); Object.assign(l, { put: 0, added: 0, log: null, counted: undefined }); }); const to = { ...d, old: undefined, year: undefined }; deliveries.splice(deliveries.indexOf(d), 1, to); return to; };
-$("bdel").addEventListener("click", e => { if (bsoon(e)) return; if (dv.lines.some(l => l.put)) { bturned = Date.now(); openBox(unreceive(dv)); return; } if (!boxTake()) return; const k = deliveries.indexOf(dv), d = dv; if (k >= 0) deliveries.splice(k, 1); if (kfrom === d) kfrom = null; dv = deliveries[0] ?? { house: "", day: "", lines: [] }; cur = 0; brows(); paint(); bgone = [d, k]; goTo(NAV("boxes"), "nav"); $("bundo").focus(); });
+$("bdel").addEventListener("click", e => { if (soon(e, bturned)) return; if (dv.lines.some(l => l.put)) { bturned = Date.now(); openBox(unreceive(dv)); return; } if (!boxTake()) return; const k = deliveries.indexOf(dv), d = dv; if (k >= 0) deliveries.splice(k, 1); if (kfrom === d) kfrom = null; dv = deliveries[0] ?? { house: "", day: "", lines: [] }; cur = 0; brows(); paint(); bgone = [d, k]; goTo(NAV("boxes"), "nav"); $("bundo").focus(); });
 $("bundo").addEventListener("click", () => { const [d, k] = bgone; bgone = null; deliveries.splice(Math.max(k, 0), 0, d); boxlist(); summary(); $("bnewbox").focus(); });
 
 $("bnewbox").addEventListener("click", () => {
@@ -2590,7 +2589,7 @@ $("pane").addEventListener("input", e => { err(e.target, ""); if (!("price" in e
   if (l.i.draft) { l.i.price = price; l.priceChoice = v ? "keep" : null; } else l.price = price; });  // 登録しかけの商品には、貼り替える値札が無い。打った売価を、そのまま登録する売価にする
 $("pane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return; e.preventDefault(); $("pane").querySelector("[data-act=slipok], [data-act=costok], [data-act=priceok], [data-act=tag]").focus(); });
 $("pane").addEventListener("click", e => {
-  const act = e.target.dataset.act; if (!act || bsoon(e)) return; bturned = Date.now();
+  const act = e.target.dataset.act; if (soon(e, bturned) || !act) return; bturned = Date.now();
   if (act === "unrecv") { unrecv(); result = null; last = ""; paint(); $("go").focus(); return; }
   if (act === "ungone") { const i = hitsOf(hitsFor).gone; i.gone = false; addLine(i, false); return; }
   if (act === "addhit") { const no = asNo(hitsFor); $("bq").focus(); addLine(hitsOf(hitsFor).f[e.target.dataset.k], !!exact(no), no); return; }  // 番号の全部が合う候補なら、番号を読んだ時と同じに 1 つ足す

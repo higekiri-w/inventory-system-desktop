@@ -1175,6 +1175,27 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal($("goods").hidden, false, "続けて押しただけで、在庫の履歴へ移った");
 }
 {
+  // 仕入れの右の面でも、開いた直後の押しは −＋ に届かない
+  const { w, d, $, click, nav, row, press } = await open();
+  nav("仕入れ");
+  row("blist", HOUSE);
+  row("rows", ZIP);
+  const qty = () => $("pane").querySelector("[data-slip]").value;
+  const plus = () => click($("pane").querySelector('[data-step="1"]'));
+  let was;
+  d.addEventListener("twice", () => {
+    // この中の操作は、record.mjs の時計が進まない
+    press("pane", "伝票");
+    was = qty();
+    plus();
+    assert.equal(qty(), was, "続けて押した 2 回目が、伝票の数の ＋ に届いた");
+  });
+  d.dispatchEvent(new w.Event("twice"));
+  click($("pane").querySelector("h2")); // 時計を進めるだけ
+  plus();
+  assert.equal(qty(), String(Number(was) + 1));
+}
+{
   // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る
   const { w, $, click, nav, put, press, row } = await open();
   nav("商品を登録");

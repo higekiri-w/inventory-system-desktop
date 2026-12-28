@@ -101,6 +101,7 @@ import {
   neg,
   plain,
   sign,
+  soon,
   stock,
   yen,
   yenOr,
@@ -680,12 +681,10 @@ function deny(text: string) {
   paneView.patch();
   focusIn("pane", "h2");
 }
-/** 素早い 2 回目の押しが、替わった中身のボタンに当たらないように（UI-WRITE-D1）。detail が 0 なのは、キーボードと検査 */
-const soon = (e: MouseEvent) => e.detail > 0 && Date.now() - turned < 500;
 function paneClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
   const act = t.dataset.act;
-  if (!act || soon(e)) return;
+  if (soon(e, turned) || !act) return;
   turned = Date.now();
   if (act === "unrecv") {
     if (!on("boxRest")) {
@@ -1292,7 +1291,7 @@ function Head() {
             !d.lines.length || (put > 0 && (!!result() || !!d.rec?.gone || dateOf(d) < oldest()))
           }
           onClick={(e) => {
-            if (soon(e)) return;
+            if (soon(e, turned)) return;
             if (put) cancel();
             else remove();
           }}
