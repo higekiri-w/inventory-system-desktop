@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>店の在庫（下絵 46）</title>
 <style>
-  /* 書体（D-220 の 4）。Meiryo UI を 6% 大きくして使う。無い PC では、下の body の並びで BIZ UDPゴシックが 100% のまま出る。local は 1 つの太さしか指さないので、太字も名指しする */
-  @font-face { font-family: "Meiryo UI 106"; font-weight: 400; src: local("Meiryo UI"), local("MeiryoUI"); size-adjust: 106%; }
-  @font-face { font-family: "Meiryo UI 106"; font-weight: 700; src: local("Meiryo UI Bold"), local("MeiryoUI-Bold"); size-adjust: 106%; }
+  /* 書体（D-251）。同梱の Noto Sans JP。ふつうの字を太さ 500 で出す。読んでいる間は字を出さない。3 秒ほどを超えた時だけ、控えの書体で出し、読み終えたら替わる。作り方は src/ui/fonts/README.md */
+  @font-face { font-family: "Bundled Noto Sans JP"; font-weight: 400; src: url(../../fonts/NotoSansJP-Medium.woff) format("woff"); font-display: block; }
+  @font-face { font-family: "Bundled Noto Sans JP"; font-weight: 700; src: url(../../fonts/NotoSansJP-Bold.woff) format("woff"); font-display: block; }
   :root { --ink: #111; --sub: #4a4a4a; --rule: #c3cad2; --edge: #767676; --side: #e6ebf1; --paper: #fff; }
   * { box-sizing: border-box; }
   body { --k: 1; --z: 1; zoom: var(--z); } body[data-size="m"] { --k: .75; } body[data-size="s"] { --k: .75; --z: .9; }
@@ -16,7 +16,7 @@
   body {
     display: grid; grid-template: auto minmax(0, 1fr) / 196px minmax(0, 1fr);
     background: var(--paper); color: var(--ink);
-    font: 18px/1.5 "Meiryo UI 106", "BIZ UDPGothic", "BIZ UDPゴシック", "Noto Sans JP", sans-serif;
+    font: 18px/1.5 "Bundled Noto Sans JP", "BIZ UDPGothic", "BIZ UDPゴシック", sans-serif;
     font-variant-numeric: tabular-nums;
   }
   button, input { font: inherit; color: inherit; border-radius: 0; }
@@ -394,7 +394,7 @@
   /* まとめて登録の結果。表の代わりに出る */
   #kdone { grid-column: 1; grid-row: 1; border-left: 0; } #kdone > * { max-width: 640px; }
   #cdlg .cfoot { display: flex; align-items: center; gap: 24px; padding-top: 16px; } #cdlg .seg.one button { border-radius: 6px; min-width: 120px; } #cleft { margin-right: auto; } #cgo { min-width: 200px; } #cgo:disabled { background: #d8dfe7; color: #4a4a4a; cursor: default; }
-  /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。幅は、控えの BIZ UDPゴシック（数字は 0.76em）で決める。Meiryo UI の 106%（太字で 0.72em）は、その中に入る */
+  /* 数字と名が欠けない幅。金額は 5 桁、数は 4 桁まで必ず入る。幅は、控えの BIZ UDPゴシック（数字は 0.76em）で決める。同梱の Noto Sans JP（太字の数字で 0.59em）は、その中に入る */
   input[list]::-webkit-calendar-picker-indicator { display: none !important; } #klist input { text-overflow: ellipsis; }
   td.arrived input { width: 88px; font-size: 20px; padding: 0 8px; }
   #xlist .arrived input { width: 94px; font-size: 20px; padding: 0 7px; } #xlist .arrived .c { width: 86px; font-size: 18px; }
@@ -447,6 +447,8 @@
   #bootbox .ask button.undo { min-width: 0; height: 40px; font-size: 18px; font-weight: 400; color: #b3261e; border-color: #d9a39e; }
   #cyr { flex-wrap: wrap; row-gap: 6px; } #cyr > span:last-child { flex: 1 0 100%; min-height: 1.5em; }  /* 答えの文の場所は先に空け、答えても窓が動かないようにする */
   /* 名前の欄。まだ決まっていない間は、枠を太く濃くし、地の色も替え、欄の右の端に、元へ戻すボタンを出す */
+  /* 統合のボタンは字が長いので、狭い枠では折り返す */
+  #vpane [data-act=vmerge]:not(#_) { white-space: normal; }
   .named { position: relative; } #vpane .search.half { padding: 0 48px 0 10px; border: 4px solid #5c4000; background: #ffefb0; }
   .pane .named button { position: absolute; right: 4px; bottom: 4px; display: grid; place-items: center; width: 38px; height: 38px; margin: 0; padding: 0; background: none; border: 0; border-radius: 6px; box-shadow: none; } .pane .named button:hover { background: #0000001a; }
   .named svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
