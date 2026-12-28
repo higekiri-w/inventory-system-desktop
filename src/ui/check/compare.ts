@@ -11,11 +11,11 @@ const here = import.meta.dirname;
 const root = path.join(here, "../../..");
 const mock = path.join(here, "mock/nimotsu-46.html");
 
-/** アプリの画面を 1 つの HTML にまとめる */
+/** アプリの画面を 1 つの HTML にまとめる。描かないので、書体は中に入れない */
 export async function build(app: string, env = {}) {
   await run("node", [path.join(here, "build.mjs"), app], {
     cwd: root,
-    env: { ...process.env, NODE_ENV: "production", ...env },
+    env: { ...process.env, NODE_ENV: "production", LINK: "1", ...env },
   });
 }
 /** 操作のたびの「画面全体と、起きたこと」を 1 行ずつ返す。中で落ちれば、ここで落ちる */

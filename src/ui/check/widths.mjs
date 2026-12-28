@@ -1,9 +1,10 @@
 // 欄に打つ数と、表の額・数・決まった言葉が、1 行で入るかを、CSS と字の幅から計算する（D-208）。描いて見るのは overflow.mjs
-// 使い方: node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/widths.mjs <アプリ.html>。大きさと入れる値は、overflow.mjs と同じ物を使う
+// 使い方: LINK=1 node src/ui/check/build.mjs <アプリ.html> の後に、node src/ui/check/widths.mjs <アプリ.html>。大きさと入れる値は、overflow.mjs と同じ物を使う
 // ponytail: 計算しない物は 2 つ。結果の表以外の商品の名と、横に並べる flex の中の欄。欠けが出たら足す
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
+import { face } from "./fonts.ts";
 import { open } from "./open.mjs";
 import { enlarge, nameOf, SIZES, shown } from "./tour.mjs";
 import { yes } from "./yes.mjs";
@@ -24,16 +25,12 @@ const BAR = 15; // Windows の Chrome の、縦の scroll の幅
 const SHUT = [1366, 768, 417, true];
 const html = fs.readFileSync(process.argv[2], "utf8");
 const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
-const grow = [...css.matchAll(/size-adjust: ([\d.]+)%/g)].map((m) => m[1] / 100);
-assert.ok(grow.length === 2 && grow[0] === grow[1], "Meiryo UI の、ふつうと太字の倍率");
-/** 太い字の幅（em）。d は数字。無い字は、いちばん広い 1 で数える。Meiryo UI と、それが無い PC で出る BIZ UDPゴシック */
-const KANA = { れ: 0.84, の: 0.92, と: 0.71, じ: 0.75, ま: 0.81, っ: 0.7, た: 0.84, に: 0.82 };
-const MORE = { は: 0.9, り: 0.68, せ: 0.85, ん: 0.86 };
-const MEIRYO = { d: 0.677, ".": 0.347, ",": 0.347, "−": 0.833, m: 1.026, ...KANA, ...MORE };
+/** 太い字の幅（em）。画面の書体は、file から読む。控えの BIZ UDPゴシックは、測った数。d は数字で、無い字は、いちばん広い 1 で数える */
+const NOTO = face("NotoSansJP-Bold.woff").em;
 const BIZ = { d: 0.76, 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
-const em = (face, t) => [...t].reduce((a, c) => a + (face[c] ?? (/\d/.test(c) ? face.d : 1)), 0);
+const biz = (c) => BIZ[c] ?? (/\d/.test(c) ? BIZ.d : 1);
 /** どちらの書体でも入るように、広いほう */
-const wide = (t) => Math.max(em(MEIRYO, t) * grow[0], em(BIZ, t));
+const wide = (t) => Math.max(...[NOTO, biz].map((em) => sum([...t].map(em))));
 
 const OPS = {
   "*": (a, b) => a * b,
@@ -216,6 +213,16 @@ function look() {
 }
 
 const { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
+// 左のメニュー。1 つの項目は 1 行（TD-2086）
+for (const e of d.querySelectorAll("nav button")) {
+  const { borderRightWidth } = x.w.getComputedStyle(e.parentElement);
+  const { marginLeft, marginRight, paddingLeft, paddingRight, gap, fontSize } =
+    x.w.getComputedStyle(e);
+  const sides = [borderRightWidth, marginLeft, marginRight, paddingLeft, paddingRight];
+  const room = 196 - sum(sides.map(px)) - (e.querySelector("svg") ? 24 + px(gap) : 0);
+  const need = wide(e.textContent) * px(fontSize);
+  assert.ok(need <= room, `左のメニューの「${e.textContent}」: ${need}px が ${room}px に入らない`);
+}
 const one = (css) => {
   const e = d.querySelector(css);
   assert.ok(e, `「${css}」が無い`);

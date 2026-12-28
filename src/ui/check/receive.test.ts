@@ -275,6 +275,24 @@ const box = (name: string) => {
   if (!b) throw new Error(`数の欄が無い: ${name}`);
   return b;
 };
+/** 欄の中の at 字目を、マウスで押す。browser は、押した時と離した時に、選んだ範囲を外してカーソルを置く */
+const poke = async (e: HTMLInputElement, at = e.value.length) => {
+  const mouse = (t: string) => e.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1 }));
+  mouse("mousedown");
+  if (document.activeElement !== e) e.focus();
+  e.setSelectionRange(at, at);
+  mouse("mouseup");
+  e.setSelectionRange(at, at);
+  await click(e);
+};
+/** 焦点の在る欄に打つ。選んである字は置き換わり、選んでいなければ、カーソルの所に入る */
+const type = async (v: string) => {
+  const e = document.activeElement as HTMLInputElement;
+  e.setRangeText(v, e.selectionStart ?? 0, e.selectionEnd ?? 0, "end");
+  e.dispatchEvent(new Event("input", { bubbles: true }));
+  await settle();
+  return e.value;
+};
 /** 数の欄に打つ。leave なら、上の欄へ移る */
 const qty = async (name: string, v: string, leave = true) => {
   box(name).focus();
@@ -599,6 +617,21 @@ it("REQ-201・UI-RCV-D2: 積むのは、その時の仕入れの全部。版は�
   await scan(NO.red);
   expect([brief(), band()]).toEqual([[[0, red("1")], "get_receiving_draft", [0, red("1")]], ""]);
 });
+it("UI-WRITE-D1・UI-RCV-D2: 「保存しない」の返事で右の面が替わった直後の押しは、受けない", async () => {
+  await newBox();
+  await scan(NO.red);
+  next = [["save_receiving_draft", "broken"]];
+  await scan(NO.blue);
+  next = [["get_receiving_draft", "hold"]];
+  await click($("lostgo"));
+  await free();
+  took();
+  expect($("rows").children.length).toBe(1);
+  await press("#pane", "この商品を消す", 100);
+  expect([took(), $("rows").children.length]).toEqual([[], 1]);
+  await press("#pane", "この商品を消す", 600);
+  expect($("rows").children.length).toBe(0);
+});
 it("REQ-201・UI-RCV-D2: 初めの保存を待つ間に最後の行を消したら、消したことも書く。一覧に戻らない", async () => {
   await newBox();
   next = [["save_receiving_draft", "hold"]];
@@ -819,6 +852,65 @@ it("REQ-201・UI-RCV-D3: 番号の全部が合う 1 商品だけに足す。足�
   await nav("仕入れ");
   await openRow("東問屋");
   expect(missed()).toBe("");
+});
+it("REQ-201・UI-RCV-D3: 丸付きの数字を含む字は、番号とみなさない。全角の数字・空白・ハイフンは、番号のまま", async () => {
+  world.goods.push(item("eight", "紐", "49012347", 1, 10000));
+  await open();
+  await newBox();
+  const bad = "④9012347";
+  await scan(bad);
+  expect([took(), $("rows").children.length, pane()]).toEqual([[], 0, `店にない商品です${bad}`]);
+  expect($("bmiss").hidden).toBe(true);
+  // 番号の一部でも、読み替えて並べない
+  await scan("④901234");
+  expect(pane()).toBe("店にない商品です④901234");
+  // 数字で終わらない字は、品名の始まり。番号の商品には足さない
+  await scan("49012347-");
+  expect([took(), pane()]).toEqual([[], "店にない商品です49012347-"]);
+  let n = 0;
+  for (const v of ["４９０１２３４７", "4901-2347", "４９０１　２３４７", "４９０１－２３４７"]) {
+    await scan(v);
+    expect([v, brief()]).toEqual([v, [[n, `紐 ${++n} ball 100円 49012347`]]]);
+  }
+});
+it("REQ-201・UI-RCV-D3: 丸付きの数字の名の商品は、名前で足す。同じ数字の番号の商品には足さない", async () => {
+  world.goods.push(item("eight", "紐", "49012347", 1, 10000));
+  world.goods.push(item("name", "④9012347", NO.gone.replace("20", "51"), 1, 10000));
+  await open();
+  await newBox();
+  await scan("④9012347");
+  expect(brief()).toEqual([[0, "④9012347 — ball 100円"]]);
+  expect(at() === box("④9012347")).toBe(true);
+});
+it("REQ-201・UI-WRITE-D7: 届いた数と原価の欄は、移った時も、マウスで押した時も、中の数を全部選ぶ", async () => {
+  await newBox();
+  for (const v of [NO.red, NO.red, NO.blue]) await scan(v);
+  // 行の名を押して移る
+  await click(tr("毛糸 赤").firstElementChild);
+  expect(await type("12")).toBe("12");
+  // 書いた後の欄へ、もう 1 度移る
+  await click(tr("毛糸 青").firstElementChild);
+  await click(tr("毛糸 赤").firstElementChild);
+  expect(await type("8")).toBe("8");
+  // 欄そのものを押す。もう 1 度押せば、字の間に入れる
+  await poke(box("毛糸 青"));
+  expect(await type("30")).toBe("30");
+  await poke(box("毛糸 赤"));
+  await poke(box("毛糸 赤"), 0);
+  expect(await type("1")).toBe("18");
+  // 読めない字へ戻った時は、打ちかけのまま残す
+  await type("x");
+  await nav("商品");
+  expect([face(), at() === box("毛糸 赤"), (await type("y")).length]).toEqual(["box", true, 4]);
+  // 行の名を押して戻っても同じ
+  await click(tr("毛糸 赤").firstElementChild);
+  expect(await type("z")).toHaveLength(5);
+  await qty("毛糸 赤", "18");
+  await click(tr("毛糸 赤").firstElementChild);
+  await press("#pane", "原価が違う");
+  expect(await type("250")).toBe("250");
+  await poke(at() as HTMLInputElement, 1);
+  expect(await type("3")).toBe("2350");
 });
 it("REQ-201・UI-RCV-D3: 番号の相手か数え方が替わった行は、選び直すまで入れられない。名だけが替わった行は、今の名で積む", async () => {
   const twin = {

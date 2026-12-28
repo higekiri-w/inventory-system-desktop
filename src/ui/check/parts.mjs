@@ -1,5 +1,5 @@
 // 欄・選ぶ欄・ボタンを動かした画面から、覚える物（画面の file のいちばん外の変数と、state.ts の項目）を code から取り出し、
-// kinds.json と照らす。足し忘れ・消し忘れがあれば落ちる。使い方: MARK=1 で build.mjs を流し、node parts.mjs <その出力.html>
+// kinds.json と照らす。足し忘れ・消し忘れがあれば落ちる。使い方: MARK=1 LINK=1 で build.mjs を流し、node parts.mjs <その出力.html>
 import fs from "node:fs";
 import path from "node:path";
 import { Window } from "happy-dom";

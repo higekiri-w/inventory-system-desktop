@@ -5,7 +5,7 @@ import {
   type ProductUpdateRequest_Deserialize,
   type ProductWithRelations,
 } from "../../lib/bindings";
-import { R2, plain, today } from "../shared";
+import { R2, noOf, seek, today } from "../shared";
 import { on } from "../state";
 import type { Job, Reply } from "./send";
 import type { Item, Move } from "./types";
@@ -87,25 +87,25 @@ export function product(name: string): Item {
   if (!i) throw new Error(`商品が無い: ${name}`);
   return i;
 }
-/** 探す字を、語に分ける */
-export const wordsOf = (v: string) => plain(v).split(/\s+/).filter(Boolean);
-/** 全部の語が、名・番号・品番・備考のどれかに入っている */
-export const hasWords = (i: Item, words: string[]) =>
-  words.every((x) =>
-    plain(`${i.name} ${i.no} ${i.inst ?? ""} ${i.code ?? ""} ${i.note ?? ""}`).includes(x),
-  );
+const hasNo = (i: Item, no: string) => !!no && (i.no === no || i.inst === no);
+/** 打った字 v に合うか。全部の語が、名・品番・備考か番号に入っているか、番号の全部が同じ */
+export const finds = (v: string) => {
+  const has = seek(v);
+  const no = noOf(v);
+  return (i: Item) =>
+    hasNo(i, no) || has(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`, `${i.no} ${i.inst ?? ""}`);
+};
 /** 番号 no と全部が同じ商品（UI-READ-D7 の 1）。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
 export function same(no: string, list = all()) {
-  const hit = list.filter((i) => no && (i.no === no || i.inst === no));
+  const hit = list.filter((i) => hasNo(i, no));
   if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined;
   const live = hit.filter((i) => !i.gone);
   return live.length ? live : hit;
 }
 /** 打った字に合う商品（UI-HIST-D2）。番号の全部が合えば、その商品だけ */
 export const hits = (v: string) => {
-  const words = wordsOf(v);
-  const m = same(words.join(" "));
-  return m?.length ? m : all().filter((i) => hasWords(i, words));
+  const m = same(noOf(v));
+  return m?.length ? m : all().filter(finds(v));
 };
 export const newItem = (o: Seed & Pick<Item, "name" | "size" | "color" | "no" | "supplier">) => ({
   moves: o.base ? [{ w: "今日 登録したときの数", n: o.base }] : [],

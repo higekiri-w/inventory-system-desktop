@@ -30,9 +30,9 @@ export const commands = {
 	createSupplier: (name: string, defaultWholesalerId: number | null) => typedError<Supplier, CmdError>(__TAURI_INVOKE("create_supplier", { name, defaultWholesalerId })),
 	// 取引先名を変更する。
 	renameSupplier: (supplierId: number, name: string) => typedError<Supplier, CmdError>(__TAURI_INVOKE("rename_supplier", { supplierId, name })),
-	// メーカーか問屋の重複を残す側へまとめる。
+	// メーカーか問屋の重複を残す側へ統合する。
 	mergePartners: (kind: PartnerKind, sourceId: number, targetId: number) => typedError<null, CmdError>(__TAURI_INVOKE("merge_partners", { kind, sourceId, targetId })),
-	// 直前のまとめを取り消す。
+	// 直前の統合を取り消す。
 	undoPartnerMerge: () => typedError<null, CmdError>(__TAURI_INVOKE("undo_partner_merge")),
 	// メーカーのいつもの問屋を決める。null は直接。
 	setSupplierDefaultWholesaler: (supplierId: number, wholesalerId: number | null) => typedError<null, CmdError>(__TAURI_INVOKE("set_supplier_default_wholesaler", { supplierId, wholesalerId })),
@@ -916,7 +916,7 @@ export type PaginatedResult<T> = {
 	per_page: number,
 };
 
-// まとめる相手の種類
+// 統合する相手の種類
 export type PartnerKind = "supplier" | "wholesaler";
 
 // §43.8.2

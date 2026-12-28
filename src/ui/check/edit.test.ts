@@ -69,10 +69,28 @@ const rows = () => [...$("list").querySelectorAll("tr")];
 const pick = (k: number) => {
   click(rows()[k].querySelector(".pick"));
 };
+/** 欄の中の at 字目を、マウスで押す。browser は、押した時と離した時に、選んだ範囲を外してカーソルを置く */
+const poke = (e: HTMLInputElement, at = e.value.length) => {
+  const mouse = (t: string) => e.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1 }));
+  mouse("mousedown");
+  if (document.activeElement !== e) e.focus();
+  e.setSelectionRange(at, at);
+  mouse("mouseup");
+  e.setSelectionRange(at, at);
+  click(e);
+};
+/** 欄に打つ。選んである字は置き換わり、選んでいなければ、カーソルの所に入る。焦点が無い欄は、終わりの字の後ろを押して入る */
 const type = (e: HTMLInputElement | null, v: string) => {
   if (!e) throw new Error("打つ欄が無い");
-  e.value = v;
+  if (document.activeElement !== e) poke(e);
+  e.setRangeText(v, e.selectionStart ?? 0, e.selectionEnd ?? 0, "end");
   e.dispatchEvent(new Event("input", { bubbles: true }));
+};
+/** 打った字を全部選んで、打ち直す */
+const retype = (e: HTMLInputElement | null, v: string) => {
+  e?.focus();
+  e?.select();
+  type(e, v);
 };
 const box = () => $("gpane").querySelector<HTMLInputElement>("[data-job]");
 const job = async (what: string, v: string) => {
@@ -302,8 +320,17 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は�
   set("K-1", { selling_price: 500 });
   await ok({ warnings: [] });
   back(1, 100);
+  expect(took()).toEqual([]);
   expect([box()?.value, said(), undos()]).toEqual(["2", "−2m紐4", [1]]);
   expect(document.activeElement).toBe(box());
+  // 焦点が「取り消す」へ移ってから欄へ戻っても、続けて打てる
+  rows()[1].querySelector<HTMLElement>("[data-un]")?.focus();
+  back(1);
+  took();
+  set("K-2", { selling_price: 510 });
+  await ok({ warnings: [] });
+  type(box(), "5");
+  expect([box()?.value, undos()]).toEqual(["25", []]);
 });
 it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も取り消すも残る", async () => {
   await open();
@@ -359,7 +386,7 @@ it("UI-WRITE-D8: ほかから値が替わると、取り消すが消える。範
   press("廃棄・破損");
   type(box(), "6");
   expect(why()).toBe("在庫より多い");
-  type(box(), "5");
+  retype(box(), "5");
   expect(why()).toBe("");
 });
 it("UI-WRITE-D1・D8: 右の面のボタンの 2 回目は、替わった中身に当たらない。目次へ移って戻っても、取り消すは残る", async () => {
@@ -622,7 +649,7 @@ it("UI-WRITE-D8: 同じ商品を取り消して在庫が減ったら、残した
   set("K-1", { stock_quantity: 3 });
   await ok();
   expect([box()?.value, big()]).toEqual(["7", "今の在庫3→直した後7玉"]);
-  type(box(), "9");
+  retype(box(), "9");
   click($("ggo"));
   took();
   await no(denied);
@@ -752,7 +779,7 @@ it("UI-WRITE-D7・D8: 打っていない欄は、取り消した後の在庫で�
     press("在庫数を直す");
     expect(box()?.value).toBe("9");
     // 打って、開いた時の数に戻したのも、打っていないのと同じ
-    if (hide) for (const v of ["7", "9"]) type(box(), v);
+    if (hide) for (const v of ["7", "9"]) retype(box(), v);
     if (hide) filter();
     back(0);
     took();
@@ -807,12 +834,13 @@ it("UI-WRITE-D1・D8: 絞り込みの間に取り消しを断られたら、絞�
     back(0);
     took();
     await no(denied);
-    expect([hide, $("gpane").hidden, $("npane").hidden, head(), why()]).toEqual([
+    expect([hide, $("gpane").hidden, $("npane").hidden, head(), why(), box()]).toEqual([
       hide,
       false,
       true,
       "糸1",
       "断る訳",
+      null,
     ]);
     press("廃番", 100);
     expect([took(), why()]).toEqual([[], "断る訳"]);
@@ -869,7 +897,7 @@ it("UI-WRITE-D7: 廃棄に 0 を打ったら、在庫より多いとは言わな
     ["4", "在庫より多い"],
     ["3", ""],
   ]) {
-    type(box(), v);
+    retype(box(), v);
     expect([v, why(), $("ggo").hidden]).toEqual([v, says, !!says]);
   }
 });
@@ -890,4 +918,396 @@ it("UI-WRITE-D1・UI-READ-D7: 同じ番号の 2 つが絞り込みで外れて�
   // 2 回目が、替わった面のどのボタンに当たっても、何も起きない
   for (const b of now) click(b, 10, 2);
   expect([head(), took(), box(), undos()]).toEqual(["紐6", [], null, []]);
+});
+
+// 直しの確かめ（c2648）
+it("UI-WRITE-D7・REQ-205: 「在庫数を直す」の欄は、今の数を選んで開く。打った数が、前の数の後ろにつながらない", async () => {
+  await open();
+  const sentAs = (n: number) => [
+    "save_stock_count",
+    { request: { product_code: "K-2", count_value: n, business_date: "2026-12-26" } },
+  ];
+  pick(1);
+  await job("在庫数を直す", "12");
+  expect(took()).toEqual([sentAs(12)]);
+  set("K-2", { stock_quantity: 12 });
+  await ok({ id: 1, stock: 12 });
+  // 打たないまま取り消すと、戻った数で開き直す。その数も選んである
+  press("在庫数を直す");
+  await settle();
+  back(1);
+  took();
+  set("K-2", { stock_quantity: 8 });
+  await ok();
+  expect(box()?.value).toBe("8");
+  type(box(), "12");
+  expect([box()?.value, big()]).toEqual(["12", "今の在庫8→直した後12玉"]);
+  // 続けて打つ字は、後ろに入る。打ちかけは、選び直さない
+  type(box(), "0");
+  expect(box()?.value).toBe("120");
+  press("やめる");
+  // 焦点が外れている間に開き直した欄も、押して入れば、選んである
+  const reopen: Record<string, () => void> = {
+    閉じる: () => {
+      filter();
+      click($("nclose"));
+    },
+    探す: () => {
+      type($("q"), "糸");
+    },
+  };
+  for (const [how, go] of Object.entries(reopen)) {
+    press("在庫数を直す");
+    await settle();
+    go();
+    type(box(), "12");
+    expect([how, box()?.value]).toEqual([how, "12"]);
+    press("やめる");
+  }
+});
+it("UI-WRITE-D7: 数の欄をマウスで押すと、中の数を全部選ぶ。もう 1 度押すか、打った後に押せば、字の間に入る", async () => {
+  await open();
+  pick(1);
+  for (const [what, was] of [
+    ["在庫数を直す", "8"],
+    ["廃棄・破損", ""],
+    ["売価を変える", ""],
+  ]) {
+    press(what);
+    const e = box();
+    if (!e) throw new Error("打つ欄が無い");
+    expect([what, e.value]).toEqual([what, was]);
+    poke(e); // 開いた欄を、そのまま押す
+    type(e, "12");
+    expect([what, e.value]).toEqual([what, "12"]);
+    poke(e, 1); // 打っている途中に押せば、字の間に入る
+    type(e, "3");
+    expect([what, e.value]).toEqual([what, "132"]);
+    // ほかの所から戻って押すと、また全部選ぶ
+    $("q").focus();
+    poke(e, 0);
+    type(e, "45");
+    expect([what, e.value]).toEqual([what, "45"]);
+    $("q").focus();
+    for (const at of [0, 1]) poke(e, at);
+    type(e, "6");
+    expect([what, e.value]).toEqual([what, "465"]);
+    press("やめる");
+    // 開いてすぐ打った字を押しても、選び直さない
+    press(what);
+    type(box(), "12");
+    poke(box() ?? e, 1);
+    type(box(), "3");
+    expect([what, box()?.value]).toEqual([what, "132"]);
+    press("やめる");
+  }
+});
+it("UI-WRITE-D7・D8、UI-READ-D2: 取り消して一覧から外れた商品には、同じ名の商品だけが見えている間、書かせない", async () => {
+  set("K-2", { stock_quantity: 3 }); // K-1 と、名もメーカーも在庫も同じ
+  await open();
+  pick(0);
+  await job("売価を変える", "600");
+  took();
+  set("K-1", { selling_price: 600 });
+  await ok({ warnings: [] });
+  type($("nmin"), "510");
+  expect(names().slice(0, 2)).toEqual(["糸1", "糸1"]);
+  press("在庫数を直す");
+  await settle();
+  type(box(), "7");
+  filter();
+  back(0);
+  took();
+  set("K-1", { selling_price: 500 });
+  await ok({ warnings: [] });
+  filter();
+  expect([names(), row(0)[1], rows().filter((r) => r.matches(".cur")).length]).toEqual([
+    ["糸1"],
+    "510円",
+    0,
+  ]);
+  // 打った字は残すが、決めるボタンは出さない。やめても、変えるボタンが無い
+  expect([box()?.value, $("ggo").hidden, said()]).toEqual(["7", true, "糸1を500円に戻しました。"]);
+  box()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  click($("ggo"));
+  expect(took()).toEqual([]);
+  press("やめる");
+  const buttons = () => [...$("gpane").querySelectorAll("button")].map(text);
+  expect([head(), buttons()]).toEqual(["糸1", ["在庫の履歴を見る"]]); // 移るだけのボタンは残る
+  // 一覧に戻れば、また書ける
+  retype($("nmin"), "");
+  expect([buttons().includes("売価を変える"), rows()[0].matches(".cur")]).toEqual([true, true]);
+});
+it("UI-WRITE-D8: 先頭に残した商品が、別の商品の取り消しで一覧から消えたら、その商品には書かせない。打ちかけは残る", async () => {
+  await open();
+  pick(4);
+  await job("売価を変える", "700");
+  took();
+  set("K-5", { selling_price: 700 });
+  await ok({ warnings: [] });
+  pick(0);
+  press("廃番");
+  took();
+  set("K-1", { is_discontinued: true });
+  await ok();
+  expect([names()[0], did()]).toEqual(["糸1", "✓ 廃番 しない → する取り消す"]);
+  press("廃棄・破損");
+  type(box(), "1");
+  back(4);
+  took();
+  set("K-5", { selling_price: 500 });
+  await ok({ warnings: [] });
+  expect([names().length, head(), box()?.value, $("ggo").hidden]).toEqual([
+    6,
+    "糸1廃番",
+    "1",
+    true,
+  ]);
+  press("やめる");
+  expect([did(), [...$("gpane").querySelectorAll("button")].map(text)]).toEqual([
+    "",
+    ["在庫の履歴を見る"],
+  ]);
+  // 廃番も出せば、また書ける
+  $("ngone").value = "all";
+  $("ngone").dispatchEvent(new Event("change", { bubbles: true }));
+  expect(did()).toBe("✓ 廃番 しない → する取り消す");
+});
+it("UI-WRITE-D7: 日本語の変換中の上下の矢印では、数が動かない", async () => {
+  await open();
+  pick(0);
+  press("在庫数を直す");
+  await settle();
+  type(box(), "７");
+  for (const isComposing of [true, false]) {
+    const e = new KeyboardEvent("keydown", {
+      key: "ArrowDown",
+      bubbles: true,
+      cancelable: true,
+      isComposing,
+    });
+    box()?.dispatchEvent(e);
+    expect([box()?.value, e.defaultPrevented]).toEqual(isComposing ? ["７", false] : ["6", true]);
+  }
+});
+it("UI-READ-D7: 丸付きの数字を含む品名は、番号とみなさない。全角の数字・空白・ハイフンは、番号のまま", async () => {
+  set("K-5", { name: "④9012347" });
+  set("K-6", { jan_code: "49012347" });
+  await open();
+  const enter = () =>
+    $("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  for (const [v, name] of [
+    ["④9012347", "④9012347"],
+    ["４９０１２３４７", "紐6"],
+    ["4901-2347", "紐6"],
+    ["４９０１　２３４７", "紐6"],
+    ["４９０１－２３４７", "紐6"],
+    ["紐49012347", "合う商品はありません"],
+    ["4901-2348", "この番号の商品は、登録されていません"],
+  ]) {
+    pick(names().indexOf("紐6")); // 同じ数字の番号の商品を、先に選んである
+    retype($("q"), v);
+    enter();
+    expect([v, head(), names().includes(name)]).toEqual([v, name, /紐6|④/.test(name)]);
+    if (v.startsWith("④")) expect(names()).toEqual([v]);
+    retype($("q"), "");
+  }
+});
+it("UI-READ-D7: 数字で終わらない字は、番号とみなさない。品名の始まりを打っても、別の商品に決まらない", async () => {
+  set("K-5", { name: "49012347-白" });
+  set("K-6", { jan_code: "49012347" });
+  await open();
+  for (const v of ["49012347-", "49012347"]) {
+    retype($("q"), v);
+    $("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect([v, head()]).toEqual([v, v.endsWith("-") ? "49012347-白" : "紐6"]);
+  }
+});
+it("UI-WRITE-D1: 絞り込みの「閉じる」を続けて押しても、2 回目は、現れた面のボタンに当たらない", async () => {
+  await open();
+  pick(1);
+  press("在庫数を直す");
+  await settle();
+  type(box(), "12");
+  filter();
+  click($("nclose"));
+  click($("gpane").querySelector('[data-step="1"]'), 100, 2);
+  expect(box()?.value).toBe("12");
+  press("やめる", 600);
+  filter();
+  click($("nclose"));
+  press("廃番", 100);
+  expect(took()).toEqual([]);
+  // 左の「絞り込み・並び」で閉じたら、すぐ受ける
+  filter();
+  filter();
+  press("廃番", 100);
+  expect(took()).toHaveLength(1);
+  await no(denied);
+});
+it("UI-WRITE-D7・UI-READ-D7: 探す欄の Enter で絞り込みを閉じても、同じ商品なら、打った字と訳が残る", async () => {
+  set("K-1", { jan_code: "49012347" });
+  await open();
+  const enter = () =>
+    $("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  for (const [q, what, v, says] of [
+    ["", "在庫数を直す", "7", ""],
+    ["49012347", "廃棄・破損", "4", "在庫より多い"],
+  ]) {
+    retype($("q"), q);
+    pick(0);
+    press(what);
+    type(box(), v);
+    filter();
+    enter();
+    expect([$("npane").hidden, head(), box()?.value, why()]).toEqual([true, "糸1", v, says]);
+  }
+  // 直して先頭に出した商品も、選んだまま
+  retype($("q"), "");
+  pick(5);
+  press("廃番");
+  took();
+  set("K-6", { is_discontinued: true });
+  await ok();
+  expect(text($("gpane"))).toContain("売価を変える"); // 先頭の 1 行も、一覧に在る
+  press("売価を変える");
+  type(box(), "700");
+  enter();
+  expect([head(), box()?.value]).toEqual(["紐6廃番", "700"]);
+  // 商品が替わるときは、残さない
+  retype($("q"), "49012347");
+  enter();
+  expect([head(), box()]).toEqual(["糸1", null]);
+});
+it("UI-WRITE-D8: 同じ商品の取り消しを断られても、打ちかけた字は残る。打っていない欄は、今の在庫で開き直す", async () => {
+  await open();
+  pick(0);
+  await job("在庫数を直す", "9");
+  took();
+  set("K-1", { stock_quantity: 9 });
+  await ok({ id: 1, stock: 9 });
+  press("売価を変える");
+  type(box(), "780");
+  back(0);
+  took();
+  await no(denied);
+  expect([head(), box()?.value, why(), $("ggo").hidden, undos()]).toEqual([
+    "糸1",
+    "780",
+    "断る訳",
+    false,
+    [0],
+  ]);
+  expect(document.activeElement === box()).toBe(true);
+  // 残した字に、今の在庫に合わない訳が在れば、それも出る
+  press("やめる");
+  press("廃棄・破損");
+  type(box(), "5");
+  back(0);
+  took();
+  set("K-1", { stock_quantity: 3 });
+  await no(denied);
+  const says = () => [...$("gpane").querySelectorAll("[role=alert]")].map(text);
+  expect([box()?.value, says(), undos()]).toEqual(["5", ["断る訳", "在庫より多い"], []]);
+  // 次に、ほかの商品を取り消せたら、前の訳は残らない
+  pick(4);
+  await job("売価を変える", "700");
+  took();
+  set("K-5", { selling_price: 700 });
+  await ok({ warnings: [] });
+  pick(0);
+  await job("在庫数を直す", "9");
+  took();
+  set("K-1", { stock_quantity: 9 });
+  await ok({ id: 2, stock: 9 });
+  press("在庫数を直す");
+  await settle();
+  back(0);
+  took();
+  set("K-1", { stock_quantity: 3 });
+  await no(denied);
+  expect([box()?.value, big(), says(), $("ggo").hidden]).toEqual(["3", "3玉", ["断る訳"], true]);
+  type(box(), "7");
+  back(4);
+  took();
+  set("K-5", { selling_price: 500 });
+  await ok({ warnings: [] });
+  expect([box()?.value, why(), $("ggo").hidden]).toEqual(["7", "", false]);
+});
+it("UI-WRITE-D7: 在庫が範囲の商品は、売価・廃番を書いた後と取り消した後にも、数え直しを頼む", async () => {
+  await open();
+  pick(2);
+  const ask = "棚の数を「在庫数を直す」で打ってください。";
+  for (const [what, o, first, was, second] of [
+    [
+      "売価",
+      { selling_price: 700 },
+      "700円にしました。",
+      { selling_price: 500 },
+      "500円に戻しました。",
+    ],
+    [
+      "廃番",
+      { is_discontinued: true },
+      "廃番にしました。",
+      { is_discontinued: false },
+      "の廃番をやめました。",
+    ],
+  ] as const) {
+    if (what === "売価") await job("売価を変える", "700");
+    else press("廃番");
+    took();
+    set("K-3", o);
+    await ok({ warnings: [] });
+    expect(said()).toBe(`糸3を${first}${ask}`);
+    press("取り消す");
+    took();
+    set("K-3", was);
+    await ok({ warnings: [] });
+    expect(said()).toBe(`糸3${what === "売価" ? "を" : ""}${second}${ask}`);
+  }
+});
+it("UI-WRITE-D7: 在庫がマイナスの商品は、空の欄で開く。−＋ でも、打っても決められる", async () => {
+  set("K-1", { stock_quantity: -4 });
+  await open();
+  pick(0);
+  press("在庫数を直す");
+  await settle();
+  expect([box()?.value, big()]).toEqual(["", "-4玉"]);
+  click($("gpane").querySelector('[data-step="1"]'));
+  expect([box()?.value, big(), $("ggo").hidden]).toEqual(["1", "今の在庫-4→直した後1玉", false]);
+  retype(box(), "0");
+  click($("ggo"));
+  expect(took()).toEqual([
+    [
+      "save_stock_count",
+      { request: { product_code: "K-1", count_value: 0, business_date: "2026-12-26" } },
+    ],
+  ]);
+  await no(denied);
+});
+it("UI-WRITE-D8: 一覧の「取り消す」を続けて押しても、2 回目が行に当たって、打ちかけた数を消さない", async () => {
+  await open();
+  pick(0);
+  await job("売価を変える", "700");
+  took();
+  set("K-1", { selling_price: 700 });
+  await ok({ warnings: [] });
+  pick(4);
+  press("廃棄・破損");
+  type(box(), "3");
+  back(0);
+  took();
+  set("K-1", { selling_price: 500 });
+  await ok({ warnings: [] });
+  const cell = () => rows()[0].querySelector(".word");
+  click(cell(), 150, 2);
+  expect([head(), box()?.value]).toEqual(["紐5", "3"]);
+  click(cell(), 600);
+  expect([head(), box()]).toEqual(["糸1", null]);
+  // 打っていなければ、行はすぐ選べる
+  press("売価を変える");
+  press("やめる");
+  click(rows()[4].querySelector(".pick"), 100);
+  expect(head()).toBe("紐5");
 });
