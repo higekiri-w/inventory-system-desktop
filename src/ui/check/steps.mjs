@@ -1300,11 +1300,13 @@ function typeNew({ $, click, nav, row, put, w }) {
   });
   assert.deepEqual([pane.querySelector("h2").textContent, box()?.value], [other, "800"]);
   act("stop");
-  // 色違いをまとめた一覧から外れた商品は、右の面から取り消せる
+  // 色違いをまとめた一覧から外れた商品は、右の面から取り消せるが、ほかは直せない
   change("gsort", "fold");
   act("gone");
+  assert.equal(has("price"), false, "まとめた一覧に無い商品を直せる");
   click(pane.querySelector("[data-un]"));
   assert.equal(pane.querySelector("h2").textContent, other);
+  assert.ok(has("price"));
   // 丸付きの数字は、番号でない。全角とハイフンは番号
   for (const [v, name] of [
     ["２９００００００－００００１", "コットン糸 赤"],

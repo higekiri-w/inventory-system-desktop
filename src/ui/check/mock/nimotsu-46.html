@@ -962,13 +962,13 @@ let adding = false, pick = items[0], job = null, said = "", back = null;  // job
 let dids = [], pin = null, turnedAt = 0;  // pin は、いま直した商品。一覧から外れたら先頭に出す
 const DTEXT = { price: i => `${i.price}円`, stock: i => `${have(i)}${i.unit}`, gone: i => i.gone ? "する" : "しない" };
 const didOf = i => dids.find(r => r.i === i && DTEXT[r.at](i) === r.b), drop = i => { dids = dids.filter(r => r.i !== i); };
-const busy = () => job || split || noteEdit || lowEdit, still = i => busy() || !listed() ? undefined : didOf(i);
+const busy = () => job || split || noteEdit || lowEdit, still = i => busy() || !(listed() || i === pin) ? undefined : didOf(i);
 // 右の面が at に替わってから 0.5 秒の押しは、document（−＋ と、ほかの画面へ移るボタン）へも伝えずに捨てる。detail が 0 なのは、キーボードと検査
 const soon = (e, at) => { const hit = e.detail > 0 && Date.now() - at < 500; if (hit) e.stopPropagation(); return hit; };
 const unb = i => `<button type="button" class="unb drop" data-un="" aria-label="${i.name}の変更を取り消す">取り消す</button>`;
 const flash = (...v) => { if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return; v.flatMap(x => x ? [x, ...x.querySelectorAll("*")] : []).forEach(e => e.animate([{ offset: 0, backgroundColor: "#0067c0", color: "#fff" }], 900)); };
 const trs = () => [...$("list").querySelectorAll("tr:not(.part)")], lines = () => { const v = shown(); return topOf(v) ? [pin, ...v] : v; }, listed = () => lines().includes(pick);  // listed は、選んだ商品が今の一覧に在る。無い間は、右の面から書かせない
-const topOf = v => !pin || v.includes(pin) || !didOf(pin) ? null : pin;
+const topOf = v => sortBy() === "fold" && !$("q").value.trim() || !pin || v.includes(pin) || !didOf(pin) ? null : pin;
 function write(i, at, put, text, undo) {  // undo が在れば、直した所に残す
   const a = DTEXT[at](i); put(); drop(i); back = null;
   if (undo) { dids = [{ i, at, a, b: DTEXT[at](i), undo }, ...dids].slice(0, 5); job = null; }
@@ -1199,7 +1199,7 @@ function gpress(e, act) {
     if (act === "lowoff") { pick.limit = null; said = `${pick.name}は、知らせません。`; }
     lowEdit = false;
   }
-  else if (act === "sale") { pick.sale = !pick.sale; said = pick.sale ? `${pick.name}を処分価格にしました。` : `${pick.name}の処分価格をやめました。`; if (pick.sale) { gpaint(); paint(); if (listed()) { gpaneFocus("price"); return; } } }
+  else if (act === "sale") { pick.sale = !pick.sale; said = pick.sale ? `${pick.name}を処分価格にしました。` : `${pick.name}の処分価格をやめました。`; if (pick.sale && listed()) { gpaint(); paint(); gpaneFocus("price"); return; } }
   else if (act === "edit") { openEdit(pick); return; }
   else if (act === "noteedit") noteEdit = true;
   else if (act === "noteno") noteEdit = false;

@@ -252,7 +252,7 @@ const NARROW = {
 };
 const FIELDS = Object.keys(NARROW) as (keyof typeof NARROW)[];
 const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
-/** 打った字の全部が番号の形なら、その番号の商品。plain を通すと、丸付きの数字も番号になるので、打った字のまま見る */
+/** 打った字の全部が番号の形なら、その番号。plain を通すと、丸付きの数字も番号になるので、打った字のまま見る */
 const typedNo = () => /^\d+$/.exec(half($("q").value).replace(/[\s-]/g, ""))?.[0];
 const hasNo = (i: Item, no?: string) => !!no && (i.no === no || i.inst === no);
 const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
@@ -357,7 +357,7 @@ export const setFind = (v: string): void => {
 
 // ---- 描く
 let rows: Item[] = [];
-let top: Item | undefined; // 直して一覧から外れた商品。先頭に出す（色違いをまとめた一覧では、右の面だけ）
+let top: Item | undefined; // 直して一覧から外れた商品。先頭に出す
 let folds: Item[][] | null = null; // 色違いをまとめた一覧
 let sort = "";
 let words: string[] = [];
@@ -384,7 +384,7 @@ function glist() {
     for (const i of rows) g.set(serKey(i), [...(g.get(serKey(i)) ?? []), i]);
     folds = [...g.values()];
   }
-  top = !pin || rows.includes(pin) || !didOf(pin) ? undefined : pin;
+  top = folds || !pin || rows.includes(pin) || !didOf(pin) ? undefined : pin;
   // 並ぶ商品が同じなら、行を作り直さずに描く。下まで動かした後は何千行も在り、押すたびに待つため。
   // PART までの短い一覧は待たないので、下絵と同じに作り直す（比べる検査は、押した行が外れることも見る）
   if (rows.length > PART && rows.length === was.length && rows.every((i, k) => i === was[k]))
@@ -879,7 +879,7 @@ function Rows() {
   return (
     <List id="list" onClick={listClick}>
       <Fragment key={n}>
-        {top && !folds && <Row i={top} />}
+        {top && <Row i={top} />}
         {folds
           ? folds.map((v) => <Fold v={v} key={serKey(v[0])} />)
           : rows.slice(0, drawn).map((i, k) => <Row i={i} k={k} key={k} />)}
@@ -981,8 +981,8 @@ const Series = ({ i }: { i: Item }) => (
     </div>
   </>
 );
-/** 右の面に出す「取り消す」。打っている間は出さない */
-const still = (i: Item) => (busy() || !listed() ? undefined : didOf(i));
+/** 右の面に出す「取り消す」。打っている間は出さない。いま直した商品は、色違いをまとめた一覧から外れても出す */
+const still = (i: Item) => (busy() || !(listed() || i === pin) ? undefined : didOf(i));
 const bare = (t: string) => t.replace(/[^0-9.]+$/, "");
 /** 進める数を打つと、前と後の 2 つを出す */
 function Big({ i }: { i: Item }) {

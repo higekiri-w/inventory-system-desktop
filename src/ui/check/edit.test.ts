@@ -318,6 +318,14 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は�
   back(1, 100);
   expect([box()?.value, said(), undos()]).toEqual(["2", "−2m紐4", [1]]);
   expect(document.activeElement).toBe(box());
+  // 焦点が「取り消す」へ移ってから欄へ戻っても、続けて打てる
+  rows()[1].querySelector<HTMLElement>("[data-un]")?.focus();
+  back(1);
+  took();
+  set("K-2", { selling_price: 510 });
+  await ok({ warnings: [] });
+  type(box(), "5");
+  expect([box()?.value, undos()]).toEqual(["25", []]);
 });
 it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も取り消すも残る", async () => {
   await open();
@@ -802,12 +810,13 @@ it("UI-WRITE-D1・D8: 絞り込みの間に取り消しを断られたら、絞�
     back(0);
     took();
     await no(denied);
-    expect([hide, $("gpane").hidden, $("npane").hidden, head(), why()]).toEqual([
+    expect([hide, $("gpane").hidden, $("npane").hidden, head(), why(), box()]).toEqual([
       hide,
       false,
       true,
       "糸1",
       "断る訳",
+      null,
     ]);
     press("廃番", 100);
     expect([took(), why()]).toEqual([[], "断る訳"]);
@@ -957,6 +966,13 @@ it("UI-WRITE-D7: 数の欄をマウスで押すと、中の数を全部選ぶ。
     for (const at of [0, 1]) poke(e, at);
     type(e, "6");
     expect([what, e.value]).toEqual([what, "465"]);
+    press("やめる");
+    // 開いてすぐ打った字を押しても、選び直さない
+    press(what);
+    type(box(), "12");
+    poke(box() ?? e, 1);
+    type(box(), "3");
+    expect([what, box()?.value]).toEqual([what, "132"]);
     press("やめる");
   }
 });
@@ -1148,8 +1164,8 @@ it("UI-WRITE-D8: 同じ商品の取り消しを断られても、打ちかけた
   took();
   set("K-1", { stock_quantity: 3 });
   await no(denied);
-  const says = [...$("gpane").querySelectorAll("[role=alert]")].map(text);
-  expect([box()?.value, says, undos()]).toEqual(["5", ["断る訳", "在庫より多い"], []]);
+  const says = () => [...$("gpane").querySelectorAll("[role=alert]")].map(text);
+  expect([box()?.value, says(), undos()]).toEqual(["5", ["断る訳", "在庫より多い"], []]);
   // 次に、ほかの商品を取り消せたら、前の訳は残らない
   pick(4);
   job("売価を変える", "700");
@@ -1166,7 +1182,7 @@ it("UI-WRITE-D8: 同じ商品の取り消しを断られても、打ちかけた
   took();
   set("K-1", { stock_quantity: 3 });
   await no(denied);
-  expect([box()?.value, big(), why(), $("ggo").hidden]).toEqual(["3", "3玉", "断る訳", true]);
+  expect([box()?.value, big(), says(), $("ggo").hidden]).toEqual(["3", "3玉", ["断る訳"], true]);
   type(box(), "7");
   back(4);
   took();
