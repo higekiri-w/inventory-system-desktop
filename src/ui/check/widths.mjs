@@ -245,6 +245,12 @@ $("rdept").value = $("rdept").options[1].value;
 click($("rgo"));
 go("hist");
 look();
+// 取り消した後の、入れ直す数
+go("goods");
+see(`#gpane ${act("loss")}`);
+put(one("#gpane [data-job]"), 1);
+click($("ggo"));
+see("#gpane [data-go=hist]", `#wpane ${act("wcancel")}`);
 // 売価を変えた結果の、「前」と「新しい」
 go("reprice");
 put($("xq"), "ファスナー 20cm 紺");

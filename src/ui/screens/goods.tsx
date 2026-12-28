@@ -10,6 +10,7 @@ import {
 } from "react";
 import { paint } from "../box";
 import { kept, type Kept, type Win } from "../confirm";
+import { now } from "../data/box";
 import { reg } from "../data/config";
 import {
   MAX_SELLING_PRICE,
@@ -22,23 +23,28 @@ import {
   askUncount,
   askUnloss,
   deptName,
+  hasWords,
   items,
+  key,
   mates,
   moveStock,
   onceReset,
   partsOf,
   prod,
+  same,
   saveItem,
   serKey,
   serName,
   unmove,
+  wordsOf,
   type Wrote,
 } from "../data/goods";
+import { reader, toRow, todayText } from "../data/hist";
 import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
 import { DIRECT, dealer, houseKey, houseOf } from "../data/regist";
 import { pace } from "../data/sales";
 import { type Reply, send } from "../data/send";
-import type { Item, Move } from "../data/types";
+import type { Happened, Item, Move } from "../data/types";
 import {
   Ask,
   Btn,
@@ -67,6 +73,7 @@ import {
   $,
   R2,
   byText,
+  dayName,
   digits,
   flash,
   focusIn,
@@ -80,7 +87,6 @@ import {
 } from "../shared";
 import { S, on, type State } from "../state";
 import { coming, few, lowLine, ruleText } from "./config";
-import { events } from "./hist";
 import { summary } from "./home";
 import { openEdit, rpaint } from "./regist";
 import { Add, crumbs } from "./shell";
@@ -107,6 +113,8 @@ interface Did {
   a: string;
   b: string;
   undo: () => void;
+  /** 書いた記録の番号。id は数、record_id は廃棄 */
+  rec: { id?: number; record_id?: number };
 }
 const TEXT: Record<At, (i: Item) => string> = {
   price: (i) => `${i.price}円`,
@@ -122,6 +130,10 @@ const drop = (i: Item) => {
   dids = dids.filter((r) => r.i !== i);
 };
 const undo = (i: Item) => didOf(i)?.undo();
+/** 履歴で取り消した記録の「取り消す」だけを消す。在庫が同じ数のままだと、値の比べでは消えない（UI-HIST-D6） */
+export const forget = (loss: boolean, id: number) => {
+  dids = dids.filter((r) => (loss ? r.rec.record_id : r.rec.id) !== id);
+};
 /** 右の面が、右の面の押しか返事で替わった時。素早い 2 回目を、替わった中身で受けない（UI-WRITE-D1） */
 let turned = 0;
 const soon = (e: MouseEvent) => !!e.detail && Date.now() - turned < 500;
@@ -138,7 +150,7 @@ const footView = view();
 
 // ---- 1 つの数を直す仕事と、ばらす仕事
 /** 在庫と廃棄の欄が受ける、いちばん大きい数（UI-WRITE-D7） */
-const MAX_COUNT = 9999;
+export const MAX_COUNT = 9999;
 interface Job {
   ask: string;
   go: string;
@@ -249,7 +261,9 @@ const NARROW = {
   nmax: "",
 };
 const FIELDS = Object.keys(NARROW) as (keyof typeof NARROW)[];
-const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
+const typedWords = () => wordsOf($("q").value);
+/** 打った番号と全部が同じ商品。絞り込みに関わらず、店の全部から見る */
+const read = () => same(typedWords().join(" "));
 const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
 const orderTo = (i: Item) =>
   houseOf(i.supplier) || (i.supplier ? `${i.supplier}（${DIRECT}）` : "仕入れ先なし");
@@ -258,11 +272,7 @@ const soldOut = (i: Item) => (i.range?.[1] ?? have(i)) <= 0;
 function found() {
   const words = typedWords();
   return all()
-    .filter((i) =>
-      words.every((x) =>
-        plain(`${i.name} ${i.no} ${i.inst ?? ""} ${i.code ?? ""} ${i.note ?? ""}`).includes(x),
-      ),
-    )
+    .filter((i) => hasWords(i, words))
     .sort((a, b) => byText(a.group, b.group) || byText(a.size, b.size) || byText(a.color, b.color));
 }
 export function shown(g = $("ngone").value): Item[] {
@@ -390,9 +400,40 @@ function gpane() {
   series = all()
     .filter((i) => serKey(i) === S.ser && goneOk(i, g))
     .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
+  recent = null;
   if (typing) paneView.patch();
   else paneView.redraw();
+  readRecent();
 }
+/** 新しい 2 件。lost は読めなかった、null はまだ */
+let recent: Happened[] | "lost" | null = null;
+const recents = reader();
+/** 右の面を作り直すたびに読む。前の商品と、書く前の返事は出さない（UI-HIST-D7） */
+function readRecent() {
+  recents.stop();
+  const i = S.pick as Item | undefined;
+  if (!i || done || S.ser || S.adding || busy()) return;
+  recents.ask({ product_codes: [key(i)], date_from: null, group: null, per_page: 2 }, (a) => {
+    recent = "why" in a ? "lost" : a.items.map(toRow);
+    paneView.patch();
+  });
+}
+/** 「在庫数を直す」の間に出す、今日の出入り。ok になるまで、数を決めさせない（UI-HIST-D7） */
+let today = { ok: false, text: "" };
+const todays = reader(() => {
+  today.text = "今日の出入りを読んでいます";
+  paneView.patch();
+});
+function readToday(i: Item) {
+  todays.ask({ product_codes: [key(i)], date_from: now(), group: null, per_page: 200 }, (a) => {
+    const known = !("why" in a) && a.total_count <= 200;
+    today = { ok: true, text: known ? todayText(a.items) : "今日の出入りを読めませんでした。" };
+    paneView.patch();
+    gfoot();
+  });
+}
+/** 数を決めてよい */
+const may = () => S.job?.type !== "count" || today.ok;
 /** 右の面で、数や字を打っている */
 const busy = () => !!S.job || !!S.split || noteEdit || lowEdit;
 /** 下の帯が「全部の値札を替えた」を出している。1 商品の操作を開いている間は、打った値で決められなくても出さない */
@@ -422,7 +463,7 @@ export function gfoot(): void {
     const d = R2(r.to(pick, r.v) - (price ? (pick.price ?? 0) : have(pick)));
     const unit = price ? "円" : pick.unit === "m" ? "m" : "点";
     foot = {
-      hidden: false,
+      hidden: !may(),
       go: r.go,
       will: (
         <>
@@ -470,23 +511,16 @@ export const choose = (i: Item): void => {
 };
 /** 選んでいない印。S.pick の型には出していない */
 const none = undefined as unknown as Item;
-/** 番号 no と全部が同じ商品（UI-READ-D7 の 1）。初めは、探す欄に打った番号を、絞り込みに関わらず店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
-export function same(no = typedWords().join(" "), list = all()) {
-  const hit = list.filter((i) => no && (i.no === no || i.inst === no));
-  if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined;
-  const live = hit.filter((i) => !i.gone);
-  return live.length ? live : hit;
-}
 /** 打った番号の商品が、店の全部に無い */
-const unknown = () => same()?.length === 0;
+const unknown = () => read()?.length === 0;
 /** 打った番号の商品のうち、絞り込みで一覧に出ていない物 */
 const missed = () => {
   const f = shown();
-  return (same() ?? []).filter((i) => !f.includes(i));
+  return (read() ?? []).filter((i) => !f.includes(i));
 };
 /** 一覧から選ぶ商品。番号なら、一部だけ合う商品は選ばない。全部が合う商品が 2 つあれば、押すまで選ばない */
 function aim(f: Item[]) {
-  const m = same();
+  const m = read();
   if (m) return m.length === 1 && f.includes(m[0]) ? m[0] : none;
   return f.includes(S.pick) ? S.pick : (f.at(0) ?? none);
 }
@@ -511,7 +545,7 @@ const resift = () => {
 };
 /** Enter。読んだ番号の商品が絞り込みで外れていれば、絞り込みを外して出す（この if を消せば、外さない形に戻る） */
 export function lookUp(): void {
-  const m = same();
+  const m = read();
   const keep = m?.includes(S.pick); // 番号の全部が合う商品を、もう選んである
   let f = shown();
   if (!keep && m?.some((i) => !f.includes(i))) {
@@ -1039,6 +1073,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
   const err = bad && <Err>{bad}</Err>;
   return (
     <Ask title={ask}>
+      {type === "count" && today.text && <p className="quiet">{today.text}</p>}
       {type === "price" ? (
         <>
           <label>
@@ -1127,9 +1162,6 @@ function Low({ i }: { i: Item }) {
 }
 /** 直した数が入ったかをその場で見られるよう、新しい 2 件だけを出す。続きは履歴で見る */
 function Recent({ i }: { i: Item }) {
-  const v = events()
-    .filter((e) => e.i === i)
-    .slice(0, 2);
   return (
     <>
       <div className="mv">
@@ -1138,12 +1170,14 @@ function Recent({ i }: { i: Item }) {
           在庫の履歴を見る
         </button>
       </div>
-      {v.length > 0 && (
-        <dl className="slim">
-          {v.map((e, k) => (
+      {recent === "lost" ? (
+        <p className="quiet mv2">最近の動きを読めませんでした</p>
+      ) : (
+        <dl className="slim mv2">
+          {recent?.map((e, k) => (
             <div key={k}>
-              <dt>{`${e.day === "12月22日" ? "今日" : e.day} ${e.kind}`}</dt>
-              <dd>{sign(e.n)}</dd>
+              <dt>{`${e.day === dayName(now(), now()) ? "今日" : e.day} ${e.what}`}</dt>
+              <dd>{e.n === null ? `${e.after}${i.unit}` : sign(e.n)}</dd>
             </div>
           ))}
         </dl>
@@ -1156,6 +1190,13 @@ function regPrice(i: Item) {
   if (i.reg === i.price) return `${i.reg}円`;
   return unsent(i) ? <span className="ng">{i.reg}円のまま</span> : `${i.reg}円のまま`;
 }
+/** JAN か店内コード。履歴の右の面も使う */
+export const numbers = (i: Item) => {
+  const no = (t: string) => <span className="jan">{t}</span>;
+  const v: [string, ReactNode][] = [[inst(i.no) ? "店内コード" : "JAN", no(i.no)]];
+  if (i.inst) v.push(["店内コード", no(i.inst)]);
+  return v;
+};
 function Facts({ i }: { i: Item }) {
   const v: [string, ReactNode][] = [[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`]];
   if (!i.clash && on("link")) v.push(["レジの売価", regPrice(i)]);
@@ -1164,9 +1205,7 @@ function Facts({ i }: { i: Item }) {
   if (!i.gone && !i.sale && on("list")) v.push(["知らせる数", ruleText(i)]);
   if (coming(i)) v.push(["次の入荷", "仕入れの途中"]);
   if (i.supplier) v.push(["問屋", dealer(i.supplier)]);
-  const no = (t: string) => <span className="jan">{t}</span>;
-  v.push([inst(i.no) ? "店内コード" : "JAN", no(i.no)]);
-  if (i.inst) v.push(["店内コード", no(i.inst)]);
+  v.push(...numbers(i));
   if (i.code) v.push(["品番", i.code]);
   if (i.note) v.push(["備考", i.note]);
   return <Slim rows={v} />;
@@ -1262,7 +1301,7 @@ function Work({ i }: { i: Item }) {
   if (lowEdit) return <Low i={i} />;
   return (
     <>
-      {on("hist") && <Recent i={i} />}
+      <Recent i={i} />
       <Facts i={i} />
       <Asks i={i} />
       <Menus i={i} />
@@ -1373,8 +1412,9 @@ function paneKey(e: KeyboardEvent) {
   if (S.split) (splitOk(S.split) ? $("ggo") : (empty() ?? box)).focus();
   else if (noteEdit && !S.job) focusIn("gpane", "[data-act=noteok]");
   else if (lowEdit && !S.job) focusIn("gpane", "[data-act=lowone]");
-  else if (ready()) $("ggo").focus();
-  else if (S.job?.v === null && !box.value.trim()) err(box, "数を打つ");
+  else if (ready()) {
+    if (may()) $("ggo").focus();
+  } else if (S.job?.v === null && !box.value.trim()) err(box, "数を打つ");
 }
 // ---- 書いて、直した所に「取り消す」を残す（D-217）
 /** 送って、裏側の値に替え、直した所を見せる。undo を渡すと、「取り消す」を 1 商品に 1 つ、新しい 5 商品だけ残す */
@@ -1395,7 +1435,8 @@ function write<T>(
       drop(i);
       S.back = null;
       if (undo) {
-        dids = [{ i, at, a, b: TEXT[at](i), undo: undo(v) }, ...dids].slice(0, 5);
+        const rec = (v ?? {}) as Did["rec"];
+        dids = [{ i, at, a, b: TEXT[at](i), undo: undo(v), rec }, ...dids].slice(0, 5);
         S.job = null;
       }
       pin = i;
@@ -1482,7 +1523,7 @@ const setStock = (i: Item, loss: boolean, whole: number) => {
   write<{ id?: number; record_id?: number }>(
     i,
     "stock",
-    loss ? askLoss(i, whole) : askCount(i, whole),
+    loss ? askLoss(i, { whole }) : askCount(i, whole),
     () => `${i.name}は、${TEXT.stock(i)}になりました。${range()}`,
     ({ id = 0, record_id = 0 }) =>
       () => {
@@ -1602,9 +1643,11 @@ function press(act: string) {
   if (act === "lowone" && !saveLow([i], i.name)) return;
   if (act === "lowname" && !saveLow(mates(i), serName(i))) return;
   if (act in jobs) S.job = { type: act, v: null, whole: 0 };
+  today = { ok: false, text: "" };
   ACTS[act]?.(i);
   if (act.startsWith("low") && act !== "lowedit") lowEdit = false;
   gpaint();
+  if (act === "count") readToday(i);
   paint();
   const field = "[data-job], [data-note], [data-cut]";
   if (act === "sale" && i.sale) focusIn("gpane", "[data-act=price]");

@@ -3,7 +3,7 @@
 import { everything, moveStock, saveItem, unmove } from "../../data/goods";
 import { brands, houses, lateCut } from "../../data/regist";
 import type { Item, Move } from "../../data/types";
-import { R2, dkey, have, today } from "../../shared";
+import { R2, dkey, have, today, ymd } from "../../shared";
 import { S, SCENE } from "../../state";
 export { MAX_COST_PRICE_CENTI, MAX_SELLING_PRICE } from "../../../lib/bindings.ts"; // 数字は写さない。.ts を付けると、差し替わらない
 
@@ -19,7 +19,7 @@ const at = (r: unknown): Now => ({
   },
 });
 const error = { kind: "internal", message: "", error_id: "E-20261226-120000-abcd" };
-const reply = (name = "", data: object | number | string | null = null) =>
+export const reply = (name = "", data: object | number | string | null = null) =>
   at(name.includes("失敗の見本") ? { status: "error", error } : { status: "ok", data });
 const named = (id: number, name: string) => reply(name, { id, name });
 const refuse = (kind: string) =>
@@ -30,6 +30,7 @@ const baks = (where: string) =>
     return { file_name: name, file_path: where + name, created_at: `${day} 16:00:00` };
   });
 let time = "16:00";
+let unreadOnce = false;
 /** 戻した後の場面。自動でとれず、もう一度戻すと、結果が分からない */
 const restored = SCENE === "restored";
 // 商品は、画面と同じ物を直す。見本では、ほかの画面が、その動き（moves）と値札の印を読む
@@ -39,21 +40,41 @@ const of = (key: string) => {
   return i;
 };
 const size = (i: Item) => (i.unit === "m" ? 100 : 1);
-const moved = new Map<number, [Item, Move]>();
+/** 番号を付けた動き。1 回の操作で動いた分は、一緒に戻す。gone は取り消した番号 */
+export const moved = new Map<number, [Item, Move][]>();
+export const gone = new Set<number>();
+const ids = new Map<object, number>();
+/** 履歴の行の番号。of は、行の元の物 */
+export const idOf = (of: object, ms: [Item, Move][] = []) => {
+  let id = ids.get(of);
+  if (id === undefined) {
+    ids.set(of, (id = ++last));
+    if (ms.length) moved.set(id, ms);
+  }
+  return id;
+};
 const stock = (key: string, w: string, by: (i: Item) => number) => {
   const i = of(key);
   const m = { w, n: R2(by(i)) };
   moveStock(i, m);
-  moved.set(++last, [i, m]);
-  return reply("", { id: last, record_id: last });
+  const id = idOf(m, [[i, m]]);
+  return reply("", { id, record_id: id });
 };
 const back = (id: number) => {
-  const m = moved.get(id);
-  if (m) unmove([m]);
+  const ms = moved.get(id);
+  if (ms) {
+    unmove(ms);
+    gone.add(id);
+  }
   return reply();
 };
+/** 見本の今日。画面が送るのは、この PC の今日 */
+const dayOf = (date: string) => {
+  const [, m, d] = date.split("-");
+  return date === today() ? "今日" : `${+m}月${+d}日`;
+};
 // store の場面の、店の仕入れ。途中は、選び直す行の在る物・番号を調べられなかった物・読めない物。済みは、入れた物と取り消した物
-let gone = false;
+let unboxed = false;
 const rowOf = (k: number, quantity: string) => {
   const i = everything()[k];
   i.key ??= `見本${k}`;
@@ -103,7 +124,7 @@ export const commands = {
   getReceivingRecord: () =>
     reply("", {
       ...{ ...recs[0], note: null, supplier_id: null, total_cost: 1999800, items: [] },
-      canceled_at: gone ? "" : null,
+      canceled_at: unboxed ? "" : null,
       items: [rowOf(0, ""), rowOf(5, "")].map((r) => ({
         ...{ product_code: r.product_code, product_name: r.product_name, stock_unit: r.stock_unit },
         ...{ quantity: 9999, cost_price_centi: 9999999, stock_before: 9999, stock_after: 19998 },
@@ -173,15 +194,34 @@ export const commands = {
   },
   saveStockCount: (r: { product_code: string; count_value: number }) =>
     stock(r.product_code, "今日 数を直した", (i) => r.count_value / size(i) - have(i)),
-  createDisposal: ({ items: [r] }: { items: { product_code: string; quantity: number }[] }) =>
-    stock(r.product_code, "今日 廃棄・破損", (i) => -r.quantity / size(i)),
+  createDisposal: ({
+    disposal_date: date,
+    items: [r],
+  }: {
+    disposal_date: string;
+    items: { product_code: string; quantity: number }[];
+  }) => stock(r.product_code, `${dayOf(date)} 廃棄・破損`, (i) => -r.quantity / size(i)),
+  getDisposalRecord: (id: number) => {
+    const [[i, m]] = moved.get(id) ?? [];
+    const [, month, d] = /(\d+)月(\d+)日/.exec(m.w) ?? [];
+    return reply("", {
+      canceled_at: gone.has(id) ? "" : null,
+      disposal_date: month ? ymd(2026, +month, +d) : today(),
+      items: [{ quantity: Math.round(-m.n * size(i)), cost_price_centi: Math.round(i.cost * 100) }],
+    });
+  },
   cancelStockCount: (id: number) => back(id),
   cancelInventoryRecord: (kind: string, id: number) => {
-    gone ||= kind === "receiving_record";
+    unboxed ||= kind === "receiving_record";
     return back(id);
   },
   getProduct: (key: string) => {
     const i = of(key);
+    // store の場面の 2 つ目の商品は、1 度目だけ読めない（取り消した後の「もう一度読む」を見るため）
+    if (SCENE === "store" && i === everything()[1] && !unreadOnce) {
+      unreadOnce = true;
+      return reply("失敗の見本");
+    }
     return reply("", {
       stock_quantity: Math.round(i.base * size(i)),
       stock_unit: i.unit === "m" ? "m" : "pcs",

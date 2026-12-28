@@ -30,7 +30,8 @@
         "#pane [data-slip][data-u]",
         "#gpane [data-job][data-u][data-max]",
         "#gpane [data-cut=n][data-u][data-max]",
-        "#gpane [data-cut][data-u][data-max]"
+        "#gpane [data-cut][data-u][data-max]",
+        "#wpane [data-redo][data-u][data-max]"
       ]
     },
     "知らせる数": {
@@ -193,6 +194,7 @@
       "#bootbox [data-act=bootrun]",
       "#ugo",
       "#wpane [data-act=wcancel]",
+      "#wpane [data-act=wredo]",
       "#pane [data-act=repick]"
     ],
     "前に戻す": [
@@ -356,6 +358,9 @@
       "#wpane [data-act=wbill]",
       "#wpane [data-act=wbox]",
       "#wpane [data-act=witem]",
+      "#wpane [data-act=wseen]",
+      "#wlist [data-act=wagain]",
+      "#wlist [data-act=wall]",
       "#rpane [data-act=rview]",
       "#mhits [data-act=rnew]",
       "#ipane [data-act=inext]",
@@ -478,6 +483,7 @@
       "vendor turned",
       "goods dids",
       "goods turned",
+      "hist turned",
       "goods lowEdit",
       "goods noteEdit",
       "confirm sure",
@@ -490,6 +496,12 @@
       "bulk done",
       "goods done",
       "goods pin",
+      "hist only",
+      "hist shownBy",
+      "hist held",
+      "hist face",
+      "hist denied",
+      "hist bad",
       "link did",
       "take done",
       "S.bgone",
@@ -583,6 +595,11 @@
       "goods foot",
       "hist rows",
       "hist will",
+      "hist state",
+      "hist lostWhy",
+      "hist free",
+      "goods recent",
+      "goods today",
       "regist query",
       "regist drawn",
       "reprice done",

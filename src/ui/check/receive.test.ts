@@ -335,6 +335,7 @@ async function open() {
     const page = { total_count: 1, page: 1, per_page: 200 };
     if (cmd === "search_products") return { items: structuredClone(world.goods), ...page };
     if (cmd === "list_wholesalers") return HOUSES;
+    if (cmd === "list_stock_history") return { items: [], ...page, total_count: 0 }; // hist.test.ts が見る
     if (cmd === "list_suppliers_with_usage") {
       sent.push([cmd, args]);
       return [

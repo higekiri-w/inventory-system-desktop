@@ -184,6 +184,8 @@ const PATHS = [
     "#gpane [data-go=hist]",
     "[data-act=wcancel]",
   ],
+  // 今日は動いていない商品
+  [N("hist"), `#wq ← ${NAMES.生成り}`, "#wspan ← 1", "#wkind ← 棚卸しで数えた", "[data-act=wall]"],
   [...regist, "#rname ← かぎ針", "[data-act=rcopy]"],
   [...regist, ...maker, "[data-act=rnoadd]", "#rmk", ...maker, "[data-act=rhouse]"],
   [...reg, "[data-act=regexp]", N("home"), "#hlink [data-go]"],
@@ -349,6 +351,23 @@ export async function tour(
         ...[N("boxes"), "#blist tr:nth-child(3)", "#bagain"],
         ...[N("boxes"), "#blist tr:nth-child(6)", "#bdel"],
         ...["#go", "#cgo"],
+      ],
+    ],
+    // 店の版の履歴。去年の日・m の数・取り消せない記録・取り消した後（在庫を読めない）・読めない・仕入れへ
+    [
+      "store",
+      -1,
+      [
+        ...[N("hist"), "#wq ← ゴム", "#wspan ← all", "#wlist tr:nth-child(1)"],
+        ...["#wlist tr:nth-child(2)", "[data-act=wbox]", "#trail [data-crumb]", "#wq ← 糸"],
+        ...["#wlist tr:nth-child(2)", "[data-act=wcancel]", "[data-act=wseen]"],
+        ...[
+          "#wlist tr:nth-child(1)",
+          "[data-act=wcancel]",
+          "[data-redo] ← 9999",
+          "[data-act=wredo]",
+        ],
+        ...["#wkind ← ばらした", "[data-act=wagain]"],
       ],
     ],
   );

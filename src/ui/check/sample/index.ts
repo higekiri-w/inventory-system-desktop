@@ -7,6 +7,7 @@ import "./box";
 import "./take";
 import "./sales";
 import "./bulk";
+import "./hist";
 
 // store は、店の版のままの画面を、見本の裏側（back.ts）で開く場面
 if (SCENE !== "store") live.add("all");

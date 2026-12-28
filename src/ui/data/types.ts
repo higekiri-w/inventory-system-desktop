@@ -1,4 +1,6 @@
 // 記録の型。どの組も使う。組ごとの読む・書く関数は、同じ folder の <組>.ts が持つ
+import type { StockHistoryGroup, StockHistoryKind } from "./hist";
+
 /** 保存する 1 商品。窓で見せる・止める・保存する・もう一度保存で比べる、の 4 つがこれを見る。つなぐ PR は、これを要求に写す */
 export interface Change<W extends object = object, V = object> {
   /** 書く相手。比べるときは見ない */
@@ -174,18 +176,29 @@ export interface Day {
   /** body は刷った中身。見本の前の日は null */
   printed: { at: string; body?: string | null } | null;
 }
-/** 在庫の履歴の 1 行。m 直した記録、b 会計、d 仕入れ */
+/** 在庫の履歴の 1 行。見分けるのは、種類と番号の組（UI-HIST-D5） */
 export interface Happened {
   i: Item;
+  /** 動きか、数えた記録か。2 つの表が、別々に番号を振る */
+  kind: StockHistoryKind;
+  id: number;
+  group: StockHistoryGroup;
+  /** 取り消すか開く記録の番号。元の記録が分からなければ null */
+  record: number | null;
+  /** 何があったか */
+  what: string;
+  /** 業務日。時刻は、その日に書いたときだけ */
   day: string;
   at: string;
-  kind: string;
-  n: number;
-  m?: Move;
+  /** 別の日に書いたとき */
+  late: string;
+  /** 増減。数えた記録は持たない */
+  n: number | null;
+  after: number;
+  /** 見本だけ。会計、仕入れ、一緒に動いた分 */
   b?: Bill;
   d?: Delivery;
-  before: number;
-  after: number;
+  ms?: [Item, Move][];
 }
 export interface Backup {
   day: string;

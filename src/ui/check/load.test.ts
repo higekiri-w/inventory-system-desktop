@@ -72,6 +72,7 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
     if (cmd === "get_auto_backup_failure") return null;
     if (cmd === "get_effective_backup_dir") return "C:\\b";
     if (cmd === "list_receiving_drafts") return [];
+    if (cmd === "list_stock_history") return { items: [], total_count: 0, page: 1, per_page: 200 };
     if (cmd === "list_receivings") return { items: [], total_count: 0, page: 1, per_page: 200 };
     if (cmd === "save_receiving_draft") return 1;
     throw new Error(`呼ばないはずの command: ${cmd}`);
@@ -163,6 +164,7 @@ it("REQ-103: 200 を超えても全部を読み、読むだけの command しか
     "search_products",
     "list_suppliers_with_usage",
     "list_wholesalers",
+    "list_stock_history", // 開いた直後の商品の「最近の動き」
   ]);
   // 並びが変わると、ページの境で商品が抜けるか重なる。廃番も読む（20 §2.3）
   const each = { keyword: null, department_id: null, is_discontinued: null, per_page: 200 };
@@ -271,10 +273,10 @@ it("REQ-103: 値の形。同じ名、m と 1/100 円、範囲の在庫、番号 
   };
   // 右の面の字の全部。まだ読まないレジの売価・知らせる数は出さない
   expect(pane("同じ糸", 1)).toBe(
-    "同じ糸見本社店の在庫3枚売価222円原価（税抜）310.5円問屋問屋0JAN4900000000002店内コード2400000000017売価を変える在庫数を直す廃棄・破損廃番",
+    "同じ糸見本社店の在庫3枚最近の動き在庫の履歴を見る売価222円原価（税抜）310.5円問屋問屋0JAN4900000000002店内コード2400000000017売価を変える在庫数を直す廃棄・破損廃番",
   );
   expect(pane("同じ糸", 0)).toContain("111円");
-  expect(pane("ゴム 黒")).toContain("店の在庫12.5m1mの売価503円原価（税抜）83.33円");
+  expect(pane("ゴム 黒")).toMatch(/店の在庫12.5m.*見る1mの売価503円原価（税抜）83.33円/);
   expect(pane("ゴム 白")).toContain("店の在庫0〜5玉");
   expect(pane("ゴム 茶")).toContain("店の在庫12.5〜13.5m");
   expect(pane("店内の糸")).toContain("310.5円問屋問屋0店内コード2400000000024");
@@ -680,7 +682,7 @@ it("REQ-103: メーカーの品番は、右の面に見出しを付けて出す�
   await open();
   const pane = (k: number) => {
     click(rows("list")[k].querySelector("button"));
-    const facts = [...$("gpane").querySelectorAll("dl.slim > div")].map((r) =>
+    const facts = [...$("gpane").querySelectorAll("dl.slim:not(.mv2) > div")].map((r) =>
       [...r.children].map(text),
     );
     return [text($("gpane").querySelector("p.quiet")), facts.slice(2)];
@@ -856,19 +858,22 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     "並び",
   ]);
   expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順", "問屋ごと"]);
-  // 入る時に読むのは、仕入れ・取引先・バックアップだけ。書く command は呼ばない
+  // 入る時に読むのは、仕入れ・商品（最近の動き）・履歴・取引先・バックアップだけ。書く command は呼ばない
   expect(calls.slice(n)).toEqual([
     "list_receiving_drafts",
     "list_receivings",
+    "list_stock_history", // 商品
+    "list_stock_history", // 在庫の履歴
     "list_suppliers_with_usage",
     "get_backup_screen_state",
     "get_auto_backup_failure",
     "get_effective_backup_dir",
     "list_backups",
     "list_medium_backups",
+    "list_stock_history", // 戻った商品
   ]);
   expect(screens).toMatchObject({ ホーム: "ホーム: まだ使えません", 売上: "売上: まだ使えません" });
-  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(7);
+  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(6);
   expect([...buttons].sort()).toEqual(
     [
       ...[
@@ -889,6 +894,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       "＋ 新しい仕入れ", // receive.test.ts
       // 商品を直す 4 つ（edit.test.ts）
       ...["売価を変える", "在庫数を直す", "廃棄・破損", "廃番"],
+      "在庫の履歴を見る", // hist.test.ts
     ].sort(),
   );
   // 重ねたメニューは、移った先が焦点を取らなくても閉じる（D-208）。検査の窓は幅 1024

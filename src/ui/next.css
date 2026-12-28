@@ -330,7 +330,7 @@
   #klist .jan { font-size: 18px; padding: 0 6px; }  /* 13桁を切らさない */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
   #hpaper { margin-top: 12px; font-size: 18px; } #hpaper .tlink2 { margin-left: 10px; }
-  .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .mv .tlink2 { font-size: 16px; padding: 2px 0; } .pane .mv + dl.slim { margin-top: 2px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 18px; }
+  .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .mv .tlink2 { font-size: 16px; padding: 2px 0; } .pane .mv + dl.slim { margin-top: 2px; } .mv2 { min-height: 72px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 18px; }
   #lost { display: flex; align-items: center; gap: 14px; padding-right: 20px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost .add { display: none; }
   #phead { padding: 14px 32px 12px; } #ulist td { padding-right: 8px; } col.r3 { width: 130px; } col.r4 { width: 180px; } col.r5 { width: 130px; }
   :is(#paper, #ppaper) .grp td { font-weight: 700; padding-top: 3mm; border-bottom: 1.5px solid #000; } :is(#paper, #ppaper) .gap { padding-left: 6mm !important; }

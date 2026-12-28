@@ -210,6 +210,9 @@ const ghost = (name: string, unit: string, code: string): Item => ({
   key: code,
   gone: true,
 });
+/** 裏側の行の商品。読んである商品に無ければ、名だけの物 */
+export const itemOf = (code: string, name: string, unit: ProductStockUnit) =>
+  byKey(code) ?? ghost(name, UNIT[unit], code);
 const lineOf = (r: DraftLine, review: string[]): Line => {
   const unit = UNIT[r.stock_unit];
   const i = byKey(r.product_code);
@@ -277,23 +280,31 @@ const fromOf = (r: ReceivingRecordDetail) => ({
   wholesaler: houses.find((h) => h.name === r.wholesaler_name)?.id ?? null,
   maker: r.supplier_id,
 });
-/** 入れた 1 件を読む。数・前後・金額は、記録の値 */
-export const askRecord = async (d: Delivery): Promise<Reply<Delivery>> => {
-  const { rec } = d;
-  if (!rec) throw new Error("記録の無い仕入れ");
-  const r = await commands.getReceivingRecord(rec.id);
+/** 入れた 1 件を、記録の番号だけで読む。数・前後・金額は、記録の値 */
+export const askRecord = async (id: number): Promise<Reply<Delivery>> => {
+  const r = await commands.getReceivingRecord(id);
   if (r.status === "error") return r;
+  const { receiving_date: date } = r.data;
   const lines = r.data.items.map((x) => {
     const unit = UNIT[x.stock_unit];
     const n = (v: number | null) => (unit === "m" ? (v ?? 0) / 100 : (v ?? 0));
-    const i = byKey(x.product_code) ?? ghost(x.product_name, unit, x.product_code);
+    const i = itemOf(x.product_code, x.product_name, x.stock_unit);
     const log: Line["log"] = x.stock_after === null ? null : [n(x.stock_before), n(x.stock_after)];
     const cost = x.cost_price_centi / 100;
     return ln(i, n(x.quantity), { put: n(x.quantity), log, cost });
   });
-  const gone = r.data.canceled_at !== null;
-  const to = { ...d, from: fromOf(r.data), note: r.data.note ?? "", lines };
-  return { status: "ok", data: { ...to, rec: { ...rec, gone, yen: r.data.total_cost } } };
+  return {
+    status: "ok",
+    data: {
+      house: r.data.wholesaler_name ?? r.data.supplier_name ?? "",
+      ...{ date, day: dayName(date, now()), old: true, from: fromOf(r.data) },
+      ...{ note: r.data.note ?? "", lines },
+      rec: {
+        ...{ id, gone: r.data.canceled_at !== null, lines: lines.length },
+        ...{ pieces: 0, metres: 0, yen: r.data.total_cost }, // 数の合計は、一覧だけが使う
+      },
+    },
+  };
 };
 /** 途中を残す。版は、前の保存の返事で進むので、送る時の値を使う。show は、読んだ中身に戻した後に描く */
 export const keepJob = (d: Delivery, show: () => void): Job<number> => {

@@ -157,6 +157,7 @@ async function open() {
         },
       ],
       list_wholesalers: () => [],
+      list_stock_history: () => ({ items: [], ...page, total_count: 0 }), // hist.test.ts が見る
       list_backups: () => world.pc,
       list_medium_backups: () => world.usb,
       inspect_backup: () =>

@@ -861,6 +861,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   fix(32);
   press("gpane", "在庫の履歴を見る");
   press("wpane", "この記録を取り消す");
+  assert.match($("wpane").textContent, /^数を直した記録（32本）を取り消しました.*前32→後31本$/);
   press("trail", "商品");
   assert.doesNotMatch($("gpane").textContent, /32/);
   nav("売上");

@@ -75,8 +75,9 @@ const type = (e: HTMLInputElement | null, v: string) => {
   e.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const box = () => $("gpane").querySelector<HTMLInputElement>("[data-job]");
-const job = (what: string, v: string) => {
+const job = async (what: string, v: string) => {
   press(what);
+  await settle(); // 今日の出入りが届くまで、数を決めさせない（UI-HIST-D7）
   type(box(), v);
   click($("ggo"));
 };
@@ -121,6 +122,7 @@ beforeEach(() => {
     if (cmd === "search_products")
       return { items: db, total_count: db.length, page: 1, per_page: 200 };
     if (cmd === "list_suppliers_with_usage" || cmd === "list_wholesalers") return [];
+    if (cmd === "list_stock_history") return { items: [], total_count: 0, page: 1, per_page: 200 }; // hist.test.ts が見る
     if (cmd === "get_product") {
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- 裏側は CmdError をそのまま投げる
       if (unread) throw unread;
@@ -159,7 +161,7 @@ const price = (key: string, v: number) => [
 it("UI-WRITE-D7・REQ-102: 売価。変えた値だけを送り、行と右の面に前の値と取り消すが残る。取り消すと前の売価を送る", async () => {
   await open();
   pick(1); // 同じ名の 2 行目
-  job("売価を変える", "700");
+  await job("売価を変える", "700");
   expect(took()).toEqual([price("K-2", 700)]);
   expect(row(1)).toEqual(["8玉", "510円", ""]);
   set("K-2", { selling_price: 700, stock_quantity: 9 });
@@ -181,6 +183,7 @@ it("UI-WRITE-D7・REQ-205: 在庫数を直す。今日の数を送り、取り�
   pick(2);
   expect(row(2)[0]).toBe("3〜5玉");
   press("在庫数を直す");
+  await settle();
   expect(box()?.value).toBe("");
   type(box(), "5");
   expect(said()).toBe("糸3");
@@ -203,7 +206,7 @@ it("UI-WRITE-D7・REQ-205: 在庫数を直す。今日の数を送り、取り�
 it("UI-WRITE-D3・D7、REQ-204・REQ-208: 廃棄。m は cm で送る。もう一度保存は同じ鍵。範囲で返れば、数え直しを頼む", async () => {
   await open();
   pick(3);
-  job("廃棄・破損", "1.5");
+  await job("廃棄・破損", "1.5");
   const [[cmd, a]] = took() as [string, { req: { idempotency_key: string } }][];
   const key = a.req.idempotency_key;
   const req = {
@@ -261,13 +264,13 @@ it("UI-WRITE-D8: 新しい 5 商品だけに残り、同じ商品は後の 1 つ
   await open();
   for (const [k, key] of ["K-1", "K-2", "K-3", "K-4", "K-5", "K-6"].entries()) {
     pick(k);
-    job("売価を変える", "900");
+    await job("売価を変える", "900");
     expect(took()).toEqual([price(key, 900)]);
     set(key, { selling_price: 900 });
     await ok({ warnings: [] });
   }
   expect(undos()).toEqual([1, 2, 3, 4, 5]);
-  job("売価を変える", "950");
+  await job("売価を変える", "950");
   expect(took()).toEqual([price("K-6", 950)]);
   set("K-6", { selling_price: 950 });
   await ok({ warnings: [] });
@@ -284,7 +287,7 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は�
     [1, "K-2"],
   ] as const) {
     pick(k);
-    job("売価を変える", "900");
+    await job("売価を変える", "900");
     took();
     set(key, { selling_price: 900 });
     await ok({ warnings: [] });
@@ -304,7 +307,7 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は�
 it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も取り消すも残る", async () => {
   await open();
   pick(0);
-  job("在庫数を直す", "9");
+  await job("在庫数を直す", "9");
   took();
   await no(denied);
   expect([why(), box()?.value, row(0)[0]]).toEqual(["断る訳", "9", "3玉"]);
@@ -321,7 +324,7 @@ it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られ�
 it("UI-WRITE-D7・REQ-205: 日をまたいで、もう一度保存しても、打った日のまま送る", async () => {
   await open();
   pick(0);
-  job("在庫数を直す", "9");
+  await job("在庫数を直す", "9");
   const first = took();
   await no(broken);
   vi.setSystemTime(new Date(2026, 11, 27, 9));
@@ -333,7 +336,7 @@ it("UI-WRITE-D7・REQ-205: 日をまたいで、もう一度保存しても、�
 it("UI-WRITE-D7・REQ-204: 廃棄も、日をまたいで、もう一度保存しても、打った日のまま送る", async () => {
   await open();
   pick(0);
-  job("廃棄・破損", "1");
+  await job("廃棄・破損", "1");
   const first = took();
   await no(broken);
   vi.setSystemTime(new Date(2026, 11, 27, 9));
@@ -344,7 +347,7 @@ it("UI-WRITE-D7・REQ-204: 廃棄も、日をまたいで、もう一度保存�
 it("UI-WRITE-D8: ほかから値が替わると、取り消すが消える。範囲の在庫は、多いほうまで廃棄できる", async () => {
   await open();
   pick(0);
-  job("売価を変える", "700");
+  await job("売価を変える", "700");
   took();
   set("K-1", { selling_price: 700 });
   await ok({ warnings: [] });
@@ -372,7 +375,7 @@ it("UI-WRITE-D1・D8: 右の面のボタンの 2 回目は、替わった中身�
   expect(took()).toEqual([["set_discontinued", { productCode: "K-1", discontinued: false }]]);
   set("K-1", { is_discontinued: false });
   await ok();
-  job("売価を変える", "700");
+  await job("売価を変える", "700");
   took();
   set("K-1", { selling_price: 700 });
   await ok({ warnings: [] });
@@ -399,7 +402,7 @@ it.each([broken, new Error("届かない")])(
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     unread = e;
     pick(3);
-    job("廃棄・破損", "1");
+    await job("廃棄・破損", "1");
     took();
     expect(reload).not.toHaveBeenCalled();
     await ok({ record_id: 1 });
@@ -413,7 +416,7 @@ it.each([broken, new Error("届かない")])(
 it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、裏側の値。取り消した後も同じ", async () => {
   await open();
   pick(0);
-  job("在庫数を直す", "9");
+  await job("在庫数を直す", "9");
   took();
   set("K-1", { stock_quantity: 8 }); // 待つ間に 1 玉売れた
   await ok({ id: 1, stock: 9 });
@@ -427,7 +430,7 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
     "2玉",
     "糸1は、2玉に戻りました。",
   ]);
-  job("廃棄・破損", "1");
+  await job("廃棄・破損", "1");
   took();
   set("K-1", { stock_quantity: 1 });
   await ok({ record_id: 5 });
@@ -440,7 +443,7 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
 it("UI-WRITE-D8: もう取り消してあって断られたら、訳を出し、今の値にする", async () => {
   await open();
   pick(0);
-  job("廃棄・破損", "1");
+  await job("廃棄・破損", "1");
   took();
   set("K-1", { stock_quantity: 2 });
   await ok({ record_id: 5 });
@@ -505,6 +508,7 @@ it("UI-WRITE-D7・SPEC-UNIT-D3: 数の欄は、受ける字だけを数にし、
     ] as const) {
       pick(k);
       press(what);
+      await settle();
       type(box(), v);
       if (!v) expect([k, what, why()]).toEqual([k, what, ""]); // 空にした直後は、訳を出さない
       // 読取り機は、番号の後に Enter を打つ
@@ -577,7 +581,7 @@ it("UI-WRITE-D7: −＋ と上下の矢印も、同じ読み方。受けない�
 it("UI-WRITE-D8: 同じ商品を取り消して在庫が減ったら、残した字の下に訳を出す", async () => {
   await open();
   pick(0);
-  job("在庫数を直す", "20");
+  await job("在庫数を直す", "20");
   took();
   set("K-1", { stock_quantity: 20 });
   await ok({ id: 1, stock: 20 });
@@ -600,6 +604,7 @@ it("UI-WRITE-D7: 絞り込みを開いて閉じても、打った字と訳は残
     ["廃棄・破損", "4", "在庫より多い"],
   ]) {
     press(what);
+    await settle();
     type(box(), v);
     const was = [v, why(), $("ggo").hidden, said()];
     expect([was[1], was[2]]).toEqual([says, !v || !!says]);
@@ -679,7 +684,7 @@ it("UI-READ-D7・UI-WRITE-D7: 打ちかけの数が残っている間は、絞�
 it("UI-WRITE-D8: 取り消して一覧から外れた商品の代わりに、ほかの行を青くしない", async () => {
   await open();
   pick(4);
-  job("在庫数を直す", "0");
+  await job("在庫数を直す", "0");
   took();
   set("K-5", { stock_quantity: 0 });
   await ok({ id: 1, stock: 0 });

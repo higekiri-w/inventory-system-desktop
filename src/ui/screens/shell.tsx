@@ -48,6 +48,8 @@ export interface Route {
   back: (() => void) | null;
   /** 打ちかけを post で積む。読めなければ、その欄へ焦点を移して false */
   take?: () => boolean;
+  /** 画面を離れるとき。入り直すときも */
+  leave?: () => void;
   /** 左の目次に無い画面で、印を付けるボタン */
   nav?: DOMStringMap;
 }
@@ -420,6 +422,7 @@ export function crumbs(): void {
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
   // 表を先に引く。無い画面の名なら、道筋も画面も変えずに、ここで例外になる
   const { nav } = routes[x.go];
+  routes[trail.at(-1)?.go ?? x.go].leave?.();
   here = keyOf(by?.dataset ?? nav ?? { go: x.go });
   const k = trail.findIndex((y) => y.go === x.go && y.d === x.d);
   trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];

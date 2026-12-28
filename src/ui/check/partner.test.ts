@@ -199,6 +199,7 @@ async function open(o: Partial<typeof reads> = {}) {
     search_products: { items: now.goods, ...page },
     list_suppliers_with_usage: now.makers,
     list_wholesalers: now.houses,
+    list_stock_history: { items: [], ...page, total_count: 0 }, // 商品の右の面の「最近の動き」
   };
   mockIPC((cmd, args) => {
     if (cmd in READS) return READS[cmd];

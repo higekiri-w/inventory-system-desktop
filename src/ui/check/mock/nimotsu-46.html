@@ -336,7 +336,7 @@
   #klist .jan { font-size: 18px; padding: 0 6px; }  /* 13桁を切らさない */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
   #hpaper { margin-top: 12px; font-size: 18px; } #hpaper .tlink2 { margin-left: 10px; }
-  .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .mv .tlink2 { font-size: 16px; padding: 2px 0; } .pane .mv + dl.slim { margin-top: 2px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 18px; }
+  .mv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; } .pane .mv h3 { margin: 0; } .mv .tlink2 { font-size: 16px; padding: 2px 0; } .pane .mv + dl.slim { margin-top: 2px; } .mv2 { min-height: 72px; } .pane .mv + dl.slim div { padding: 4px 0; } .pane .mv + dl.slim dd, .pane .mv + dl.slim dt { font-size: 18px; }
   #lost { display: flex; align-items: center; gap: 14px; padding-right: 20px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost .add { display: none; }
   #phead { padding: 14px 32px 12px; } #ulist td { padding-right: 8px; } col.r3 { width: 130px; } col.r4 { width: 180px; } col.r5 { width: 130px; }
   :is(#paper, #ppaper) .grp td { font-weight: 700; padding-top: 3mm; border-bottom: 1.5px solid #000; } :is(#paper, #ppaper) .gap { padding-left: 6mm !important; }
@@ -691,7 +691,7 @@
 
 <main id="hist" class="split" hidden>
   <div class="left">
-    <div class="find two2"><input id="wq" type="search" autocomplete="off" placeholder="商品を探す（名前、色、番号）" aria-label="商品を探す"><select id="wkind" aria-label="何があったか"></select><select id="wspan" aria-label="期間"><option value="30">30日</option><option value="7">7日</option><option value="1">今日</option></select></div>
+    <div class="find two2"><input id="wq" type="search" autocomplete="off" placeholder="商品を探す（名前、色、番号）" aria-label="商品を探す"><select id="wkind" aria-label="何があったか"></select><select id="wspan" aria-label="期間"><option value="30">30日</option><option value="7">7日</option><option value="1">今日</option><option value="all" disabled>すべての期間</option></select></div>
     <div class="sheet"><table>
       <colgroup><col class="w1"><col class="w2 opt"><col><col class="w4"><col class="w5"><col class="w6"></colgroup>
       <thead><tr><th>日</th><th class="opt">時刻</th><th>商品</th><th>何があったか</th><th class="num">増減</th><th class="num last">その後の在庫</th></tr></thead><tbody id="wlist"></tbody>
@@ -996,9 +996,9 @@ const unb = i => `<button type="button" class="unb drop" data-un="" aria-label="
 const flash = (...v) => { if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return; v.flatMap(x => x ? [x, ...x.querySelectorAll("*")] : []).forEach(e => e.animate([{ offset: 0, backgroundColor: "#0067c0", color: "#fff" }], 900)); };
 const trs = () => [...$("list").querySelectorAll("tr:not(.part)")], lines = () => { const v = shown(); return topOf(v) ? [pin, ...v] : v; };
 const topOf = v => sortBy() === "fold" && !$("q").value.trim() || !pin || v.includes(pin) || !didOf(pin) ? null : pin;
-function write(i, at, put, text, undo) {  // undo が在れば、直した所に残す
+function write(i, at, put, text, undo, m) {  // undo が在れば、直した所に残す
   const a = DTEXT[at](i); put(); drop(i); back = null;
-  if (undo) { dids = [{ i, at, a, b: DTEXT[at](i), undo }, ...dids].slice(0, 5); job = null; }
+  if (undo) { dids = [{ i, at, a, b: DTEXT[at](i), undo, m }, ...dids].slice(0, 5); job = null; }
   pin = i; gdone = null; said = text();
   const typing = busy();
   flush(); glist();
@@ -1048,7 +1048,12 @@ function serPane() {
   $("gpane").innerHTML = `<h2 tabindex="-1">${serName(i)}</h2><p class="quiet">${esc(i.supplier)}、${v.length}${i.color ? "色" : "つの大きさ"}</p><p class="label">店の在庫の合計</p><p class="big">${v.reduce((n, x) => n + have(x), 0)}<small>${i.unit}</small></p><div class="mates">${v.map(x => `<button type="button" data-act="mate" data-name="${x.name}"><span>${x.color || x.size}</span><b>${have(x)}</b></button>`).join("")}</div>`;
 }
 // 直した数が入ったかをその場で見られるよう、新しい2件だけを在庫の数のすぐ下に出す。続きは履歴で見る
-const recent = i => { const v = events().filter(e => e.i === i).slice(0, 2); return `<div class="mv"><h3>最近の動き</h3><button type="button" class="tlink2 to" data-go="hist" data-name="${i.name}">在庫の履歴を見る</button></div>${v.length ? `<dl class="slim">${v.map(e => `<div><dt>${e.day === "12月22日" ? "今日" : e.day} ${e.kind}</dt><dd>${sign(e.n)}</dd></div>`).join("")}</dl>` : ""}`; };
+const recent = i => { const v = events().filter(e => e.i === i).slice(0, 2); return `<div class="mv"><h3>最近の動き</h3><button type="button" class="tlink2 to" data-go="hist" data-name="${i.name}">在庫の履歴を見る</button></div><dl class="slim mv2">${v.map(e => `<div><dt>${e.day === "12月22日" ? "今日" : e.day} ${e.kind}</dt><dd>${wcounted(e) ? `${e.after}${i.unit}` : sign(e.n)}</dd></div>`).join("")}</dl>`; };
+// 今日の出入り。紙に控えた数を後で打つ人が、控えた後に動いた分に気づくため
+const todayText = i => {
+  const sum = k => { const n = R2(events().filter(e => e.i === i && e.day === "12月22日" && e.kind === k).reduce((a, e) => a + Math.abs(e.n), 0)); return n ? `${n}${i.unit}` : ""; }, a = sum("仕入れた"), b = sum("廃棄・破損");
+  return a || b ? `<p class="quiet">今日、${a && `${a}届${b ? "いて、" : "きました。"}`}${b && `${b}捨てました。`}</p>` : "";
+};
 const headOf = i => `${i.name}${i.gone ? `<span class="gone">廃番</span>` : ""}${i.sale ? `<span class="gone">処分価格</span>` : ""}`;
 function gpane() {
   turnedAt = 0;
@@ -1062,7 +1067,7 @@ function gpane() {
   }
   const typed = job && $("gpane").querySelector("[data-job]")?.closest(".ask");  // 数を打っている間は、欄と訳を作り直さない
   $("gpane").innerHTML = `<h2 tabindex="-1">${headOf(i)}</h2>${i.supplier ? `<p class="quiet">${esc(i.supplier)}</p>` : ""}<p class="label">${(job?.type ?? still(i)?.at) === "price" ? "売価" : "店の在庫"}</p><p class="big ${(job?.type ?? still(i)?.at) === "price" ? "yen" : ""}">${big()}</p>${still(i) ? `<p class="un1"><span>${still(i).at === "gone" ? `✓ 廃番 ${still(i).a} → ${still(i).b}` : "✓"}</span>${unb(i)}</p>` : ""}`
-    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<label><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</label>` : `<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
+    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<label><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</label>` : `${job.type === "count" ? todayText(i) : ""}<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
       : noteEdit ? `<div class="ask"><strong style="font-size:20px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo drop")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["元の原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ...(i.supplier ? [["問屋", dealer(i.supplier)]] : []), [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.code ? [["品番", esc(i.code)]] : []), ...(i.note ? [["備考", esc(i.note)]] : [])])
       + (i.tagWait ? `<div class="ask"><strong>値札を <span style="margin-left:6px">${mark(`${i.price}円に替える`)}</span></strong>${btn("tagged", "替えた", "main")}</div>` : "")
       + (onceDue(i) ? ask("原価を戻しますか", btn("oncego", `元の${i.once.cost}円に戻す`, "main"), btn("oncekeep", `${i.cost}円のままにする`, "sub2")) : "")
@@ -1236,7 +1241,7 @@ $("ggo").addEventListener("click", () => {
   const i = pick, v = job.v, was = i.price, set = p => { const tag = i.tagWait ? i.tag : i.price; tagLate(i, !!tag && tag !== p && have(i) > 0); i.price = p; };
   if (job.type === "price") { write(i, "price", () => set(v), () => `${i.name}を${i.price}円にしました。${i.tagWait ? "値札がまだです。" : ""}`, () => write(i, "price", () => set(was), () => `${i.name}を${i.price}円に戻しました。`)); return; }
   const m = { w: job.type === "loss" ? "今日 廃棄・破損" : "今日 数を直した", n: R2(jobs[job.type].to(i, v) - have(i)) };
-  write(i, "stock", () => { i.base = R2(i.base + m.n); i.moves = [m, ...i.moves]; }, () => `${i.name}は、${have(i)}${i.unit}になりました。`, () => write(i, "stock", () => unmove([[i, m]]), () => `${i.name}は、${have(i)}${i.unit}に戻りました。`));
+  write(i, "stock", () => { i.base = R2(i.base + m.n); i.moves = [m, ...i.moves]; }, () => `${i.name}は、${have(i)}${i.unit}になりました。`, () => write(i, "stock", () => unmove([[i, m]]), () => `${i.name}は、${have(i)}${i.unit}に戻りました。`), m);
 });
 
 // ここから「棚卸し」の画面。1品ごとに、Enter か別の商品へ移ったときに保存する。
@@ -2232,40 +2237,71 @@ $("xgo").addEventListener("click", () => {
 
 // ここから「在庫の履歴」の画面。今の在庫から1つずつさかのぼって、その時の在庫を出す。
 const KINDS = ["売れた", "仕入れた", "廃棄・破損", "ばらした", "数を直した", "棚卸しで数えた"], dkey = t => { const [, m, d] = t.match(/(\d+)月(\d+)日/); return +m * 100 + +d; };
-const oldMoves = deliveries.filter(d => d.day !== "12月22日").flatMap(d => d.lines.map(l => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d })));
+const oldMoves = deliveries.filter(d => d.day !== "12月22日").flatMap(d => d.lines.map(l => ({ i: l.i, day: d.day, at: "", kind: "仕入れた", n: l.put, d, l })));
 let wpick = null;
 function events() {
   const out = [];
   all().forEach(i => i.moves.forEach(m => { const [day, ...t] = m.w.split(" "); if (/^(今日|12月(19|2[0-2])日)$/.test(day)) out.push({ i, day: day === "今日" ? "12月22日" : day, at: "", kind: t.join(" "), n: m.got ?? m.n, m }); }));
-  days.filter(x => x.y === 2026 && x.m * 100 + x.d >= 1123).forEach(x => x.bills.filter(b => !b.ask).slice().reverse().forEach(b => b.lines.forEach(l => { const i = prod(l.name); if (i) out.push({ i, day: `${x.m}月${x.d}日`, at: b.when, kind: b.kind ? `${BNAME[b.kind]}で${lword(b, l)}` : "売れた", n: -l.n, b }); })));
+  days.filter(x => x.y === 2026 && x.m * 100 + x.d >= 1123).forEach(x => x.bills.filter(b => !b.ask).slice().reverse().forEach(b => b.lines.forEach(l => { const i = prod(l.name); if (i) out.push({ i, day: `${x.m}月${x.d}日`, at: b.when, kind: b.kind ? `${BNAME[b.kind]}で${lword(b, l)}` : "売れた", n: -l.n, b, l }); })));
   out.push(...oldMoves.filter(o => deliveries.includes(o.d)));
   const now = new Map(all().map(i => [i, have(i)]));
   return out.map((e, k) => ({ ...e, k })).sort((a, b) => dkey(b.day) - dkey(a.day) || (b.at === "") - (a.at === "") || (b.at > a.at ? 1 : b.at < a.at ? -1 : a.k - b.k)).map(e => { const after = now.get(e.i), before = R2(after - (e.m?.n ?? e.n)); now.set(e.i, before); return { ...e, after, before }; });
 }
-const wsame = (a, b) => a && b && a.i === b.i && a.m === b.m && a.b === b.b && a.d === b.d;
+const wsame = (a, b) => a && b && a.i === b.i && a.m === b.m && a.l === b.l;
+// wonly 商品の画面から来たときの 1 商品 / wby 出している一覧の条件 / wface 取り消した後と入れ直した後の面 / wturned 右の面が替わった時
+let wonly = null, wby = "", wface = null, wturned = 0;
+// 打った字に合う商品。商品の画面と同じ決まり
+const whits = t => { const words = plain(t).split(/\s+/).filter(Boolean), no = words.join(" "), m = all().filter(i => no && i.no === no), live = m.filter(i => !i.gone); return live.length ? live : m.length ? m : all().filter(i => words.every(x => plain(`${i.name} ${i.no} ${i.code ?? ""} ${i.note ?? ""}`).includes(x))); };
 function wfound() {
-  const words = plain($("wq").value).split(/\s+/).filter(Boolean), k = $("wkind").value, from = { 1: 1222, 7: 1216, 30: 1123 }[$("wspan").value];
-  return events().filter(e => dkey(e.day) >= from && words.every(x => plain(`${e.i.name} ${e.i.no}`).includes(x)) && (!k || (k === "back" ? /^(返品|交換)/.test(e.kind) : k === "etc" ? !KINDS.includes(e.kind) && !/^(返品|交換)/.test(e.kind) : e.kind === k)));
+  const t = $("wq").value.trim(), own = wonly ? [wonly] : t ? whits(t) : null, k = $("wkind").value, from = { 1: 1222, 7: 1216, 30: 1123, all: 0 }[$("wspan").value];
+  return events().filter(e => dkey(e.day) >= from && (!own || own.includes(e.i)) && (!k || (k === "back" ? /^(返品|交換)/.test(e.kind) : k === "etc" ? !KINDS.includes(e.kind) && !/^(返品|交換)/.test(e.kind) : e.kind === k)));
 }
 const sign = n => `${n > 0 ? "＋" : n < 0 ? "−" : ""}${Math.abs(n)}`;
+const wcounted = e => ["数を直した", "棚卸しで数えた"].includes(e.kind), wfix = { 棚卸しで数えた: "終えた棚卸しの数なので、取り消せません。", 登録したときの数: "登録したときの数は、取り消せません。" };  // 数えた記録は、増減を持たない
+function wempty() {
+  const t = $("wq").value.trim(), s = $("wspan").value;
+  if (!wonly && t && !whits(t).length) return `「${esc(t)}」に合う商品はありません。`;
+  return `${{ 1: "今日の", 7: "この7日の", 30: "この30日の" }[s] ?? ""}記録はありません。${!wonly && !t || s === "all" ? "" : `<button type="button" class="backl" data-act="wall" style="display:inline;padding:0 12px">すべての期間で見る</button>`}`;
+}
 function wpaint() {
-  const f = wfound(), v = f.slice(0, 200); if (!v.some(e => wsame(e, wpick))) wpick = v[0] ?? null; else wpick = v.find(e => wsame(e, wpick));
-  $("wlist").innerHTML = v.map((e, k) => `<tr data-k="${k}" class="${v[k + 1]?.day !== e.day ? "end" : ""} ${e === wpick ? "cur" : ""}"><td>${v[k - 1]?.day !== e.day ? e.day : ""}</td><td class="opt">${e.at}</td><td><button class="pick" style="font-size:18px">${e.i.name}</button></td><td>${e.kind}</td><td class="num"><b>${sign(e.n)}</b></td><td class="num last">${e.after}</td></tr>`).join("") || `<tr><td colspan="6">見つかりません。</td></tr>`;
-  $("wwill").textContent = `${f.length}件${f.length > 200 ? "（新しい200件を出しています）" : ""}`;
+  const free = !wonly && !$("wq").value.trim(); if (free && $("wspan").value === "all") $("wspan").value = "30"; $("wspan").lastElementChild.disabled = free;
+  const f = wfound(), v = f.slice(0, 200), by = [wonly?.no, $("wq").value.trim(), $("wkind").value, $("wspan").value].join("\n");
+  if (!wface) { const was = wpick; wpick = v.find(e => wsame(e, was)) ?? (was && by === wby ? was : v[0] ?? null); } wby = by;
+  $("wlist").innerHTML = v.map((e, k) => `<tr data-k="${k}" class="${v[k + 1]?.day !== e.day ? "end" : ""} ${!wface && e === wpick ? "cur" : ""}"><td>${v[k - 1]?.day !== e.day ? e.day : ""}</td><td class="opt">${e.at}</td><td><button class="pick" style="font-size:18px">${e.i.name}</button></td><td>${e.kind}</td><td class="num"><b>${wcounted(e) ? "—" : sign(e.n)}</b></td><td class="num last">${e.after}</td></tr>`).join("") || `<tr><td colspan="6">${wempty()}</td></tr>`;
+  $("wwill").textContent = `${f.length.toLocaleString("ja-JP")}件${f.length > 200 ? "（新しい200件を出しています）" : ""}`;
+  if (wface) return;
   const e = wpick, own = e?.m && ["廃棄・破損", "ばらした", "数を直した"].includes(e.kind);
-  $("wpane").innerHTML = !e ? `<h2 tabindex="-1">記録がありません</h2>` : `<h2 tabindex="-1">${e.i.name}</h2><p class="quiet">${e.day}${e.at ? ` ${e.at}` : ""}　${e.kind}</p><p class="label">店の在庫</p><p class="big">${pair(e.before, e.after, "前", "後")}<small>${e.i.unit}</small></p>`
-    + (e.b ? slim2([["会計の番号", e.b.no], ["支払い", e.b.pay]]) : e.d ? slim2([["仕入れ先", e.d.house]]) : e.m?.ms ? slim2(e.m.ms.filter(([i]) => i !== e.i).map(([i, m]) => [i.name, `${sign(m.n)}${i.unit}`])) : "")
-    + `<div class="ask">${e.b ? btn("wbill", "この会計を見る", "sub2") : e.d ? btn("wbox", "この仕入れを見る", "sub2") : ""}${btn("witem", "この商品を見る", "sub2")}${own ? btn("wcancel", "この記録を取り消す", "undo drop") : ""}</div>`;
+  $("wpane").innerHTML = !e ? `<h2 tabindex="-1">記録がありません</h2>` : !v.includes(e) ? `<h2 tabindex="-1">${e.i.name}</h2><p>この記録は、今の一覧にありません。</p>` : `<h2 tabindex="-1">${e.i.name}</h2><p class="quiet">${e.day}${e.at ? ` ${e.at}` : ""}　${e.kind}</p><p class="label">その後の在庫</p><p class="big">${e.after}<small>${e.i.unit}</small></p>`
+    + slim2([["今の在庫", `${have(e.i)}${e.i.unit}`], ...(wcounted(e) ? [] : [["増減", `${sign(e.n)}${e.i.unit}`]]), ...(e.i.no ? [[inst(e.i.no) ? "店内コード" : "JAN", `<span class="jan">${e.i.no}</span>`]] : []), ...(e.b ? [["会計の番号", e.b.no], ["支払い", e.b.pay]] : []), ...(e.d ? [["仕入れ先", e.d.house]] : []), ...(e.m?.ms ?? []).filter(([i]) => i !== e.i).map(([i, m]) => [i.name, `${sign(m.n)}${i.unit}`])])
+    + (wfix[e.kind] ? `<p>${wfix[e.kind]}今の数が違えば、商品の「在庫数を直す」で打ってください。</p>` : "")
+    + `<div class="ask">${e.b ? btn("wbill", "この会計を見る", "sub2") : ""}${e.d ? btn("wbox", "この仕入れを見る", "sub2") : ""}${btn("witem", "この商品を見る", "sub2")}${own ? btn("wcancel", "この記録を取り消す", "undo drop") : ""}</div>`;
+}
+// 取り消した後と、入れ直した後の面。a は前の在庫、day は廃棄の日。day が在れば、入れ直せる
+function wafter(i, title, a, stay, day, n) {
+  const b = have(i); wface = { i, day }; wpick = null; back = null; paint(); wpaint();
+  $("wpane").innerHTML = `<h2 tabindex="-1">${title}</h2><p class="quiet">${i.name}</p><p class="label">店の在庫</p><p class="big">${pair(a, b, "前", "後")}<small>${i.unit}</small></p>${a === b && stay ? `<p>${stay}</p>` : ""}`
+    + (day ? ask("廃棄・破損数", `<div>${stepper(`<input data-redo data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${n}" aria-label="廃棄・破損数">`)}</div>`, btn("wredo", "入れ直す", "main")) : "");
+  $("wpane").querySelector("h2").focus(); wturned = Date.now();
 }
 $("wkind").innerHTML = `<option value="">すべて</option>` + KINDS.map(k => `<option>${k}</option>`).join("") + `<option value="back">返品・交換</option><option value="etc">そのほか</option>`;
-$("wq").addEventListener("input", wpaint); for (const id of ["wkind", "wspan"]) $(id).addEventListener("change", wpaint);
-$("wlist").addEventListener("click", e => { const k = e.target.closest("tr")?.dataset.k; if (k === undefined) return; wpick = wfound()[+k]; wpaint(); $("wpane").querySelector("h2").focus(); });
+$("wq").addEventListener("input", () => { wonly = null; wpaint(); }); for (const id of ["wkind", "wspan"]) $(id).addEventListener("change", wpaint);
+$("wlist").addEventListener("click", e => { if (e.target.dataset.act === "wall") { $("wspan").value = "all"; $("wspan").focus(); wpaint(); return; } const k = e.target.closest("tr")?.dataset.k; if (k === undefined) return; wpick = wfound()[+k]; wface = null; wpaint(); $("wpane").querySelector("h2").focus(); });
+$("wpane").addEventListener("input", e => err(e.target, typedIn(e.target).why));
+$("wpane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return; e.preventDefault(); $("wpane").querySelector("[data-act=wredo]").focus(); });
 $("wpane").addEventListener("click", e => {
-  const act = e.target.dataset.act, x = wpick; if (!act) return;
+  const act = e.target.dataset.act, x = wpick; if (!act || e.detail && Date.now() - wturned < 500) return;
+  if (act === "wredo") {
+    const box = $("wpane").querySelector("[data-redo]"), { n, why } = typedIn(box), { i, day } = wface, a = have(i); if (why || !n) { err(box, why || "数を打つ"); return; }
+    i.base = R2(i.base - n); i.moves = [{ w: `${day} 廃棄・破損`, n: -n }, ...i.moves]; wafter(i, `廃棄・破損の${n}${i.unit}を入れ直しました`, a); return;
+  }
   if (act === "wbox") { openBox(x.d); return; }
   if (act === "witem") { goTo(NAV("goods"), "in"); if (x.i.gone) $("ngone").value = "all"; choose(x.i); return; }
   if (act === "wbill") { goTo(NAV("sales"), "in"); openDay(x.b.day); bchoose(x.b); return; }
-  if (act === "wcancel") { unmove(msOf(x.i, x.m)); wpick = null; back = null; paint(); wpaint(); $("wwill").textContent = `${x.i.name}の${x.kind}を取り消しました。`; $("wpane").querySelector("h2").focus(); }
+  if (act === "wcancel") {
+    const a = have(x.i), n = `${Math.abs(wcounted(x) ? x.after : x.n)}${x.i.unit}`, loss = x.kind === "廃棄・破損";
+    unmove(msOf(x.i, x.m)); dids = dids.filter(r => r.m !== x.m);
+    wafter(x.i, loss ? `${x.kind}の${n}を取り消しました` : `${x.kind}記録（${n}）を取り消しました`, a, `${loss ? "この後に数えてあるので、" : ""}在庫は変わりません。`, loss && x.m.w.split(" ")[0], -x.n);
+  }
 });
 
 // ここから「まとめて登録」の画面。そろった行だけ登録し、足りない行は表に残す。
@@ -2806,6 +2842,7 @@ function crumbs() {
   $("more").hidden = at.go !== "goods" || adding; $("bnewbox").hidden = at.go !== "boxes"; $("bnew").hidden = at.go !== "box" || !!at.d.old; fit();
 }
 function enter(x, way, by) {
+  wface = null;  // 取り消した後の面は、画面を離れるまで
   const k = trail.findIndex(y => y.go === x.go && y.d === x.d); trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];
   for (const id of SCREENS) $(id).hidden = id !== x.go;
   const on = by ?? document.querySelector(`nav ${NAVOF[x.go] ?? `[data-go="${x.go}"]`}`); document.querySelectorAll("nav button").forEach(b => b === on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
@@ -2831,7 +2868,7 @@ function goTo(t, way) {
   if (go === "home") { summary(); $("hq").focus(); }
   if (go === "link") { lpick = 0; lback = ldid = null; lnext(); }
   if (go === "reprice") { narrow(); xres = xback = null; xpaint(); $("xq").focus(); }
-  if (go === "hist") { $("wq").value = t.dataset.name ?? ""; $("wkind").value = ""; $("wspan").value = "30"; wpick = null; wpaint(); $("wq").focus(); }
+  if (go === "hist") { $("wq").value = t.dataset.name ?? ""; $("wkind").value = ""; wonly = t.dataset.name ? pick : null; $("wspan").value = wonly ? "all" : "30"; wpick = null; wpaint(); $("wq").focus(); }
   if (go === "bulk") { kdone = null; narrow(); kdraw(); (klast() < 0 ? $("kmaker") : $("klist").querySelector("input")).focus(); }
   if (go === "backup") { if (rl && !rrest()) rl = null; upick = null; uask = false; usaid = ""; upaint(); $("upane").querySelector("h2").focus(); }
   if (go === "config") { cpick = t.dataset.c ?? "low"; csaid = cdept = ""; $("cq").value = ""; cpaint(); $("cpane").querySelector("h2").focus(); }

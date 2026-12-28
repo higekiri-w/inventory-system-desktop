@@ -5,9 +5,9 @@ import {
   type ProductUpdateRequest_Deserialize,
   type ProductWithRelations,
 } from "../../lib/bindings";
-import { R2, today } from "../shared";
+import { R2, plain, today } from "../shared";
 import { on } from "../state";
-import type { Reply } from "./send";
+import type { Job, Reply } from "./send";
 import type { Item, Move } from "./types";
 
 export { MAX_SELLING_PRICE } from "../../lib/bindings";
@@ -87,6 +87,26 @@ export function product(name: string): Item {
   if (!i) throw new Error(`商品が無い: ${name}`);
   return i;
 }
+/** 探す字を、語に分ける */
+export const wordsOf = (v: string) => plain(v).split(/\s+/).filter(Boolean);
+/** 全部の語が、名・番号・品番・備考のどれかに入っている */
+export const hasWords = (i: Item, words: string[]) =>
+  words.every((x) =>
+    plain(`${i.name} ${i.no} ${i.inst ?? ""} ${i.code ?? ""} ${i.note ?? ""}`).includes(x),
+  );
+/** 番号 no と全部が同じ商品（UI-READ-D7 の 1）。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
+export function same(no: string, list = all()) {
+  const hit = list.filter((i) => no && (i.no === no || i.inst === no));
+  if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined;
+  const live = hit.filter((i) => !i.gone);
+  return live.length ? live : hit;
+}
+/** 打った字に合う商品（UI-HIST-D2）。番号の全部が合えば、その商品だけ */
+export const hits = (v: string) => {
+  const words = wordsOf(v);
+  const m = same(words.join(" "));
+  return m?.length ? m : all().filter((i) => hasWords(i, words));
+};
 export const newItem = (o: Seed & Pick<Item, "name" | "size" | "color" | "no" | "supplier">) => ({
   moves: o.base ? [{ w: "今日 登録したときの数", n: o.base }] : [],
   prev: null,
@@ -168,15 +188,26 @@ export const askNow = (i: Item): Promise<Reply<Partial<Item>>> => {
   };
   return askItem(i).then((p) => (p.status === "error" ? again() : p), again);
 };
-export interface Wrote<T> {
+/** 書けた後に読んだ商品。読めなければ null。履歴の画面は、入れ直せる面を残すために、窓を読み直さない（UI-HIST-D6） */
+export const peek = (i: Item): Promise<Reply<Partial<Item> | null>> =>
+  askItem(i).then(
+    (p) => (p.status === "error" ? { status: "ok", data: null } : p),
+    () => ({ status: "ok", data: null }),
+  );
+export interface Wrote<T, N = Partial<Item>> {
   v: T;
-  now: Partial<Item>;
+  now: N;
 }
-const then = <T>(i: Item, wrote: Promise<Reply<T>>) =>
-  wrote.then((r): Reply<Wrote<T>> | Promise<Reply<Wrote<T>>> =>
+type Read<N> = (i: Item) => Promise<Reply<N>>;
+const then = <T, N = Partial<Item>>(
+  i: Item,
+  wrote: Promise<Reply<T>>,
+  read = askNow as unknown as Read<N>,
+) =>
+  wrote.then((r): Reply<Wrote<T, N>> | Promise<Reply<Wrote<T, N>>> =>
     r.status === "error"
       ? r
-      : askNow(i).then((p) =>
+      : read(i).then((p) =>
           p.status === "error" ? p : { status: "ok", data: { v: r.data, now: p.data } },
         ),
   );
@@ -190,15 +221,59 @@ export const askCount = (i: Item, whole: number) => {
   const req = { product_code: key(i), count_value: whole, business_date: today() };
   return () => then(i, commands.saveStockCount(req));
 };
-export const askUncount = (i: Item, id: number) => then(i, commands.cancelStockCount(id));
-/** 送り直しで 2 回引かないように、鍵は押した時に 1 つ決める */
-export const askLoss = (i: Item, whole: number) => {
+export const askUncount = <N = Partial<Item>>(i: Item, id: number, read?: Read<N>) =>
+  then(i, commands.cancelStockCount(id), read);
+/** 廃棄の 1 件。cost は 1/100円、whole は裏側の整数 */
+export interface Lost {
+  date: string;
+  cost: number;
+  whole: number;
+}
+/** 送り直しで 2 回引かないように、鍵は押した時に 1 つ決める。入れ直すときは、元の日付と原価のまま */
+export const askLoss = <N = Partial<Item>>(
+  i: Item,
+  { whole, date = today(), cost = Math.round(i.cost * 100) }: Partial<Lost> & Pick<Lost, "whole">,
+  read?: Read<N>,
+) => {
   const req = {
     idempotency_key: crypto.randomUUID(),
-    disposal_date: today(),
-    items: [{ product_code: key(i), quantity: whole, cost_price_centi: Math.round(i.cost * 100) }],
+    disposal_date: date,
+    items: [{ product_code: key(i), quantity: whole, cost_price_centi: cost }],
   };
-  return () => then(i, commands.createDisposal(req));
+  return () => then(i, commands.createDisposal(req), read);
 };
 export const askUnloss = (i: Item, id: number) =>
   then(i, commands.cancelInventoryRecord("disposal_record", id));
+type Undone = Wrote<Lost, Partial<Item> | null>;
+/** 履歴から廃棄を取り消す（UI-HIST-D6）。入れ直すときの中身を、先に読んで持つ。読めなければ取り消さない。
+ *  取り消したかは、いつも記録の canceled_at で決める。もう取り消してあれば、書けたときと同じに答える */
+export const unlossJob = (i: Item, id: number): Pick<Job<Undone>, "ask" | "look"> => {
+  let v: Lost;
+  const wrote = () =>
+    peek(i).then(
+      (p): Reply<Undone> => (p.status === "error" ? p : { status: "ok", data: { v, now: p.data } }),
+    );
+  const look = () =>
+    commands.getDisposalRecord(id).then((r): Reply<Undone | null> | Promise<Reply<Undone>> => {
+      if (r.status === "error") return r;
+      const [x] = r.data.items; // 廃棄の 1 件は、いつも 1 商品
+      v = { date: r.data.disposal_date, cost: x.cost_price_centi, whole: x.quantity };
+      return r.data.canceled_at === null ? { status: "ok", data: null } : wrote();
+    });
+  const ask = () =>
+    look().then((r): Reply<Undone> | Promise<Reply<Undone>> => {
+      if (r.status === "error") return r;
+      if (r.data) return { status: "ok", data: r.data };
+      return commands
+        .cancelInventoryRecord("disposal_record", id)
+        .then((c): Reply<Undone> | Promise<Reply<Undone>> => {
+          if (c.status === "ok") return wrote();
+          if (typeof c.error === "string" || c.error.kind === "internal") return c;
+          return look().then(
+            (x): Reply<Undone> =>
+              x.status === "error" ? x : x.data ? { status: "ok", data: x.data } : c,
+          );
+        });
+    });
+  return { ask, look };
+};

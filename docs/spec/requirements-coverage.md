@@ -34,7 +34,7 @@
 | REQ-205 | 棚卸しを中断・再開し、実数との差異を在庫へ反映できる | `spec/requirements.md`; `function-design/35-biz-stocktake-service.md`; `adr/2026-12-18-square-register.md` | current | D-194 では先後が確かな分は自動で処理し、基準日の評価が変わる保留を見逃さない。 |
 | REQ-301 | 商品別の現在庫と判断に必要な情報を照会できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md` | current | — |
 | REQ-302 | 在庫切れ・在庫少の商品を一覧できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md` | current | — |
-| REQ-303 | 在庫変動を、商品別にも全商品でも時系列で追跡できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md`; `function-design/65-inventory-record-traceability.md` | partial | 商品別は現行。全商品は読取り（`list_stock_history`）まであり、見る画面は後続。 |
+| REQ-303 | 在庫変動を、商品別にも全商品でも時系列で追跡できる | `spec/requirements.md`; `function-design/44-cmd-inventory.md`; `function-design/56-ui-history.md`; `function-design/65-inventory-record-traceability.md` | current | 見る画面は「在庫の履歴」。商品の右の面にも、新しい 2 件を出す。会計の分（売れた・返品）は L6。 |
 | REQ-401 | レジの売上データを検証・取込できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | L4。会計・支払い・返金を ID ごとに保存し、額と増減はそこから求める。 |
 | REQ-402 | 商品マスタの商品をレジに登録・更新できる | `spec/requirements.md`; `adr/2026-12-18-square-register.md`; `function-design/37-biz-register-items.md` | deferred | L3。商品を照合して送り、初回登録と再送で品を増やさない。照合の芯（L3a）は在り、通信（L3b）と画面（L3c）は後続。 |
 | REQ-908 | 日付と番号で過去の会計を特定し、記録のまま見られる | `spec/requirements.md`; `adr/2026-12-18-square-register.md` | deferred | 開発拡張（D-121）。L7。元の会計を一つに決められることを先に確かめる。 |
