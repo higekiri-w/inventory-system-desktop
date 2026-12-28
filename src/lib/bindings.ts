@@ -916,7 +916,7 @@ export type PaginatedResult<T> = {
 	per_page: number,
 };
 
-// 統合する相手の種類
+// まとめる相手の種類
 export type PartnerKind = "supplier" | "wholesaler";
 
 // §43.8.2
