@@ -425,6 +425,11 @@ function same() {
 }
 /** 打った番号の商品が、店の全部に無い */
 const unknown = () => same()?.length === 0;
+/** 打った番号の商品のうち、絞り込みで一覧に出ていない物 */
+const missed = () => {
+  const f = shown();
+  return (same() ?? []).filter((i) => !f.includes(i));
+};
 /** 一覧から選ぶ商品。番号なら、一部だけ合う商品は選ばない。全部が合う商品が 2 つあれば、押すまで選ばない */
 function aim(f: Item[]) {
   const m = same();
@@ -464,6 +469,12 @@ export function lookUp(): void {
   S.nshow = false;
   choose(keep ? S.pick : aim(f));
   $("q").select(); // 次に読む番号で置き換わる
+}
+/** 絞り込みで外れた商品を押す。Enter と同じ */
+function unhide(i: Item) {
+  lookUp();
+  if (S.pick !== i) choose(i);
+  $("q").focus();
 }
 const nset = (on: boolean) => {
   S.nshow = on;
@@ -511,20 +522,34 @@ export function arrive(t: HTMLElement): void {
 
 // ---- 探す欄と、絞り込みの印
 const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
-function findKey(e: KeyboardEvent) {
-  if (e.nativeEvent.isComposing) return;
+/** 上下の矢印で、一覧に見えている隣の行を選ぶ。色違いをまとめた一覧では、まとまりの行を 1 つと数える。端では、今の行のまま */
+function walk(e: KeyboardEvent) {
   const step = STEP[e.key];
-  if (step) {
-    const f = shown();
-    const k = f.indexOf(S.pick);
-    const to = k + step in f ? k + step : k; // 端で移る先が無ければ、今の商品のまま、その行を見せる
-    if (to in f) {
-      e.preventDefault();
-      drawn = Math.max(drawn, to + PART); // 選ぶ行まで描く
-      choose(f[to]);
-      document.querySelector("#list .cur")?.scrollIntoView({ block: "nearest" });
+  // 右の面に打つ欄が見えている間は動かさない。動くと、打ちかけの字が消える
+  const typing = document.querySelector("#gpane:not([hidden]) input");
+  if (!step || e.nativeEvent.isComposing || typing) return false;
+  const all = folds ?? rows.map((i) => [i]);
+  const k = all.findIndex((v) => (S.ser ? serKey(v[0]) === S.ser : v.includes(S.pick)));
+  const to = k + step in all ? k + step : k;
+  if (!(to in all)) return false;
+  e.preventDefault();
+  drawn = Math.max(drawn, to + PART); // 選ぶ行まで描く
+  const v = all[to];
+  // 移る先が無ければ、その行を見せるだけ。選び直すと、打ちかけのばらす数が消える
+  if (to === k) listView.patch();
+  else {
+    choose(v[0]);
+    if (v.length > 1) {
+      S.ser = serKey(v[0]);
+      gpaint();
     }
   }
+  document.querySelector("#list .cur")?.scrollIntoView({ block: "nearest" });
+  return true;
+}
+function findKey(e: KeyboardEvent) {
+  if (e.nativeEvent.isComposing) return;
+  walk(e);
   if (e.key === "Enter") {
     e.preventDefault();
     lookUp();
@@ -727,7 +752,7 @@ function listClick(e: MouseEvent) {
     done = null;
     S.ser = ser;
     S.adding = lowEdit = false;
-    S.job = null;
+    S.job = S.split = null;
     gpaint();
     focusIn("gpane", "h2");
     return;
@@ -753,9 +778,11 @@ function Rows() {
             <td colSpan={6} style={{ overflowWrap: "anywhere" }}>
               {!all().length
                 ? "まだ商品がありません。"
-                : unknown()
-                  ? "この番号の商品はありません。"
-                  : noHit("q", "商品")}
+                : missed().length
+                  ? "この番号の商品は、絞り込みで外れています。"
+                  : unknown()
+                    ? "この番号の商品はありません。"
+                    : noHit("q", "商品")}
               {goneCount > 0 && (
                 <button
                   type="button"
@@ -1176,6 +1203,21 @@ function Body() {
   if (S.ser && !S.adding) return <Series i={series[0]} key={n} />;
   if (S.adding || !all().length) return <Ways key={n} />; // 使い始めの日は、商品が 1 つも無い
   if (i) return <One i={i} key={n} />;
+  if (missed().length)
+    return (
+      <Fragment key={n}>
+        <H2>絞り込みで外れています</H2>
+        {missed().map((i, k) => (
+          <button type="button" className="pick2 miss" data-act="unhide" data-k={k} key={k}>
+            <span>
+              {i.name}
+              {i.gone && <span className="gone">廃番</span>}
+            </span>
+            <b>{yenOr(i.price)}</b>
+          </button>
+        ))}
+      </Fragment>
+    );
   if (unknown()) return <Missing id="q" title="この番号の商品は、登録されていません" key={n} />;
   return rows.length ? null : <Missing id="q" title="合う商品はありません" key={n} />;
 }
@@ -1223,6 +1265,8 @@ function typed(e: ReactInputEvent) {
 }
 function paneKey(e: KeyboardEvent) {
   const box = e.target as HTMLInputElement;
+  // 行を押した後は、題に焦点が在る。描き直すと焦点が外れるので、続けて押せるよう戻す
+  if (box.tagName === "H2" && !S.adding && !done && walk(e)) focusIn("gpane", "h2");
   if (e.key !== "Enter" || e.nativeEvent.isComposing || box.tagName !== "INPUT") return;
   e.preventDefault();
   const empty = () =>
@@ -1437,8 +1481,9 @@ function Detail({ children }: { children: ReactNode }) {
       onInput={typed}
       onKeyDown={paneKey}
       onClick={(e) => {
-        const { act, name } = dataOf(e) ?? {};
-        if (act) press(act, name);
+        const { act, name, k } = dataOf(e) ?? {};
+        if (act === "unhide") unhide(missed()[Number(k)]);
+        else if (act) press(act, name);
       }}
     >
       {children}

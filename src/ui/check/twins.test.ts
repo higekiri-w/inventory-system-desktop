@@ -19,7 +19,7 @@ beforeAll(async () => {
 it.each([
   ["棚卸しで同じ名の商品の 2 行目を押す", 0],
   ["一括変更で同じ名の商品の 2 つ目を押す", 1],
-  ["取引先をまとめ、名を直さずに直すボタンを押し、取り消す", 2],
+  ["取引先を統合し、名を直さずに Enter を押し、取り消す", 2],
   ["何も打たずに登録を押す", 3],
 ])("ほかの検査が通らない操作のたびに同じ: %s", async (_, scene) => {
   expect(await compare(tmp, path.join(import.meta.dirname, "twins.mjs"), app, scene)).toBe("");

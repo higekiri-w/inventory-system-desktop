@@ -92,11 +92,11 @@ async function walk(N) {
   const G = (k) => N("商品", k);
   const T = (k, color = "") => [G(k), S, color].filter(Boolean).join(" ");
 
-  // 取引先: 名を直す、足す、結ぶ、まとめる、戻す
+  // 取引先: 名を直す、足す、結ぶ、統合する、戻す
   const rename = (from, to) => {
     row("vlist", from);
     put($("vpane").querySelector("[data-vr]"), to);
-    press("vpane", "この名前に直す");
+    enter($("vpane").querySelector("[data-vr]"));
     row("vlist", to);
     assert.equal(head("vpane"), to);
   };
@@ -118,10 +118,10 @@ async function walk(N) {
   assert.equal(text("vwill"), `${N("メーカー", 2)}を「${H}」にしました。`);
   press("vpane", "ほかの");
   pick("vpane", M);
-  assert.equal(head("vpane"), `${N("メーカー", 2)}をまとめる`);
-  says("vpane", `${M}にまとめますか`);
-  press("vpane", "まとめる");
-  press("vpane", "まとめたのを取り消す");
+  assert.equal(head("vpane"), "メーカーを統合する");
+  for (const x of [`なくなる${M}`, `残る${N("メーカー", 2)}`]) says("vpane", x);
+  press("vpane", "統合する");
+  press("vpane", "統合を取り消す");
   row("vlist", N("メーカー", 2));
 
   // 設定: 部門を足して開く
