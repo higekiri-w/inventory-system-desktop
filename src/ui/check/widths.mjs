@@ -185,14 +185,23 @@ function look() {
         const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
         see(`${table} の升 ${e.cellIndex + 1}`, t, style(last).fontSize, inner(e));
       }
-      // 結果の表の名。切れ目の無い 7 桁の品番が 1 行に入るか、折れるか。折れれば行が高くなり、額には掛からない
-      for (const e of main.querySelectorAll(".res tbody th")) {
+      // 結果の表の名の、切れ目の無い 7 桁の品番と、大きさの 1 語。1 行に入るか、折れるか。折れれば行が高くなり、となりには掛からない
+      for (const e of main.querySelectorAll(".res tbody th, tbody td:not(.num) .nw")) {
         if (!shown(e)) continue;
         const { overflowWrap, whiteSpace } = style(e);
         const folds = /anywhere|break-word/.test(overflowWrap) && !/nowrap|^pre$/.test(whiteSpace);
-        const t = folds ? "9" : "9999999";
-        see(`${nameOf(e.closest("table"))} の名`, t, style(e).fontSize, inner(e));
+        const [what, long] = e.matches("th") ? ["名", "9999999"] : ["大きさ", e.textContent];
+        const table = nameOf(e.closest("tbody[id]") ?? e.closest("table"));
+        see(
+          `${table} の${what}`,
+          folds ? "9" : long,
+          style(e).fontSize,
+          inner(e.closest("th, td")),
+        );
       }
+      // 在庫の履歴の日付。となりの時刻に左の余白が無いので、太い字で数えても 2px は空ける
+      for (const e of main.querySelectorAll("#wlist tr td:first-child"))
+        see("#wlist の日付", e.textContent, style(e).fontSize, inner(e) - 2);
       // 毎日とる時刻の、出る言葉の全部。24 は、browser が「▼」に使う幅の見込み
       for (const o of main.querySelectorAll("#utime option")) {
         const e = o.parentElement;
@@ -244,10 +253,14 @@ see("#clist [data-c=low]", `#cpane ${act("cone")}`, `#cpane ${act("con")}`);
 click(one("nav [data-add]"));
 see("#gpane [data-go=regist]");
 click($("rnojan"));
-for (const [id, v] of Object.entries({ rname: "新しい糸", rprice: 500, rcost: 200, rqty: 9999 }))
+const sized = { rname: "新しい布", rsize: "900×600mm", rcolor: "赤" }; // 切れ目の無い長い大きさの、となりに色
+for (const [id, v] of Object.entries({ ...sized, rprice: 500, rcost: 200, rqty: 9999 }))
   put($(id), v);
 $("rdept").value = $("rdept").options[1].value;
 click($("rgo"));
+go("goods");
+assert.match($("list").textContent, /900×600mm赤/);
+look();
 go("hist");
 look();
 // 売価を変えた結果の、「前」と「新しい」
@@ -286,6 +299,8 @@ for (const t of [
   "#cal の 1 日",
   "#xdone table.res の升 2",
   "#xdone table.res の名",
+  "#list の大きさ",
+  "#wlist の日付",
   "#utime",
   "#rjan",
   "#klist [data-c=jan]",

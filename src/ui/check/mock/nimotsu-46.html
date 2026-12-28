@@ -96,7 +96,7 @@
   .pane .ask input { width: 150px; height: 60px; font-size: 34px; text-align: right; padding: 0 12px; border: 2px solid var(--ink); }
   .pane dl { margin-top: 14px; border-top: 2px solid var(--ink); }
   .pane dl div { display: flex; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--rule); }
-  .pane dd { font-size: 20px; font-weight: 700; }
+  .pane dd { font-weight: 700; }
 
   footer { grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 28px; height: 88px; padding: 0 32px; background: var(--ink); color: var(--paper); }
   footer p { margin-right: auto; }
@@ -137,7 +137,7 @@
   .pane .two button { padding: 0; overflow-wrap: anywhere; }
   .pane .bare button { border: 0; height: 44px; }
   .more { margin-left: 10px; color: var(--sub); font-weight: 400; font-size: 16px; }
-  .pane .lnk { display: flex; flex-wrap: wrap; gap: 0 18px; }
+  .pane .lnk { display: flex; flex-wrap: wrap; }
   .pane .ask.bare { margin: 0; padding: 0; border: 0; }
   .pane .ask:not(.bare) ~ .ask { border-top: 0; padding-top: 0; }
   .pane h3 { margin: 22px 0 0; font-size: 18px; }
@@ -250,7 +250,7 @@
   td.arrived input[readonly] { border-color: transparent; background: none; }
 
   .split.one { grid-template-columns: minmax(0, 1fr); } .two2 { display: flex; gap: 10px; } .two2 input { flex: 1 1 200px; min-width: 0; } .two2 input, .two2 select { height: 50px !important; font-size: 20px !important; } .two2 select { font: inherit; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; }
-  #xlist .arrived .c { width: 76px; font-size: 20px; } #xlist button { background: none; border: 0; padding: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td { font-size: 18px; } #xlist td:first-child { padding-left: 10px; font-weight: 700; } #xlist .arrived input { width: 92px; }
+  #xlist button { background: none; border: 0; padding: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td:first-child { padding-left: 10px; font-weight: 700; }
 
   th.last, td.last { padding-right: 12px; } #wlist td { height: 46px; } #wlist td:first-child { padding-left: 10px; } #wlist b { font-size: 20px; }
   #ktable { min-width: 1118px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k3 { width: 80px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 16px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
@@ -300,7 +300,7 @@
   .mk { border-radius: 3px; }
   .wide { display: none; }
   /* 商品の操作 */
-  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; } .tiles button { display: grid; justify-items: center; align-content: center; gap: 4px; height: 84px; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 0 #0000000d; } .tiles button:hover, .menu button:hover { background: #e6edf4; } .tiles svg { width: 26px; height: 26px; } .tiles button *, .menu button * { pointer-events: none; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; } .tiles button { display: grid; justify-items: center; align-content: center; gap: 4px; height: 84px; padding: 0; font: inherit; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 0 #0000000d; } .tiles button:hover, .menu button:hover { background: #e6edf4; } .tiles svg { width: 26px; height: 26px; } .tiles button *, .menu button * { pointer-events: none; }
   .tiles svg, .menu svg, #todo svg, .way svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .menu { margin-top: 14px; background: #fff; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; } .menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 46px; padding: 0 14px; font: inherit; font-size: 18px; text-align: left; color: var(--ink); background: none; border: 0; } .menu button + button { border-top: 1px solid var(--rule); } .menu svg { width: 18px; height: 18px; color: #777; flex: none; }
   .sw { flex: none; width: 46px; height: 26px; border-radius: 99px; border: 2px solid #6b6b6b; background: #fff; position: relative; } .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #6b6b6b; } [aria-checked="true"] .sw { background: var(--blue); border-color: var(--blue); } [aria-checked="true"] .sw::after { left: 23px; background: #fff; }
@@ -324,8 +324,8 @@
   .now { line-height: max(48px, calc(64px * var(--k))); } #sales .now { line-height: 52px; height: 52px; } #spane dl dd { white-space: nowrap; padding-left: 8px; } #spane dl dt { white-space: pre-line; }  /* 大きい数字がない文でも、上にくっつかない */
   /* 線の決まり: 行と行の間にだけ引く。まとまりの境目は、次のまとまりの上の線だけにする */
   .pane dl div:last-child, .pane .ny:last-of-type, .pane .vs tbody tr:last-child > *, .pane .res tbody tr:last-child > * { border-bottom: 0; } .ways { border-top: 0; padding-top: 0; }
-  /* 大きさは1行に収める。長いものは、言葉の切れ目でだけ折る */
-  .nw { white-space: nowrap; }
+  /* 大きさは1行に収める。長いものは、言葉の切れ目で折る。列に入り切らない 1 語だけは、語の途中で折る */
+  .nw { white-space: nowrap; } td:not(.num) .nw { display: inline-block; white-space: normal; overflow-wrap: anywhere; }
   [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
   #hpaper { margin-top: 12px; font-size: 18px; }
@@ -411,7 +411,7 @@
   col.x1 { width: 112px; } col.x2 { width: 88px; } col.x3 { width: 104px; } col.x4 { width: 104px; } col.x5 { width: 102px; } col.x6 { width: 96px; } col.x7 { width: 44px; }
   col.q1 { width: 100px; } col.q3 { width: 104px; } col.q4 { width: 76px; } col.q5 { width: 112px; } col.q6 { width: 120px; } col.q7 { width: 144px; }
   col.j2 { width: 164px; } col.j3 { width: 104px; } col.j4 { width: 76px; } col.j5 { width: 74px; } col.j6 { width: 142px; }
-  col.w1 { width: 98px; } col.w2 { width: 90px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 108px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
+  col.w1 { width: 102px; } col.w2 { width: 90px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 108px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
   #list td.num { white-space: normal; }  /* 9999セット と 〜99,999円 は、となりに重ねずに折る */
   @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } }
   @container list (max-width: 940px) { #cal { padding: 14px 12px 16px !important; } #cal .grid:not(.yr) > * { padding: 4px 2px 4px 0; } #cal .grid:not(.yr) i { padding-left: 4px; } }  /* 1 日 5 桁の額が入る。6 桁は約束しない。測った大きさ（check/tour.mjs の SIZES）では、窓 960 だけ、となりの額に 7px 掛かる */
@@ -425,7 +425,7 @@
     .opt { display: none; }
     col.g1 { width: 116px; } col.g2 { width: 98px; } col.g5 { width: 60px; } col.b1 { width: 116px; } col.b3 { width: 64px; } col.t1 { width: 112px; } col.t2 { width: 88px; } col.t3 { width: 80px; }
     col.f2 { width: 118px; } col.f3 { width: 124px; } col.x1 { width: 86px; } col.x2 { width: 82px; } col.x3 { width: 64px; } col.x4 { width: 98px; } col.x5 { width: 96px; } col.x6 { width: 90px; } col.x7 { width: 40px; }
-    #xlist td:nth-child(-n + 7) { padding-right: 4px; } #xlist .arrived input { width: 92px; padding: 0 6px; } #xlist .arrived .c { width: 86px; }
+    #xlist td:nth-child(-n + 7) { padding-right: 4px; } #xlist .arrived input { width: 92px; padding: 0 6px; }
     #cal :is(.wk, .grid:not(.yr)) { grid-template-columns: repeat(7, minmax(0, 1fr)) 96px; }
   }
   /* 右の枠: 売価は 1 行に入る大きさまで縮め、長ければ折る。−＋の欄とボタンの 2 つ並びは、4 桁が入らない幅では縦に積む */
@@ -445,7 +445,7 @@
   #boot { grid-column: 1 / -1; grid-row: 1 / -1; z-index: 7; background: var(--paper); } #boot > .left { overflow: auto; }  /* メニューと上の帯の場所も使い、窓の真ん中に出す */
   #bootbox.wait { animation: late .3s .5s backwards; } @keyframes late { from { opacity: 0; } }  /* 0.5 秒は見せず、薄い所から出す。すぐ読み終えても、文字が光らない */
   #bootbox .ask button.undo { min-width: 0; height: 40px; font-size: 18px; font-weight: 400; color: #b3261e; border-color: #d9a39e; }
-  #cyr { flex-wrap: wrap; row-gap: 6px; } #cyr > span { flex: 1 0 100%; min-height: 1.5em; }  /* 答えの文の場所は先に空け、答えても窓が動かないようにする */
+  #cyr { flex-wrap: wrap; row-gap: 6px; } #cyr > span:last-child { flex: 1 0 100%; min-height: 1.5em; }  /* 答えの文の場所は先に空け、答えても窓が動かないようにする */
 </style>
 </head>
 <body data-color="blue" data-size="m">
@@ -1017,7 +1017,7 @@ const NARROW = ["nhouse", "nmaker", "ndept", "nstock", "nsold", "ngone", "ntag",
 let gdone = null;  // 全部の値札を替えた直後だけ、右に出す結果
 let nshow = false;  // 右の欄に、絞り込みと並びを出しているか
 const goneOk = (i, g) => g === "all" || !!i.gone === (g === "only");
-const orderTo = i => houseOf(i.supplier) || (i.supplier ? `${esc(i.supplier)}（${NOHOUSE}）` : "仕入れ先なし");  // 発注する相手
+const orderTo = i => houseOf(i.supplier) || (i.supplier ? `${i.supplier}（${NOHOUSE}）` : "仕入れ先なし");  // 発注する相手
 function shown(g = $("ngone").value) {
   const [h, m, d, k, n, , t, sale, min, max] = NARROW.map(id => $(id).value.trim()), f = found().filter(i => goneOk(i, g) && (!h || houseKey(i.supplier) === h) && (!m || plain(i.supplier).includes(plain(m))) && (!d || deptName(i) === d) && (!k || (k === "low" ? few(i) : have(i) <= 0)) && (!n || pace(i) === 0) && (!t || i.tagWait) && (!sale || !!i.sale === (sale === "only")) && (!digits(min) || i.price >= +digits(min)) && (!digits(max) || i.price <= +digits(max)));
   if (sortBy() === "house") return f.sort((a, b) => !houseOf(a.supplier) - !houseOf(b.supplier) || orderTo(a).localeCompare(orderTo(b), "ja") || have(a) - have(b) || pace(b) - pace(a));
@@ -1052,7 +1052,7 @@ function glist() {
   const rows = shown(), byHouse = sortBy() === "house", flat = byHouse || sortBy() === "low";
   $("list").innerHTML = rows.map((i, k) => {
     const first = flat || rows[k - 1]?.group !== i.group, size = flat ? 1 : rows.filter(x => x.group === i.group).length;
-    const head = byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) ? `<tr class="part"><td colspan="6">${orderTo(i)}　${rows.filter(x => orderTo(x) === orderTo(i)).length}商品</td><td class="wide"></td><td class="wide"></td></tr>` : "";
+    const head = byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) ? `<tr class="part"><td colspan="6">${esc(orderTo(i))}　${rows.filter(x => orderTo(x) === orderTo(i)).length}商品</td><td class="wide"></td><td class="wide"></td></tr>` : "";
     return head + `<tr data-name="${i.name}" class="${flat || rows[k + 1]?.group !== i.group ? "end" : ""} ${!gdone && i === pick ? "cur" : ""}">
     ${first ? `<th scope="rowgroup" rowspan="${size}">${i.group}${byHouse && i.code ? `<small class="hit">${esc(i.code)}</small>` : ""}</th>` : ""}
     <td class="kind">${i.size || !i.color ? `<button class="pick">${i.size ? words1(i.size) : "—"}</button>` : ""}</td><td style="font-size:20px">${i.size || !i.color ? i.color : `<button class="pick">${i.color}</button>`}${noteHit(i)}</td><td class="wide">${esc(i.supplier)}</td><td class="wide jan" style="font-size:16px">${inst(i.no) ? "—" : i.no}</td><td class="num stock">${have(i)}<small class="u">${i.unit}</small></td><td class="num">${i.price}円</td>

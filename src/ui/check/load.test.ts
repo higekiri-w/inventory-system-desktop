@@ -180,6 +180,7 @@ it.each([
     await open(".ng");
     expect(state.waiting).toBe("開いています wait");
     expect($("bootbox").className).toBe("");
+    expect(document.querySelector("main")?.id).toBe("boot"); // 窓の真ん中に出す印（D-220 の 6）
     expect(text(document.body)).toBe(`データを読めませんでした${why}もう一度読む`);
     state.fail = 0;
     state.waiting = "";
