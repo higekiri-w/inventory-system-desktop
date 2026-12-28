@@ -272,6 +272,28 @@ export const Err = ({ children }: { children: ReactNode }) => (
     <span className="ng">{children}</span>
   </p>
 );
+/** 店の人がすることの在る知らせ。初めの文を赤い太字にし、その場で直すボタン act は中に置く（UI_TECH_STACK） */
+export const Notice = ({
+  first,
+  act,
+  children,
+}: {
+  first: string;
+  act?: ReactNode;
+  children?: ReactNode;
+}) => (
+  <div className="nt warn">
+    <svg viewBox="0 0 24 24" role="img" aria-label="警告">
+      <circle cx="12" cy="12" r="11" fill="#b3261e" />
+      <path d="M12 6v7M12 16.6v1" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+    <p>
+      <b>{first}</b>
+      {children}
+    </p>
+    {act}
+  </div>
+);
 /** 額が 3 つ並ぶ結果の表。右の面に横 1 列では入らないので、名を上の段に置く */
 const Tall = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
   <table className="res tall">

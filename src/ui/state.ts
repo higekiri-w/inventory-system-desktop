@@ -7,8 +7,13 @@ export const SCENE = window.location.hash.replace("#", "");
 
 /** 店のデータにつないだ所。画面の名と、1 つの画面の中の分け目。見本（check/sample）は all で全部を出す。
  *  つなぐ PR が 1 つずつ足し、全部つないだら on ごと消す。
- *  goodsEdit 商品を直す / list 商品の一覧の計画で増える欄 */
-export const live = new Set<Go | "goodsEdit" | "list" | "all">(["goods", "vendor", "backup"]);
+ *  goodsEdit 商品を直す / list 商品の一覧の計画で増える欄 / rules 設定のうち、まだつないでいない物の全部 */
+export const live = new Set<Go | "goodsEdit" | "list" | "rules" | "all">([
+  "goods",
+  "vendor",
+  "backup",
+  "config",
+]);
 export const on = (part: Parameters<typeof live.has>[0]) => live.has("all") || live.has(part);
 
 export interface State {

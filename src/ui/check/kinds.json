@@ -67,6 +67,10 @@
         "#cpane [data-newd]"
       ]
     },
+    "鍵": {
+      "入れる": "見本の鍵",
+      "部品": ["#cpane [data-key]"]
+    },
     "大きさ": {
       "入れる": "18.5cm",
       "部品": ["#rsize", "#klist [data-c=size]", "#ipane [data-kind]"]
@@ -176,7 +180,8 @@
       "#cpane [data-act=cpace]",
       "#cpane [data-act=con]",
       "#cpane [data-act=coff]",
-      "#cpane [data-act=regyes]",
+      "#cpane [data-act=linkkey]",
+      "#cpane [data-act=linkyes]",
       "#cpane [data-act=regtry]",
       "#cpane [data-act=csize]",
       "#lpane [data-act=lsame]",
@@ -364,9 +369,9 @@
       "#clist [data-c=demo]",
       "#cpane [data-act=cone]",
       "#cpane [data-act=cback]",
-      "#cpane [data-act=reglogin]",
+      "#cpane [data-act=linkagain]",
+      "#cpane [data-act=linktry]",
       "#cpane [data-act=reglinks]",
-      "#cpane [data-act=regno]",
       "#lpane [data-act=lreg]",
       "#lpane [data-act=lend]",
       "#upane [data-act=uasks]",
@@ -470,6 +475,17 @@
       "box undo"
     ],
     "その画面へ入り直すと消える": [
+      "connect now",
+      "connect bad",
+      "connect again",
+      "connect trying",
+      "connect did",
+      "connect shops",
+      "connect no",
+      "connect busy",
+      "connect turned",
+      "connect asks",
+      "connect timer",
       "bulk done",
       "goods done",
       "link did",

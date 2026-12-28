@@ -454,6 +454,12 @@
   /* 絞り込みで外れた商品 */
   .pick2.miss { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .pick2.miss b { white-space: nowrap; }
   #goods .sheet { scroll-padding-top: 40px; }  /* 上へ動いたとき、選んだ行が見出しの下に隠れないようにする */
+  /* 警告（UI_TECH_STACK）。その場で直すボタンは、文の下の行に、文の頭とそろえて置く */
+  .nt { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 6px; } .nt p { flex: 1; min-width: 0; } .nt svg { flex: none; width: 26px; height: 26px; }
+  .nt.warn { border: 2px solid #b3261e; background: #fbeceb; } .nt.warn b { color: #b3261e; }
+  /* レジとのつながり */
+  #cpane .nt { flex-wrap: wrap; margin: 10px 0; } #cpane .nt p { flex-basis: 200px; } #cpane .nt > :is(button, .busy) { margin: 0 0 4px 36px; }
+  #cpane .busy { display: block; margin-top: 14px; } #cpane .nt > .busy { margin-top: 0; line-height: 40px; } #cpane h3 { margin-top: 18px; } #cpane .ask :is(label, .err) + button { margin-top: 12px; }
   /* ここから下だけが、下絵に足したもの */
   #root { display: contents; }
   /* 「開いています」は太い字だけなので、ふつうの字の書体もここで読み始め、最初の画面の字を待たせない（D-251） */
@@ -465,3 +471,5 @@
   /* 時刻が読めないときの長い言葉は、狭い枠で「とりません」が切れないように縮める */
   #utime:has([value=""]) { font-size: min(20px, 6cqi); }
   #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
+  /* 貼った鍵の字を見せる、Edge の目のボタンを出さない（UI-LINK-D1） */
+  ::-ms-reveal { display: none; }

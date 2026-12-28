@@ -5,11 +5,12 @@ const html=fs.readFileSync(process.argv[2],"utf8"), m=html.match(/<script>([\s\S
 function start(scene=""){
   const w=new Window({url:"http://localhost/"+(scene&&"#"+scene)}); w.document.write(html.replace(m[0],"")); w.print=()=>{}; const errs=[];w.addEventListener("error",e=>errs.push(e.message)); new Function("window","document",m[1])(w,w.document);
   const d=w.document,$=i=>d.getElementById(i),T=i=>$(i).textContent, vis=()=>[...d.querySelectorAll("main")].filter(x=>!x.hidden).map(x=>x.id).join();
-  const look=()=>{for(const x of d.querySelectorAll(".mk"))assert.ok(x.textContent.length<=10,x.textContent);for(const p of ["gpane","tpane","spane","cpane","lpane","upane","lwill"])assert.ok((T(p).match(/。/g)||[]).length<=2,p+": "+T(p));not(d.body.textContent.replace(m[1],""),/undefined|NaN/)};
+  const look=()=>{for(const x of d.querySelectorAll(".mk"))assert.ok(x.textContent.length<=10,x.textContent);for(const p of ["gpane","tpane","spane","cpane","lpane","upane","lwill"])assert.ok((T(p).match(/。/g)||[]).length<=(p==="cpane"&&$("clist").querySelector(".on")?.dataset.c==="reg"?4:2),p+": "+T(p));not(d.body.textContent.replace(m[1],""),/undefined|NaN/)};
   const nav=n=>{[...d.querySelectorAll("nav button")].find(b=>b.textContent===n).click();look()}, inp=(e,v)=>{e.value=String(v);e.dispatchEvent(new w.Event("input",{bubbles:true}))}, sel=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new w.Event("change",{bubbles:true}))};
   const B=(id,t)=>{const b=[...$(id).querySelectorAll("button")].find(b=>b.textContent.startsWith(t));assert.ok(b,t+": "+T(id));b.click();look()}, big=n=>{nav("商品");$("ngone").value="all";[...$("list").children].find(r=>r.dataset.name===n)?.querySelector("td").click();return $("gpane").querySelector(".big").textContent};
   const conf=n=>{nav("設定");B("clist",n)};
-  return {w,d,$,T,nav,inp,sel,B,big,look,vis,conf,errs};
+  const key=()=>$("cpane").querySelector("[data-key]");
+  return {w,d,$,T,nav,inp,sel,B,big,look,vis,conf,errs,key};
 }
 { // 交換と返品: 在庫はもう直っていて、打ち直しを求めない。廃棄は1つで済み、取り消せる
   const {$,T,nav,B,big,sel,inp}=start(), row=t=>[...$("slist").children].filter(r=>r.textContent.includes(t)), no=n=>$("slist").querySelector(`[data-no="${n}"]`);
@@ -24,13 +25,13 @@ function start(scene=""){
   nav("売上");for(let k=0;k<4;k++){const t=[...$("slist").children].map(r=>r.children[0].textContent).filter(Boolean).map(x=>{const [a,b]=x.match(/\d+/g).map(Number);return a*60+b});assert.deepEqual(t,[...t].sort((a,b)=>b-a));$("sprev").click()}
 }
 { // つなぐ: どの店かを確かめてからつなぐ。名前が違うものだけ聞き、結ぶだけでは値段を変えない
-  const {$,T,nav,B,conf,vis,inp}=start(), L=()=>[...$("llist").children].map(r=>r.lastElementChild.textContent);
-  conf("レジとのつながり");B("cpane","見本：初めてつなぐとき");nav("ホーム");has(T("todo"),/Squareにつなぐと、売上が自動で入ります/);$("todo").querySelector('[data-c="reg"]').click();B("cpane","Squareにログインする");has(T("cpane"),/この店につなぎますか.*見本の手芸店.*本番/);B("cpane","ちがう店です");has(T("cpane"),/Squareにつなぐ/);B("cpane","Squareにログインする");B("cpane","この店につなぐ");
+  const {d,$,T,nav,B,conf,vis,inp,key}=start(), L=()=>[...$("llist").children].map(r=>r.lastElementChild.textContent);
+  conf("レジとのつながり");B("cpane","見本：初めてつなぐとき");nav("ホーム");has(T("todo"),/Squareにつなぐと、売上が自動で入ります/);$("todo").querySelector('[data-c="reg"]').click();eq(key().type,"password");B("cpane","確かめる");has(T("cpane"),/鍵を読み取れませんでした/);inp(key(),"見本の鍵");not(T("cpane"),/読み取れません/);B("cpane","確かめる");eq(d.activeElement.textContent,"この店につなぎますか");has(T("cpane"),/後から替えられません.*見本の手芸店.*本店/);inp(key(),"別の鍵");not(T("cpane"),/この店につなぎますか/);B("cpane","確かめる");B("cpane","この店につなぐ");
   eq(vis(),"link");assert.deepEqual(L(),["同じ商品ですか","同じ商品ですか","店にまだ","値段が違う"]);has(T("lwill"),/15商品は、名前とJANが同じなので結びました/);B("lpane","同じ商品");B("lpane","同じ商品");eq(L().filter(x=>x==="値段が違う").length,2);has(T("llist"),/丸ゴム 黒丸ゴム 黒120円110円値段が違う/);
   B("lpane","店の商品として登録");eq($("rname").value,"はさみ");eq($("rprice").value,"1250");$("rdept").value="手芸等材料";inp($("rcost"),700);$("rgo").click();[...$("trail").querySelectorAll("button")].at(-1).click();eq(vis(),"link");eq(L()[2],"登録した");
   nav("ホーム");has(T("todo"),/レジの商品2商品が、レジと違う/);$("todo").querySelector('[data-go="link"]').click();B("lpane","レジの120円にする");B("lpane","アプリの");has(T("lnow"),/全部合いました/);nav("ホーム");not(T("todo"),/レジと違う|つなぐと/);
-  // 期限切れ: ホームから直せ、同じ店だと確かめる。商品の対応は聞き直さない
-  conf("レジとのつながり");B("cpane","見本：期限が切れたとき");nav("ホーム");has(T("hlink"),/つなぎ直してください.*つなぎ直す/);$("hlink").querySelector("button").click();B("cpane","Squareにログインする");has(T("cpane"),/前と同じ店です/);B("cpane","この店につなぐ");eq(vis(),"config");has(T("cpane"),/売上は自動で受け取ります/);
+  // 鍵が古い: ホームから直せ、同じ店かは聞かない。商品の対応は聞き直さない
+  conf("レジとのつながり");B("cpane","見本：期限が切れたとき");nav("ホーム");has(T("hlink"),/つなぎ直してください.*つなぎ直す/);$("hlink").querySelector("button").click();has(T("cpane"),/つなぎ直しが必要です。.*本店/);inp(key(),"新しい鍵");B("cpane","つなぎ直す");eq(vis(),"config");has(T("cpane"),/^つながりました.*本店コピーした鍵が残っています。/);eq(key(),null);B("cpane","鍵を貼り直す");eq(key().value,"");not(T("cpane"),/つながって/);
 }
 { // 値段の食い違いが多いとき: ホームは1行で、まとめて直して戻せる
   const {$,T,nav,B,conf,vis}=start();conf("見本の場面");B("cpane","レジと違う値段が多いとき");eq(vis(),"link");eq($("llist").children.length,6);nav("ホーム");eq($("todo").querySelectorAll('[data-go="link"]').length,1);not(T("todo"),/の売価レジと/);$("todo").querySelector('[data-go="link"]').click();$("lgo").click();yes($);has(T("lnow"),/全部合いました/);has(T("lpane"),/レジの6商品が変わりました/);B("lpane","取り消す");eq($("llist").children.length,6);

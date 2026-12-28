@@ -2,7 +2,7 @@
 
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
 > **決めた理由**: [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D1・D10、[D-216](../decision-log.md)
-> **状態**: 実装済み。画面と `check_register_link` は、2 本目（[58](58-ui-register-link.md)、`docs/plans/2026-12-27-register-link-ui.md`）で入れる。それまでは、貼る欄が無いので、店では使えない
+> **状態**: 実装済み。画面は [58](58-ui-register-link.md)
 >
 > 対応仕様: REQ-905
 

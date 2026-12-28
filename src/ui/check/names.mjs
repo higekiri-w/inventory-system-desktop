@@ -403,7 +403,8 @@ async function walk(N) {
   nav("設定");
   press("clist", "レジとのつながり");
   press("cpane", "見本：初めてつなぐとき");
-  press("cpane", "Squareにログインする");
+  put($("cpane").querySelector("[data-key]"), "見本の鍵");
+  press("cpane", "確かめる");
   press("cpane", "この店につなぐ");
   says("llist", T(2));
   row("llist", "丸ゴム（黒）");

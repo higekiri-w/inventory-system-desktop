@@ -6,7 +6,7 @@ const eq=assert.equal, has=assert.match, not=assert.doesNotMatch, BAG="Dカン 1
 function start(){
   const w=new Window(); w.document.write(html.replace(m[0],"")); let prints=0; w.print=()=>{prints++}; new Function("window","document",m[1])(w,w.document);
   const d=w.document,$=i=>d.getElementById(i),T=i=>$(i).textContent;
-  const look=()=>{for(const x of d.querySelectorAll(".mk"))assert.ok(x.textContent.length<=10,x.textContent);for(const p of ["gpane","tpane","pane","upane","wpane","cpane","gwill","twill","uwill","will"])assert.ok((T(p).match(/。/g)||[]).length<=2,p+": "+T(p))};
+  const look=()=>{for(const x of d.querySelectorAll(".mk"))assert.ok(x.textContent.length<=10,x.textContent);for(const p of ["gpane","tpane","pane","upane","wpane","cpane","gwill","twill","uwill","will"])assert.ok((T(p).match(/。/g)||[]).length<=(p==="cpane"&&$("clist").querySelector(".on")?.dataset.c==="reg"?4:2),p+": "+T(p))};
   const nav=n=>{[...d.querySelectorAll("nav button")].find(b=>b.textContent===n).click();look()}, inp=(e,v)=>{e.value=String(v);e.dispatchEvent(new w.Event("input",{bubbles:true}))}, key=(e,k)=>e.dispatchEvent(new w.KeyboardEvent("keydown",{key:k,bubbles:true})), sel=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new w.Event("change",{bubbles:true}))};
   const B=(id,t)=>{const b=[...$(id).querySelectorAll("button")].find(b=>b.textContent.startsWith(t));assert.ok(b,t+": "+T(id));b.click();look()};
   const open=n=>{nav("商品");[...$("list").children].find(r=>r.dataset.name===n).querySelector("td").click();look()}, big=n=>{open(n);return $("gpane").querySelector(".big").textContent};

@@ -423,7 +423,8 @@ const SCENES = {
     eq(text("lnow"), "");
     // 決める商品が残っていれば、次へ進む。行を選んでも、入り直しても外れる
     conf("レジとのつながり", "見本：初めてつなぐ");
-    press("cpane", "Square");
+    put($("cpane").querySelector("[data-key]"), "見本の鍵");
+    press("cpane", "確かめる");
     press("cpane", "この店につなぐ");
     for (const out of [
       () => press("lpane", "次の商品へ"),

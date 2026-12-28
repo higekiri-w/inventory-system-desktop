@@ -13,6 +13,7 @@ import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
 import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
 import { bulkWin } from "./bulk";
+import { blank } from "./connect";
 import { fileWin } from "./file";
 import { tagWin } from "./goods";
 import { summary } from "./home";
@@ -331,6 +332,7 @@ export function crumbs(): void {
 export function enter(x: At, way: "in" | "nav", by?: HTMLElement): void {
   // 表を先に引く。無い画面の名なら、道筋も画面も変えずに、ここで例外になる
   const { nav } = routes[x.go];
+  blank();
   here = keyOf(by?.dataset ?? nav ?? { go: x.go });
   const k = trail.findIndex((y) => y.go === x.go && y.d === x.d);
   trail = way === "nav" ? [x] : [...trail.slice(0, k < 0 ? undefined : k), x];

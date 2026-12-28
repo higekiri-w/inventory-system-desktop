@@ -6,7 +6,6 @@ import {
   TAX,
   addDept,
   deptLimit,
-  reg,
   removeDept,
   removeTax,
   saveLimit,
@@ -14,8 +13,7 @@ import {
   saveTax,
 } from "../data/config";
 import { all, deptName, saveItem } from "../data/goods";
-import { unsent } from "../data/price";
-import { bills, pace } from "../data/sales";
+import { pace } from "../data/sales";
 import type { Item } from "../data/types";
 import { fit } from "../fit";
 import {
@@ -33,10 +31,10 @@ import {
 } from "../parts";
 import { $, digits, focusIn, have, plain } from "../shared";
 import { S, SCENE, on } from "../state";
+import { Connect, blank, linkText, linkView, pressLink, probe, toLink } from "./connect";
 import { summary } from "./home";
-import { lrest, makeLinks } from "./link";
 import { deptOptions } from "./regist";
-import { goTo, regTry } from "./shell";
+import { regTry } from "./shell";
 
 // ---- 決まりを読む。ほかの画面も使う
 const TODAY = "2026-12-22";
@@ -96,12 +94,6 @@ const SIZES: [id: string, name: string, num: number, text: number][] = [
   ["m", "ふつう", 57, 18],
   ["s", "小さい", 51, 16],
 ];
-const regNow = () => {
-  if (reg.state === "on") return `つながっています。${reg.at}まで受け取りました`;
-  if (reg.state === "off") return `つながりません。${reg.at}までの売上を出しています`;
-  if (reg.state === "expired") return `つなぎ直しが要ります。${reg.at}までの売上を出しています`;
-  return reg.state === "new" ? "まだつないでいません" : "どの店につなぐかを確かめています";
-};
 const taxNow = () => {
   const next = future().at(0);
   return `今は${rateAt(TODAY)}%。${next ? `${jday(next[0])}から${next[1]}%になります` : "変わる日が決まったら、先に入れておけます"}`;
@@ -135,7 +127,7 @@ const CONF: { id: string; sec: string; t: string; now: () => string; icon: React
     id: "reg",
     sec: "レジ",
     t: "レジとのつながり",
-    now: regNow,
+    now: linkText,
     icon: <path d="M4 13h16v7H4zM7 13V5h10v8M10 9h4" />,
   },
   {
@@ -159,11 +151,14 @@ const CONF: { id: string; sec: string; t: string; now: () => string; icon: React
     icon: <path d="M4 5h16v11H4zM9 20h6M12 16v4" />,
   },
 ];
+/** つないだ決まり。rules は、まだつないでいない物の全部 */
+const ready = (id: string) => id === "reg" || on("rules");
 let hits: typeof CONF = []; // 一覧に出している決まり
-export function cpaint(): void {
+function cpaint(): void {
   bad = null;
+  blank();
   const words = plain($("cq").value);
-  hits = CONF.filter((c) => plain(`${c.t} ${c.now()} ${c.sec}`).includes(words));
+  hits = CONF.filter((c) => ready(c.id) && plain(`${c.t} ${c.now()} ${c.sec}`).includes(words));
   confView.redraw();
 }
 const show = () => {
@@ -172,16 +167,23 @@ const show = () => {
 };
 /** この画面へ移ってきたとき */
 export function arrive(t: HTMLElement): void {
-  S.cpick = t.dataset.c ?? "low";
+  S.cpick = t.dataset.c ?? (on("rules") ? "low" : "reg");
   S.csaid = S.cdept = "";
   $("cq").value = "";
   show();
+  probe();
+}
+/** 道筋で戻ったとき */
+export function back(): void {
+  cpaint();
+  probe();
 }
 
 // ---- 左の一覧
-/** 数を打つたびに、出る商品の数が変わる */
+/** 数を打つたびに出る商品の数が、確かめるたびにレジの状態が変わる */
 const Live = ({ now }: { now: () => string }) => {
   lineView.useKey();
+  linkView.useKey();
   return now();
 };
 function Menu() {
@@ -199,6 +201,7 @@ function Menu() {
                 S.cpick = c.id;
                 S.cdept = S.csaid = "";
                 show();
+                if (c.id === "reg") probe();
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -206,7 +209,9 @@ function Menu() {
               </svg>
               <span>
                 <b>{c.t}</b>
-                <small>{c.id === "low" ? <Live now={c.now} /> : c.now()}</small>
+                <small>
+                  <Live now={c.now} />
+                </small>
               </span>
             </button>
           </Fragment>
@@ -332,100 +337,6 @@ const Demo = () => (
     )}
   </>
 );
-const Demos = ({ list }: { list: [act: string, t: string][] }) =>
-  list.map(([act, t]) => <Btn act={act} cls="undo" key={act}>{`見本：${t}`}</Btn>);
-const Login = () => (
-  <div className="ask">
-    <Btn act="reglogin" cls="main">
-      Squareにログインする
-    </Btn>
-    <Demos list={[["regon", "つながったとき"]]} />
-  </div>
-);
-/** 前に受け取った分と、まだ届いていない売価 */
-function Received() {
-  const wait = all().filter(unsent).length;
-  return (
-    <Slim
-      rows={[
-        ["最後に受け取った", reg.at],
-        ["今日の会計", `${bills.length}件`],
-        ...(wait ? [["届いていない売価", `${wait}商品`] as [string, string]] : []),
-      ]}
-    />
-  );
-}
-const Check = () => (
-  <>
-    <Head t="この店につなぎますか">
-      {reg.from === "new" ? "ほかの店の売上が混ざらないように確かめます。" : "前と同じ店です。"}
-    </Head>
-    <Slim
-      rows={[
-        ["事業者", "見本の手芸店"],
-        ["店舗", "本店"],
-        ["使い道", "本番"],
-      ]}
-    />
-    <div className="ask">
-      <Btn act="regyes" cls="main">
-        この店につなぐ
-      </Btn>
-      <Btn act="regno" cls="sub2">
-        ちがう店です
-      </Btn>
-    </div>
-  </>
-);
-function Reg() {
-  if (reg.state === "new")
-    return (
-      <>
-        <Head t="Squareにつなぐ">売上を受け取り、商品と売価を送ります。</Head>
-        <Login />
-      </>
-    );
-  if (reg.state === "check") return <Check />;
-  if (reg.state === "expired")
-    return (
-      <>
-        <Head t="レジとのつながり">
-          <span className="ng">つなぎ直しが必要です。</span>
-        </Head>
-        <Received />
-        <p style={{ marginTop: 14 }}>商品や仕入れは、そのまま使えます。</p>
-        <Login />
-      </>
-    );
-  return (
-    <>
-      <Head t="レジとのつながり">
-        {reg.ok ? "売上は自動で受け取ります。" : <span className="ng">レジとつながりません。</span>}
-      </Head>
-      <Received />
-      {!reg.ok && <p style={{ marginTop: 14 }}>レジに送り残しがあるかは、レジで確かめます。</p>}
-      <div className="ask">
-        <Btn act="regtry" cls="main">
-          {reg.ok ? "今すぐ受け取る" : "もう一度つなぐ"}
-        </Btn>
-        {lrest() > 0 && (
-          <Btn act="reglinks" cls="sub2">{`レジの商品と合わせる（あと${lrest()}）`}</Btn>
-        )}
-        <Demos
-          list={
-            reg.ok
-              ? [
-                  ["regoff", "つながらないとき"],
-                  ["regexp", "期限が切れたとき"],
-                  ["regnew", "初めてつなぐとき"],
-                ]
-              : [["regon", "つながったとき"]]
-          }
-        />
-      </div>
-    </>
-  );
-}
 /** 部門の 1 つ。「部門」から開いたときだけ、消せる */
 function Dept({ d }: { d: string }) {
   const n = inDept(d);
@@ -508,10 +419,17 @@ function Depts() {
   );
 }
 function Body() {
+  if (!ready(S.cpick))
+    return (
+      <>
+        <H2>まだ使えません</H2>
+        <p>この設定は、作っている途中です。</p>
+      </>
+    );
   if (S.cpick === "size") return <Size />;
   if (S.cpick === "tax") return <Tax />;
   if (S.cpick === "demo") return <Demo />;
-  if (S.cpick === "reg") return <Reg />;
+  if (S.cpick === "reg") return <Connect />;
   return S.cdept ? <Dept d={S.cdept} /> : <Depts />;
 }
 
@@ -546,43 +464,24 @@ function dropDept() {
   S.cdept = "";
   deptOptions();
 }
-const toLink = () => {
-  const b = document.createElement("button");
-  b.dataset.go = "link";
-  goTo(b, "in");
-};
-const setReg = (state: string, said: string) => {
+const setReg = (state: string) => {
   saveReg({ state });
-  S.csaid = said;
+  S.csaid = "";
 };
 /** レジの操作。ほかの画面へ移ったら false */
 function pressReg(act: string) {
   if (act === "regtry") {
     regTry();
-    S.csaid = reg.ok
-      ? "受け取りました。"
-      : "まだつながりません。つながると、残りを自動で受け取ります。";
+    S.csaid = "受け取りました。";
   }
-  if (act === "regon") setReg("on", "");
-  if (act === "regoff") setReg("off", "");
-  if (act === "regexp") setReg("expired", "");
+  if (act === "regon") setReg("on");
+  if (act === "regoff") setReg("off");
+  if (act === "regexp") setReg("expired");
   if (act === "regnew") {
-    setReg("new", "");
+    setReg("new");
     S.links = [];
   }
-  if (act === "reglogin") {
-    saveReg({ from: reg.state });
-    setReg("check", "ログインは、ブラウザーで行います。（見本では省きます）");
-  }
-  if (act === "regno") setReg(reg.from, "つないでいません。");
-  if (act === "regyes") {
-    setReg("on", "つなぎました。");
-    if (reg.from === "new") {
-      makeLinks();
-      summary();
-    }
-  }
-  if (act === "reglinks" || (act === "regyes" && reg.from === "new" && lrest())) {
+  if (act === "reglinks") {
     toLink();
     return false;
   }
@@ -648,6 +547,7 @@ function press(act: string, { name = "", day = "" }: DOMStringMap) {
   if (act === "cgone") dropDept();
   summary();
   show();
+  if (act.startsWith("reg")) probe();
 }
 function Detail() {
   const n = confView.useKey();
@@ -665,7 +565,10 @@ function Detail() {
       }}
       onClick={(e) => {
         const d = dataOf(e);
-        if (d?.act) press(d.act, d);
+        if (!d?.act) return;
+        // 鍵の欄を持つ面は、描き直さない（貼った鍵が消える）
+        if (d.act.startsWith("link")) pressLink(d.act, d.name, e.detail);
+        else press(d.act, d);
       }}
     >
       {n > 0 && <Body key={n} />}

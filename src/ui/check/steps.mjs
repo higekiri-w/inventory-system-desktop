@@ -330,7 +330,8 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.match($("cpane").textContent, /見本の部門/);
   press("clist", "レジとのつながり");
   press("cpane", "見本：初めてつなぐとき");
-  press("cpane", "Squareにログインする");
+  put($("cpane").querySelector("[data-key]"), "見本の鍵");
+  press("cpane", "確かめる");
   press("cpane", "この店につなぐ");
   press("lpane", "別の商品");
   row("llist", "はさみ");
@@ -786,6 +787,47 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.match($("wwill").textContent, /新しい200件/);
 }
 {
+  // レジとのつながり。鍵を断られる、別の鍵に替える、探すと空になる、つなぎ直す、つながらない
+  const { $, nav, press, put, enter } = await open();
+  const key = () => $("cpane").querySelector("[data-key]");
+  nav("設定");
+  press("clist", "レジとのつながり");
+  press("cpane", "鍵を貼り直す");
+  press("cpane", "つなぎ直す"); // 空のまま
+  assert.match($("cpane").textContent, /鍵を読み取れませんでした/);
+  enter(key());
+  put(key(), "見本の鍵");
+  put($("cq"), "レジ");
+  assert.equal(key().value, "");
+  put($("cq"), "");
+  press("cpane", "見本：初めてつなぐとき");
+  put(key(), "見本の鍵");
+  enter(key());
+  assert.match($("cpane").textContent, /この店につなぎますか/);
+  put(key(), "");
+  enter(key());
+  assert.doesNotMatch($("cpane").textContent, /この店につなぎますか/);
+  put(key(), "見本の鍵");
+  press("cpane", "確かめる");
+  nav("商品"); // 離れると、欄も店も残らない
+  nav("設定");
+  press("clist", "レジとのつながり");
+  assert.equal(key().value, "");
+  assert.doesNotMatch($("cpane").textContent, /この店につなぎますか/);
+  press("cpane", "見本：つながったとき");
+  press("cpane", "見本：期限が切れたとき");
+  put(key(), "見本の鍵");
+  enter(key());
+  assert.match($("cpane").textContent, /^つながりました.*コピーした鍵が残っています。/);
+  press("cpane", "鍵を貼り直す");
+  put(key(), "見本の鍵");
+  press("cpane", "つなぎ直す");
+  press("cpane", "今すぐ受け取る");
+  press("cpane", "見本：つながらないとき");
+  press("cpane", "もう一度つなぐ");
+  assert.match($("cpane").textContent, /レジとつながりません。.*もう一度つなぐ/);
+}
+{
   // 使い始めの日。レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
   const { w, $, click, nav, press, row, put, enter } = await open("#empty");
   const pick = (id, v) => {
@@ -795,7 +837,8 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("設定");
   press("clist", "見本の場面");
   press("clist", "レジとのつながり");
-  press("cpane", "Squareにログインする");
+  put($("cpane").querySelector("[data-key]"), "見本の鍵");
+  press("cpane", "確かめる");
   press("cpane", "この店につなぐ");
   row("llist", "コットン糸 赤");
   press("lpane", "レジだけに置く");
