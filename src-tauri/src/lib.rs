@@ -356,7 +356,6 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::get_offsite_backup_status,
         cmd::settings_cmd::reset_offsite_state,
         cmd::settings_cmd::stop_offsite_backup,
-        cmd::settings_cmd::check_backup_dir_choice,
         cmd::settings_cmd::restore_backup,
         // CMD-14: レジとの接続
         cmd::register_link_cmd::check_register_key,
@@ -1808,7 +1807,6 @@ pub fn run() {
             cmd::settings_cmd::get_offsite_backup_status,
             cmd::settings_cmd::reset_offsite_state,
             cmd::settings_cmd::stop_offsite_backup,
-            cmd::settings_cmd::check_backup_dir_choice,
             cmd::settings_cmd::restore_backup,
             // CMD-14: レジとの接続
             cmd::register_link_cmd::check_register_key,
