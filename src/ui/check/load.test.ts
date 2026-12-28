@@ -734,7 +734,8 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
   const [stock, state] = [-3, -1].map((k) => parseFloat(cols.at(k)?.style.width ?? ""));
   for (const t of [text(cells[0]), text(parts[0]), text(parts[2]), text(cells[2])])
     expect(stock).toBeGreaterThan(wide(t));
-  expect(state).toBeGreaterThan(px(/\n {2}\.word \{ padding-left: (\d+)px/) + 3.87 * body); // 太い「在庫なし」
+  const none = Array.from("在庫なし", noto).reduce((a, b) => a + b, 0) * body; // 太い字
+  expect(state).toBeGreaterThan(px(/\n {2}\.word \{ padding-left: (\d+)px/) + none);
   // 残りは全部、3 列に渡る品名へ。いちばん狭い一覧（640、D-208 の 3）でも、品名の場所がいちばん広い。15 は縦の scroll
   expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
     "3",

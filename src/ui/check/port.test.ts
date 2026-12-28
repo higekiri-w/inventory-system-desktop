@@ -125,11 +125,12 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   ]);
   // 消す・やめるは、赤い字と薄い赤の枠
   expect(look).toContain("\n  .drop:not(#_) { color: #b3261e; border-color: #d9a39e; }");
-  // ふつうの字は太さ 500 の file、太字は 700 の file。読み終えるまで控えの書体を見せない（D-251）
-  expect(look.match(/@font-face \{.*\}/g)).toEqual([
-    '@font-face { font-family: "Bundled Noto Sans JP"; font-weight: 400; src: url(fonts/NotoSansJP-Medium.woff) format("woff"); font-display: block; }',
-    '@font-face { font-family: "Bundled Noto Sans JP"; font-weight: 700; src: url(fonts/NotoSansJP-Bold.woff) format("woff"); font-display: block; }',
-  ]);
+  // ふつうの字は太さ 500 の file、太字は 700 の file（D-251）。build.mjs は書体の番地を書き替えて戻すので、組み立てる前の字も見る
+  for (const text of [look, fs.readFileSync(path.join(root, "src/ui/next.css"), "utf8")])
+    expect(text.match(/@font-face \{.*\}/g)).toEqual([
+      '@font-face { font-family: "Bundled Noto Sans JP"; font-weight: 400; src: url(fonts/NotoSansJP-Medium.woff) format("woff"); font-display: block; }',
+      '@font-face { font-family: "Bundled Noto Sans JP"; font-weight: 700; src: url(fonts/NotoSansJP-Bold.woff) format("woff"); font-display: block; }',
+    ]);
   expect(["Medium", "Bold"].map((x) => face(`NotoSansJP-${x}.woff`).weight)).toEqual([500, 700]);
   // 画面は同梱の書体、読めなければ BIZ UDPゴシック。紙は、枚数を変えないように、前からの BIZ UDPゴシック
   const biz = '"BIZ UDPGothic", "BIZ UDPゴシック",';
