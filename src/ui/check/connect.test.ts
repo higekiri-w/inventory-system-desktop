@@ -243,6 +243,7 @@ it("REQ-905: 鍵が古い: 前と同じ店なら、聞かずにつなぐ。コ�
   expect(warned()).toEqual(["コピーした鍵が残っています。"]);
   nav("設定");
   expect(took()).toEqual([NOW]);
+  expect([pane(), list()]).toEqual(["レジとのつながり確かめています。", "確かめています"]); // 前の状態を言わない
   await ok(link());
   expect(pane()).toBe("レジとのつながりつながっています。事業者見本の事業者店舗本店鍵を貼り直す");
   press("鍵を貼り直す");
