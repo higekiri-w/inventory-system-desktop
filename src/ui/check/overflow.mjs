@@ -206,8 +206,8 @@ function selfCheck(win) {
   box.innerHTML = `<input id="narrow" ${at(0, 0, "width:60px")}><input id="wide" ${at(100, 0, "width:200px")}>
 <span id="on1" ${at(400, 0)}>12345</span><span id="on2" ${at(420, 0)}>678</span><span id="off" ${at(600, 0)}>9</span>
 ${search("room", 50, 40)}${search("tight", 100, 0)}
-<span id="dots" ${at(400, 50, `${cut};overflow:hidden;text-overflow:ellipsis`)}>見本の長い名</span><span ${at(462, 50)}>右1</span>
-<span id="long" ${at(400, 100, cut)}>見本の長い名</span><span ${at(462, 100)}>右2</span>
+<span id="dots" ${at(400, 50, `${cut};overflow:hidden;text-overflow:ellipsis`)}>見本の長い名</span><span ${at(462, 50, "white-space:nowrap")}>右1</span>
+<span id="long" ${at(400, 100, cut)}>見本の長い名</span><span ${at(462, 100, "white-space:nowrap")}>右2</span>
 <span id="yen" ${at(600, 100, cut)}>99,999円</span>
 <div id="list" ${at(0, 150, "width:60px;height:60px;overflow:auto")}><div style="width:900px;height:9000px"></div><button id="inlist">中</button></div>
 <button id="out" ${at(0, 9000)}>外</button><footer><b id="foot" ${at(9000, 0)}>外</b></footer>`;

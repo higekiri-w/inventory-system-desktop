@@ -113,9 +113,9 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   #utime:has([value=""]) { font-size: min(20px, 6cqi); }
   #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
 `;
-  // 書体の番地だけは、置いてある所からの道が違う
+  // 書体の番地だけは、置いてある所からの道が違う。書き替えるのはアプリの側だけで、下絵は書いてあるまま比べる
   const drawn = String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]));
-  expect(css(page)).toBe(`${drawn.replaceAll("url(../../fonts/", "url(fonts/")}${mine}`);
+  expect(String(css(page)).replaceAll("url(fonts/", "url(../../fonts/")).toBe(`${drawn}${mine}`);
   expect(page.match(/<style|<link/g)).toHaveLength(1);
   const look = String(css(page));
   // 画面の書体は 1 つ。番号だけの書体は、紙に 1 か所だけ在る。下線で押せることを示さない（D-220）
