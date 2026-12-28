@@ -1383,6 +1383,7 @@ fn test_register_items_req402_link_settles_open_sales() {
         let end = ReadEnd {
             mark: "S".to_string(),
             unreadable: vec![],
+            read_at: String::new(),
         };
         let links = links(&w.conn).unwrap();
         receive(&mut w.conn, vec![document], &end, &links).unwrap();

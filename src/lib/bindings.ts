@@ -291,6 +291,8 @@ export const commands = {
 	shop: string,
 	problem: LinkProblem | null,
 } | null, CmdError>(__TAURI_INVOKE("get_register_link")),
+	// 今の会計を読む。画面は、前の数字を出したまま待つ
+	readRegisterSales: () => typedError<RegisterSalesRead, CmdError>(__TAURI_INVOKE("read_register_sales")),
 };
 
 /* Types */
@@ -1240,6 +1242,16 @@ export type RegisterLinkView = {
 	problem: LinkProblem | null,
 };
 
+// 会計を読んだ後の状態
+export type RegisterSalesRead = {
+	// 最後に成功した読取りを始めた時の、PC の時刻（日本時間）。一度も無ければ null
+	read_at: string | null,
+	// 読めない記録がある日
+	unreadable: UnreadableDays[],
+	// この回が済まなかった訳
+	problem: LinkProblem | null,
+};
+
 export type RegisterShop = {
 	id: string,
 	// 事業者の名
@@ -1609,6 +1621,12 @@ export type UnconfirmedProductBatch = {
 	idempotency_key: string,
 	created_at: string,
 	result: ProductBatchResult,
+};
+
+export type UnreadableDays = {
+	// null なら、始まりは分からない
+	from: string | null,
+	to: string,
 };
 
 export type UpdateSettingRequest = {

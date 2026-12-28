@@ -1,12 +1,12 @@
 ## 19. BIZ-05: レジの会計（D-194 の L4a）
 
-レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。通信・画面・command は持たず、まだどこからも呼ばない。表は [レジの会計](../db-design/register-tables.md)、外の決まりは [SPEC-SQ-D4・D5・D8・D9](../adr/2026-12-18-square-register.md) にある。
+レジで完了した会計を保存し、行ごとの結論と、日と月の和を求める。通信・画面・command は持たない。表は [レジの会計](../db-design/register-tables.md)、外の決まりは [SPEC-SQ-D4・D5・D8・D9](../adr/2026-12-18-square-register.md) にある。
 
 ### 置き場所
 
 ```
 src-tauri/src/
-  io/register_document.rs      -- adapter が渡す型だけ。io は biz を呼べないので、ここに置く
+  io/register_document.rs      -- adapter が渡す型と新旧の比較。io は biz を呼べないので、ここに置く
   db/register_sales_repo.rs    -- 6 つの表の読み書き。符号・日・品の判断をしない
   biz/register_sales/
     mod.rs      -- 読取りと店の答えの入口、settle
@@ -73,7 +73,7 @@ pub struct OpenLine { pub line: LineKey, pub no: i64, pub day: DaySpan, pub reas
 
 **SPEC-REG-D1 保存と、新旧の決め方。** adapter は、会計・支払い・返金を全部読み終えてから渡す。芯はその 1 回分を 1 つの transaction で保存し、同じ transaction で読み終えた印を進める。どれか 1 件でも失敗したら、その回の記録も印も残らず、次に同じ範囲を読み直す。1 日に数十件なので、これで足りる。
 
-同じ番号の記録は、前より古い内容を断り、ほかは置き換える。新旧は、完了・成立した内容か、版、更新日時の順に比べる。版の無い内容は、版のある内容より古い。更新日時は小数 9 桁まで比べる。
+同じ番号の記録は、前より古い内容を断り、ほかは置き換える。新旧は、完了・成立した内容か、版、更新日時の順に比べる。版の無い内容は、版のある内容より古い。更新日時は小数 9 桁まで比べる。比べるのは `io/register_document.rs` の `Age` 1 つで、読めなかった記録の日を消すとき（[28](28-io-square-sales.md) の SPEC-SQR-D4）も同じ物を使う。
 
 - 完了・成立した内容は、会計なら Completed、支払いと返金なら Settled だ。これを一番先に比べるので、完了は未完了や取消に戻らない。
 - 新旧が同じなら、後から読んだほうで置き換える。この場合を除けば、届く順で結果は変わらない。
@@ -156,9 +156,9 @@ pub struct OpenLine { pub line: LineKey, pub no: i64, pub day: DaySpan, pub reas
 ### 関数要求とシグネチャ
 
 ```rust
-pub(crate) type ItemLinks = HashMap<String, String>; // レジ側の商品の番号 → product_code。L3 の表ができるまで引数で受ける
+pub(crate) type ItemLinks = HashMap<String, String>; // レジ側の商品の番号 → product_code
 /// 読取りを最後まで終えたこと
-pub(crate) struct ReadEnd { pub mark: String, pub unreadable: Vec<DaySpan> } // 読み終えた印（中身は adapter だけが読む）と、読めなかった期間
+pub(crate) struct ReadEnd { pub mark: String, pub unreadable: Vec<DaySpan>, pub read_at: String } // 読み終えた印（中身は adapter だけが読む）、読めなかった期間、最後に成功した読取りを始めた時の PC の時刻（28 の SPEC-SQR-D6。芯は比べず、そのまま持つ）
 
 pub(crate) fn receive(conn: &mut DbConnection, docs: Vec<RegisterDocument>, end: &ReadEnd, links: &ItemLinks) -> Result<(), BizError>;
 pub(crate) fn last_read(conn: &DbConnection) -> Result<Option<ReadEnd>, BizError>;
@@ -178,7 +178,7 @@ pub(crate) fn open_lines(conn: &DbConnection) -> Result<Vec<OpenLine>, BizError>
 
 ### 処理ステップとエラー
 
-**receive**: (1) 渡された記録を全部検査する。番号が空、日時が読めない、額が負、完了なのに完了の日時が無い、行の番号が会計の中で重なる、渡した行に元の行がある、のどれかなら `ValidationFailed`。(2) transaction を始め、1 件ずつ SPEC-REG-D1 で保存し、内容が変わった会計を集める。支払いは、前に指していた会計と、今指す会計の両方を集める。返金は行の結論に効かないので会計を集めない。支払いと返金は、会計の状態に依らず、`sale_payments` の自分の番号の 1 行を置き換える。(3) `settle` を呼ぶ。(4) 読み終えた印と、読めなかった期間を `app_settings` に書く。(5) 確定する。error の文に、応答の中身や番号を入れない。
+**receive**: (1) 渡された記録を全部検査する。番号が空、日時が読めない、額が負、完了なのに完了の日時が無い、行の番号が会計の中で重なる、渡した行に元の行がある、のどれかなら `ValidationFailed`。(2) transaction を始め、1 件ずつ SPEC-REG-D1 で保存し、内容が変わった会計を集める。支払いは、前に指していた会計と、今指す会計の両方を集める。返金は行の結論に効かないので会計を集めない。支払いと返金は、会計の状態に依らず、`sale_payments` の自分の番号の 1 行を置き換える。(3) `settle` を呼ぶ。(4) `ReadEnd` の 3 つを `app_settings` に書く。(5) 確定する。error の文に、応答の中身や番号を入れない。
 
 **answer_line・answer_day・withdraw_answer**: 答えの検査と、保存か取消を、1 つの transaction で行う。行の答えでは `settle` も同じ transaction に入れ、途中で失敗したら、答えも写しも元のまま残す。日の答えは写しに入らず、使うときに読むので、`settle` を呼ばない。
 
@@ -220,6 +220,6 @@ pub(crate) struct GroupTotal<K> {
 | 据え置きの端末が、支払いの行の無い返品か交換をオフラインで受けると分かれば（P2）、会計の本文にその印を足すこと | L4b の後（P2 の答え） |
 | 答える画面、答えの再送の見分け（INV-5）、根拠の種類。店が元の行の数を直すときは、その行を指す返品の数を並べて見せる（`sale_lines` を元の会計と行の番号で引けば出る） | L5 |
 | 取り寄せの先払いと在庫外の商品を見分けること。それまでは、売るたびに `unknown_item` になり、店が「在庫は動かない」と答える | L5 |
-| 数えた前か後かの判定、今の在庫、`inventory_movements` への反映。未送信の確かめより後に始めた読取りが、最後まで済んだかの記録。会計の番号 `no` と比べる境は、数えた値を保存する時でなく、数え始める前に取る | L6 |
+| 数えた前か後かの判定、今の在庫、`inventory_movements` への反映。未送信の確かめより後に始めた読取りが、最後まで済んだかの記録（`ReadEnd` の `read_at` は PC の時刻なので、証しに使わない）。会計の番号 `no` と比べる境は、数えた値を保存する時でなく、数え始める前に取る | L6 |
 | 商品名を添えた一覧、日報の紙、刷った版の記録。同じ日の短い切断も `tentative_sales` に入るので、年末の 1 件が埋もれない見せ方 | L7 |
 | 復元したときの引継ぎ、消えた訂正の保存と、店が選ぶまでの候補。復元した先では `no` が別の会計に付くので、計数に残した境の番号も持ち越さない | L8 |

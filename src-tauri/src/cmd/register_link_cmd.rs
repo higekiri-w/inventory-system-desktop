@@ -140,7 +140,7 @@ fn current(
 }
 
 /// 通信を待つ仕事を、async の runtime の外の thread で流す
-async fn off_runtime<R: tauri::Runtime, T: Send + 'static>(
+pub(super) async fn off_runtime<R: tauri::Runtime, T: Send + 'static>(
     app: tauri::AppHandle<R>,
     work: impl FnOnce(&Mutex<DbConnection>, &LinkState) -> Result<T, CmdError> + Send + 'static,
 ) -> Result<T, CmdError> {
