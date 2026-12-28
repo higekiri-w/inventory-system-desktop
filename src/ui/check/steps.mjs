@@ -1129,6 +1129,25 @@ function typeNew({ $, click, nav, row, put, w }) {
     /^<b>甲<\/b>（問屋なし）\s1商品\s*しるし糸<i>7<\/i>\s*—<b>甲<\/b>/,
   );
   assert.ok([...$("nmakers").children].some((o) => o.value === "<b>甲</b>"));
+  // 問屋ごとの順は、打った字で決まる
+  nav("商品を登録");
+  press("gpane", "まとめて登録");
+  for (const [k, maker] of ["甲<印", "甲#印"].entries()) {
+    const box = (c) => $("klist").querySelectorAll("tr")[k].querySelector(`[data-c=${c}]`);
+    for (const [c, v] of Object.entries({ ...typed, maker, name: `しるし布${k}` })) put(box(c), v);
+    box("dept").value = "雑貨";
+    box("dept").dispatchEvent(new w.Event("change", { bubbles: true }));
+  }
+  click($("kgo"));
+  yes($);
+  nav("商品");
+  $("gsort").value = "house";
+  $("gsort").dispatchEvent(new w.Event("change"));
+  put($("q"), "しるし布");
+  assert.deepEqual(
+    [...$("list").querySelectorAll(".part")].map((r) => r.textContent.trim()),
+    ["甲#印（問屋なし）　1商品", "甲<印（問屋なし）　1商品"],
+  );
 }
 {
   // 開いている途中が終わると、ホームが出る
