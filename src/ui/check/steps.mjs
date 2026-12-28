@@ -1221,6 +1221,101 @@ function typeNew({ $, click, nav, row, put, w }) {
   );
 }
 {
+  // 商品の右の面。欄に入ると中の数が選ばれ、一覧から外れた商品には書けず、商品が替わらない限り打ちかけが残る
+  const { w, d, $, click, nav, put } = await open();
+  const pane = $("gpane");
+  const act = (a) => click(pane.querySelector(`[data-act=${a}]`));
+  const box = () => pane.querySelector("[data-job]");
+  const key = (e, k, isComposing = false) =>
+    e.dispatchEvent(
+      new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, isComposing }),
+    );
+  const range = () => [box().selectionStart, box().selectionEnd];
+  const change = (id, v) => {
+    $(id).value = v;
+    $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  const has = (a) => !!pane.querySelector(`[data-act=${a}]`);
+  /** この中の操作は、record.mjs の時計が進まない */
+  const atOnce = (f) => {
+    d.addEventListener("at-once", f, { once: true });
+    d.dispatchEvent(new w.Event("at-once"));
+    click(pane.querySelector("h2")); // 時計を進めるだけ
+  };
+  nav("商品");
+  put($("q"), "コットン糸 赤");
+  act("count");
+  const was = box().value;
+  assert.deepEqual(range(), [0, was.length], "開いた欄の数を選んでいない");
+  for (const all of [true, false]) {
+    box().setSelectionRange(was.length, was.length); // browser は、押すとカーソルを置く
+    click(box());
+    assert.deepEqual(range(), [all ? 0 : was.length, was.length]);
+  }
+  put(box(), 7);
+  key(box(), "ArrowDown", true);
+  assert.equal(box().value, "7", "変換中の矢印で、数が動いた");
+  key(box(), "ArrowDown");
+  assert.equal(box().value, "6");
+  // 探す欄の Enter で絞り込みを閉じても、打ちかけは残る。「閉じる」の 2 回目は、現れた −＋ に当たらない
+  click($("nopen"));
+  key($("q"), "Enter");
+  assert.deepEqual([$("npane").hidden, box()?.value], [true, "6"]);
+  click($("nopen"));
+  atOnce(() => {
+    click($("nclose"));
+    click(pane.querySelector('[data-step="1"]'));
+  });
+  assert.equal(box().value, "6", "続けて押した 2 回目が、−＋ に当たった");
+  // 直した売価を取り消すと、絞り込みで一覧から外れる。その間は、変えるボタンも決めるボタンも出ない
+  act("stop");
+  act("price");
+  put(box(), 9000);
+  click($("ggo"));
+  put($("q"), "");
+  put($("nmin"), 9000);
+  act("count");
+  put(box(), 7);
+  assert.equal($("ggo").hidden, false);
+  click($("list").querySelector("[data-un]"));
+  assert.deepEqual([$("list").querySelector("[data-name]"), box().value], [null, "7"]);
+  assert.equal($("ggo").hidden, true, "一覧に無い商品の数を決められる");
+  act("stop");
+  assert.deepEqual([has("price"), has("gone")], [false, false], "一覧に無い商品を直せる");
+  put($("nmin"), "");
+  assert.equal(pane.querySelector("h2").textContent, "コットン糸 赤");
+  assert.ok(has("price"));
+  // 一覧の「取り消す」の 2 回目が行に当たっても、打ちかけた数は消えない
+  act("price");
+  put(box(), 9000);
+  click($("ggo"));
+  const to = [...$("list").querySelectorAll("[data-name]")].find((r) => !r.matches(".cur"));
+  const other = to.dataset.name;
+  click(to.querySelector("td"));
+  act("price");
+  put(box(), 800);
+  atOnce(() => {
+    click($("list").querySelector("[data-un]"));
+    click($("list").querySelector('[data-name="コットン糸 赤"] .word'));
+  });
+  assert.deepEqual([pane.querySelector("h2").textContent, box()?.value], [other, "800"]);
+  act("stop");
+  // 色違いをまとめた一覧から外れた商品は、右の面から取り消せる
+  change("gsort", "fold");
+  act("gone");
+  click(pane.querySelector("[data-un]"));
+  assert.equal(pane.querySelector("h2").textContent, other);
+  // 丸付きの数字は、番号でない。全角とハイフンは番号
+  for (const [v, name] of [
+    ["２９００００００－００００１", "コットン糸 赤"],
+    ["②900000000001", "合う商品はありません"],
+  ]) {
+    put($("q"), v);
+    key($("q"), "Enter");
+    assert.equal(pane.querySelector("h2").textContent, name);
+  }
+}
+{
   // 開いている途中が終わると、ホームが出る
   const { w, d, $ } = await open("#loading");
   await sleep(4200);
