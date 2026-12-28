@@ -85,7 +85,7 @@
     | 順 | 組 | 足りるもの | 足りないもの | 足りない間の見せ方 | 守りの一覧 |
     |---|---|---|---|---|---|
     | 2 | 登録 | 商品の作成と変更、番号の照会 | 名前・大きさ・色の列、備考、処分価格、ばらす相手、知らせる数 | 欄を出さない | `guards-products.md` |
-    | 2 | 仕入れ | 下書きの 5 つ、`listReceivings`・`getReceivingRecord` | 伝票の数、足りない・余りの答え、一部だけ入れる、今回だけ安い、値札の印 | 一部だけのときは「在庫に入れる」を押せない | `guards-receiving.md` |
+    | 2 | 仕入れ | 下書きの 5 つ、`listReceivings`・`getReceivingRecord` | 今回だけ安い、値札の印 | 数がまだの行があるときは「在庫に入れる」を押せない（[D-250](decision-log.md)） | `guards-receiving.md` |
     | 3 | 商品の操作 | 売価・廃棄・計数・ばらす・廃番・取消 | 値札の印、商品ごとの知らせる数、ばらす相手 | 出さない。ばらすは押せない | `guards-products.md`・`guards-sales.md` |
     | 3 | 履歴・売価 | `listStockHistory`・`reviseProductPrice` | 途中のリストの保存 | 閉じるときに、消えると伝える | `guards-history.md`・`guards-products.md` |
     | 3 | まとめて・CSV | 表の登録と結果の確認、CSV の読取り | 備考、打ちかけの保存、近い名前の候補 | 備考を出さない | `guards-products.md` |
