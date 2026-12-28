@@ -141,8 +141,9 @@ function* measure(w, fields, found) {
   for (const e of parts)
     if (e.matches("input, select, button") && e.getClientRects().length) {
       const { left, top, right, bottom } = e.getBoundingClientRect();
-      // 探す欄は、「×」を置く分を右に空けてある
-      const room = e.nextElementSibling?.matches(".clr") ? parseFloat(style(e).paddingRight) : 0;
+      // 探す欄の「×」と、名前の欄の「元の名前に戻す」を置く分は、右に空けてある
+      const inner = e.nextElementSibling?.matches(".clr") || e.matches(".named input");
+      const room = inner ? parseFloat(style(e).paddingRight) : 0;
       add(e, { left, top, right: right - room, bottom }, "", e.parentElement);
     }
   seen.sort((a, b) => a.v[1] - b.v[1]);
@@ -202,9 +203,11 @@ function selfCheck(win) {
   const cut = "width:60px;white-space:nowrap";
   const search = (id, top, room) =>
     `<span ${at(0, top)}><input id="${id}" ${at(0, 0, `box-sizing:border-box;width:200px;padding:0 ${room}px 0 0`)}><button class="clr" ${at(170, 0, "width:30px;padding:0")}>×</button></span>`;
+  const named = (id, top, room) =>
+    `<div class="named" ${at(0, top)}><label><input id="${id}" ${at(0, 0, `box-sizing:border-box;width:200px;height:46px;padding:0 ${room}px 0 0`)}></label><button id="${id}b" ${at(158, 4, "width:38px;height:38px;margin:0;padding:0")}></button></div>`;
   box.innerHTML = `<input id="narrow" ${at(0, 0, "width:60px")}><input id="wide" ${at(100, 0, "width:200px")}>
 <span id="on1" ${at(400, 0)}>12345</span><span id="on2" ${at(420, 0)}>678</span><span id="off" ${at(600, 0)}>9</span>
-${search("room", 50, 40)}${search("tight", 100, 0)}
+${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${named("half0", 310, 0)}
 <span id="dots" ${at(400, 50, `${cut};overflow:hidden;text-overflow:ellipsis`)}>見本の長い名</span><span ${at(462, 50)}>右1</span>
 <span id="long" ${at(400, 100, cut)}>見本の長い名</span><span ${at(462, 100)}>右2</span>
 <span id="yen" ${at(600, 100, cut)}>99,999円</span>
@@ -236,6 +239,10 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}
     ],
     ["重なる字だけを見つける", has("12345", "678", "重なる") && !has("「9」")],
     ["「×」が字に掛かる探す欄だけを見つける", has("#tight", "×", "重なる") && !has("#room")],
+    [
+      "「元の名前に戻す」が字に掛かる名前の欄だけを見つける",
+      has("#half0", "重なる") && !got.some((g) => /#halfb?[ 」]/.test(g) && g.includes("重なる")),
+    ],
     ["隣に掛かる名だけを見つけ、「…」で切った名は数えない", has("右2", "重なる") && !has("右1")],
     [
       "箱からはみ出す金額を「誤り」に出し、「…」で切った名は数えない",

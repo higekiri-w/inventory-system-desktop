@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-// 取引先に書く所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（UI-WRITE-D1〜D6）。
+// 取引先に書く所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（UI-WRITE-D1〜D6・D9）。
 // 送った物は、いつも列を丸ごと比べる。件数だけを見ると、相手や値を誤っても通る
+import fs from "node:fs";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -66,6 +67,18 @@ const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
 const text = (e?: Element | null) => e?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 /** 今、押すか打てるか。隠れた所と inert の中には、browser は押しも焦点も届けない */
 const live = (e: Element) => !e.closest("[hidden], [inert], dialog:not([open]), :disabled");
+/** 名前の欄の枠と地。next.css を当てて見る */
+const look = () => {
+  const css = document.createElement("style");
+  css.textContent = fs.readFileSync("src/ui/next.css", "utf8");
+  document.head.append(css);
+  const box = nameBox();
+  if (!box) throw new Error("名前の欄が無い");
+  const { borderTopWidth, backgroundColor } = getComputedStyle(box);
+  css.remove();
+  return [borderTopWidth, backgroundColor];
+};
+const HALF = ["4px", "#ffefb0"];
 /** 1 秒あけて押す。押せない所には届かない */
 const click = (e?: Element | null, after = 1000, detail = 1) => {
   if (!e) throw new Error("押す所が無い");
@@ -94,25 +107,37 @@ const type = (e: HTMLInputElement | null, v: string) => {
   e.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const nameBox = () => $("vpane").querySelector<HTMLInputElement>("[data-vr], [data-vn]");
+const enter = (isComposing = false) =>
+  nameBox()?.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing }),
+  );
 const rename = (v: string) => {
   type(nameBox(), v);
-  press("この名前に直す");
+  enter();
 };
 const add = (v: string) => {
   click($("vadd"));
   type(nameBox(), v);
   press("足す");
 };
-const merge = (what: string, to: string) => {
-  press(`ほかの${what}とまとめる`);
-  press(to);
-  press("まとめる");
+/** gone をなくして、stay に移す面まで進む */
+const choose = (gone: string, stay: string) => {
+  pick(stay);
+  press(
+    `ほかの${$("vb").getAttribute("aria-pressed") === "true" ? "メーカー" : "問屋"}をここへ統合する`,
+  );
+  click([...$("vpane").querySelectorAll("[data-act=vto]")].find((b) => text(b).startsWith(gone)));
 };
-/** まとめる前の確かめの文。移る物の数を、押す前に見せる。仕入れは、在るときだけ */
-const moves = (to: string) => {
-  press("ほかのメーカーとまとめる");
-  press(to);
-  return text($("vpane").querySelector("p"));
+const merge = (gone: string, stay: string) => {
+  choose(gone, stay);
+  press("統合する");
+};
+/** 統合する前の確かめの字の全部。仕入れは、在るときだけ */
+const moves = (gone: string, stay: string) => {
+  choose(gone, stay);
+  const said = text($("vpane").querySelector(".ask"));
+  press("やめる");
+  return said.replace("統合するやめる", "");
 };
 const rows = () => [...$("vlist").querySelectorAll("tr")].map(text);
 const head = () => text($("vpane").querySelector("h2"));
@@ -220,7 +245,7 @@ it("REQ-107: 問屋が、取引先と商品の両方に出る。メーカーの�
 
 it("REQ-106・107: メーカー。返事が来てから、返事の値で、取引先と商品の両方が替わる", async () => {
   await open();
-  press("この名前に直す"); // 名を変えていなければ、送らない
+  enter(); // 名を変えていなければ、送らない
   expect(took()).toEqual([]);
   rename(" 甲　商会Ａ ");
   expect(took()).toEqual([["rename_supplier", { supplierId: 1, name: "甲 商会A" }]]);
@@ -318,8 +343,8 @@ it("UI-WRITE-D6: 「問屋なし」という名の問屋が前から在っても
 
 it("UI-WRITE-D1: 足している途中に「＋」をもう一度押しても、打った字は残る。保存しないを押した後も同じ", async () => {
   await open();
-  press("ほかのメーカーとまとめる");
-  click($("vadd")); // まとめる途中からでも、名前の欄が出る
+  press("ほかのメーカーをここへ統合する");
+  click($("vadd")); // 統合の途中からでも、名前の欄が出る
   expect([nameBox()?.value, at() === nameBox()]).toEqual(["", true]);
   type(nameBox(), "丙社");
   const again = () => {
@@ -340,14 +365,14 @@ it("UI-WRITE-D6: 空の名、もう在る名、問屋の「問屋なし」は、
   rename(" ");
   expect(why()).toBe("名前を打つ");
   rename("AB社");
-  expect(why()).toBe("もうあります。まとめるなら下から");
+  expect(why()).toBe("もうあります。1つにするなら、ＡＢ社を開いて統合する");
   add("ab社"); // 大文字と小文字は、別の名
   expect(took()).toEqual([["create_supplier", { name: "ab社", defaultWholesalerId: null }]]);
   await ok({ id: 7, name: "ab社" });
   add("ＡＢ社");
   expect(why()).toBe("もうあります");
   pick("ＡＢ社");
-  press("この名前に直す"); // 取り込んだままの名を、押しただけでは直さない
+  enter(); // 取り込んだままの名を、Enter だけでは直さない
   rename("AB社"); // 半角へ直すことはできる
   expect(took()).toEqual([["rename_supplier", { supplierId: 2, name: "AB社" }]]);
   await ok({ id: 2, name: "AB社" });
@@ -359,26 +384,117 @@ it("UI-WRITE-D6: 空の名、もう在る名、問屋の「問屋なし」は、
   expect(why()).toBe("この名前は使えません");
 });
 
-it("UI-WRITE-D3: 断られた後、元の名に戻して押せば、送らずに、断った訳が消える", async () => {
+it("UI-WRITE-D9: 名前は、Enter でだけ決まる。打っている間だけ、元へ戻すボタンが出る", async () => {
   await open();
+  const undo = () => $("vpane").querySelector<HTMLElement>("[data-act=vreset]");
+  const face = () => [nameBox()?.value, nameBox()?.className, undo()?.hidden, why()];
+  const plain = ["甲社", "search", true, ""];
+  expect(face()).toEqual(plain);
+  expect(look()).not.toEqual(HALF);
+  type(nameBox(), "甲商会");
+  expect([face(), look()]).toEqual([["甲商会", "search half", false, ""], HALF]);
+  // 欄を離れても、変換中の Enter でも、送らない
+  nameBox()?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  enter(true);
+  // 問屋を決めても、統合をやめても、ほかの相手や画面を見て戻っても、打った字は残り、送る名は今の名のまま
+  press("西問屋");
+  await ok();
+  expect(face()).toEqual(["甲商会", "search half", false, ""]);
+  moves("乙社", "甲社");
+  pick("乙社");
+  expect(face()).toEqual(["乙社", "search", true, ""]);
+  type(nameBox(), "乙商会");
+  nav("商品");
+  nav("取引先");
+  pick("甲社");
+  expect([face(), rows()]).toEqual([
+    ["甲商会", "search half", false, ""],
+    ["甲社西問屋2", "乙社問屋なし1"],
+  ]);
+  expect(took()).toEqual([house(1, 12)]);
+  // 断られた訳は、打ち直すか、元へ戻すと消える
   rename("乙社");
-  expect(why()).toBe("もうあります。まとめるなら下から");
-  rename("甲社");
-  expect([why(), took()]).toEqual(["", []]);
-  press("ほかのメーカーとまとめる", 100); // ボタンがずれるので、続けて押した 2 回目は受けない
-  expect(head()).toBe("甲社");
+  expect(why()).toBe("もうあります。1つにするなら、乙社を開いて統合する");
+  click(undo());
+  expect([face(), took()]).toEqual([plain, []]);
+  expect(at() === nameBox()).toBe(true);
+  rename("");
+  type(nameBox(), "甲社");
+  expect(face()).toEqual(plain);
+  // 決めた後は、打ちかけでない。もう 1 人の打ちかけは、その相手にだけ残る
+  rename("甲商店");
+  await ok({ id: 1, name: "甲商店" });
+  expect(face()).toEqual(["甲商店", "search", true, ""]);
+  pick("乙社");
+  enter();
+  expect(took()).toEqual([named(1, "甲商店"), named(2, "乙商会")]);
+  await ok({ id: 2, name: "乙商会" });
+  // 問屋は名と締め日を一緒に送る。打ちかけの名は、締め日を決めても送らない
+  click($("vh"));
+  type(nameBox(), "東商店");
+  press("月末");
+  expect(took()).toEqual([cut(11, "東問屋", "12-31")]);
+  await ok({ id: 11, name: "東問屋" });
+  expect(nameBox()?.value).toBe("東商店");
+  // 統合の途中でも足せる。足すほうは、読んだ番号の Enter では決まらず、「足す」でだけ決まる
+  press("ほかの問屋をここへ統合する");
+  click($("vadd"));
+  expect(at() === nameBox()).toBe(true);
+  type(nameBox(), "4901234712348");
+  enter();
+  expect([took(), nameBox()?.value]).toEqual([[], "4901234712348"]);
+  type(nameBox(), "北問屋");
+  press("足す");
+  expect(took()).toEqual([["create_wholesaler", { name: "北問屋", yearEndCutoff: "12-31" }]]);
+});
+
+it("UI-WRITE-D9: 名前のほかの操作を断られても、続けた Enter は、打ちかけの名を決めない", async () => {
+  await open();
+  pick("乙社");
+  type(nameBox(), "乙商会");
+  const refused = async () => {
+    await no(denied);
+    expect([why(), nameBox()?.value, at() === $("vpane").querySelector("h2")]).toEqual([
+      "断る訳",
+      "乙商会",
+      true,
+    ]);
+    expect(look()).toEqual(HALF); // 断られても、まだ決まっていない印は残る
+    // 本物の browser と同じに、Enter は焦点の在る所へ届く
+    at()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  };
+  merge("甲社", "乙社");
+  await refused();
+  press("西問屋");
+  await refused();
+  expect(took()).toEqual([merged("supplier", 1, 2), house(2, 12)]);
+});
+
+it("UI-WRITE-D9: 統合してから取り消すと、残した相手の打ちかけも、なくした相手の打ちかけも、元のまま在る", async () => {
+  await open();
+  type(nameBox(), "甲商会");
+  pick("乙社");
+  type(nameBox(), "乙商会");
+  merge("甲社", "乙社");
+  await ok();
+  expect(nameBox()?.value).toBe("乙商会");
+  press("統合を取り消す");
+  await ok();
+  expect(nameBox()?.value).toBe("乙商会");
+  pick("甲社");
+  expect(nameBox()?.value).toBe("甲商会");
+  expect(took()).toEqual([merged("supplier", 1, 2), UNDO]);
 });
 
 it("UI-WRITE-D1: 続けて押した 2 回目は、替わった中身のボタンを押さない。少しずれた 2 回目も同じ", async () => {
   await open();
-  // 相手を選んだ押しの 2 回目が、確かめを読む前に「まとめる」に当たる
-  press("ほかのメーカーとまとめる");
-  press("乙社1商品");
-  press("まとめる", 150, 2);
-  press("まとめる", 300, 1);
+  // 相手を選んだ押しの 2 回目が、確かめを読む前に「統合する」に当たる
+  choose("甲社", "乙社");
+  press("統合する", 150, 2);
+  press("統合する", 300, 1);
   expect(took()).toEqual([]);
-  press("まとめる", 100);
-  press("まとめる", 0); // 返事の前
+  press("統合する", 100);
+  press("統合する", 0); // 返事の前
   await no(denied);
   expect(took()).toEqual([merged("supplier", 1, 2)]);
   // 断られて元の面に替わったときも、書けて替わったときも、下に在るのは別のボタン
@@ -387,20 +503,19 @@ it("UI-WRITE-D1: 続けて押した 2 回目は、替わった中身のボタン
   expect(took()).toEqual([]);
   press("西問屋", 100);
   await ok();
-  expect(took()).toEqual([house(1, 12)]);
+  expect(took()).toEqual([house(2, 12)]);
   press("東問屋", 450);
   expect(took()).toEqual([]);
   // 左の押しで替わったら、すぐ押せる
-  click(button("#vlist", "乙社"), 0);
-  press("東問屋", 0);
-  expect(took()).toEqual([house(2, 11)]);
+  click(button("#vlist", "甲社"), 0);
+  press("西問屋", 0);
+  expect(took()).toEqual([house(1, 12)]);
 });
 
 it("UI-WRITE-D1: Enter を続けて押しても 1 回だけ送り、焦点は題へ移る", async () => {
   await open();
-  press("ほかのメーカーとまとめる");
-  press("乙社1商品");
-  const b = button("#vpane", "まとめる");
+  choose("甲社", "乙社");
+  const b = button("#vpane", "統合する");
   b.focus();
   click(b, 0, 0);
   click(b, 0, 0);
@@ -486,6 +601,11 @@ it("UI-WRITE-D3: 失敗したら値は前のまま。もう一度保存は同じ
   expect([lost(), usable()]).toEqual([LOST, TWO]);
   click($("lostgo"));
   expect([lost(), nameBox()?.value, at()]).toEqual(["", "甲商会", $("vpane").querySelector("h2")]);
+  // 書けていないので、打ちかけのまま。ほかの相手を見て戻っても残る
+  expect(look()).toEqual(HALF);
+  pick("乙社");
+  pick("甲社");
+  expect([look(), nameBox()?.value]).toEqual([HALF, "甲商会"]);
   // 元の名へ戻しても、捨てた要求は送られない
   rename("甲社");
   press("西問屋");
@@ -540,59 +660,64 @@ it("UI-WRITE-D3: 断られたら、名前の欄の下に理由を出し、打っ
   expect(took()).toEqual([named(1, "甲商会"), named(1, "甲商会"), house(1, 12)]);
 });
 
-it("UI-WRITE-D4: メーカーをまとめてから取り消すと、動いた物だけが戻る。廃番も一緒に動く", async () => {
+it("UI-WRITE-D4: メーカーを統合してから取り消すと、動いた物だけが戻る。廃番も一緒に動く", async () => {
   await open({
     goods: [...GOODS, item("糸5", "甲社", true)],
     makers: [maker(1, "甲社", 11, 7), maker(2, "乙社", null, 2), maker(3, "丙社", null)],
   });
-  expect(moves("乙社1商品")).toBe("3商品と仕入れ7件が乙社に移り、甲社はなくなります。");
-  press("まとめる");
+  expect(moves("甲社", "乙社")).toBe(
+    "なくなる甲社3商品↓3商品と仕入れ7件が移る残る乙社1商品 → 4商品",
+  );
+  merge("甲社", "乙社");
   expect(rows()).toHaveLength(3);
   await ok();
   expect([rows(), head()]).toEqual([["乙社問屋なし4", "丙社問屋なし0"], "乙社"]);
-  press("まとめたのを取り消す");
+  press("統合を取り消す");
   await ok();
   expect(took()).toEqual([merged("supplier", 1, 2), UNDO]);
-  // 元から乙社の商品は、甲社へ動かない
-  expect([rows(), head()]).toEqual([["甲社東問屋3", "乙社問屋なし1", "丙社問屋なし0"], "甲社"]);
+  // 元から乙社の商品は、甲社へ動かない。見ているのは、残したほうのまま
+  expect([rows(), head()]).toEqual([["甲社東問屋3", "乙社問屋なし1", "丙社問屋なし0"], "乙社"]);
   expect(goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋問屋なし", "/"]);
-  pick("乙社");
-  expect(moves("丙社0商品")).toBe("1商品と仕入れ2件が丙社に移り、乙社はなくなります。");
-  press("やめる");
-  pick("丙社");
-  expect(moves("乙社1商品")).toBe("0商品が乙社に移り、丙社はなくなります。");
-  press("やめる");
-  // 続けてまとめると、前に移った分も数える
-  pick("甲社");
-  merge("メーカー", "乙社1商品");
+  expect(moves("乙社", "丙社")).toBe(
+    "なくなる乙社1商品↓1商品と仕入れ2件が移る残る丙社0商品 → 1商品",
+  );
+  expect(moves("丙社", "乙社")).toBe("なくなる丙社0商品↓0商品が移る残る乙社1商品 → 1商品");
+  // 続けて統合すると、前に移った分も数える
+  merge("甲社", "乙社");
   await ok();
-  expect(moves("丙社0商品")).toBe("4商品と仕入れ9件が丙社に移り、乙社はなくなります。");
-  press("やめる");
+  // ほかの相手へ移るだけで、取り消すボタンは消え、戻っても無い
+  const undo = () => has("統合を取り消す");
+  expect(undo()).toBe(true);
+  pick("丙社");
+  expect(undo()).toBe(false);
+  pick("乙社");
+  expect(undo()).toBe(false);
+  expect(moves("乙社", "丙社")).toContain("4商品と仕入れ9件が移る");
   expect(took()).toEqual([merged("supplier", 1, 2)]);
   expect(goods().sort()).toEqual(["/", ...Array<string>(3).fill("乙社/問屋問屋なし")]);
-  // 移って戻ると、取り消すボタンは無い
-  expect(has("まとめたのを取り消す")).toBe(false);
 });
 
-it("UI-WRITE-D4: 開いた後に足したメーカーへまとめて取り消しても、仕入れの数が残らない", async () => {
-  await open({ makers: [maker(1, "甲社", 11, 7), maker(2, "乙社", null)] });
+it("UI-WRITE-D4: 開いた後に足したメーカーへ統合して取り消しても、仕入れの数が残らない。商品が 0 でも、仕入れの数を言う", async () => {
+  await open({
+    goods: [],
+    makers: [maker(1, "甲社", 11, 7), maker(2, "乙社", null)],
+  });
   add("丙社");
   await ok({ id: 7, name: "丙社" });
-  pick("甲社");
-  merge("メーカー", "丙社0商品");
+  expect(moves("甲社", "丙社")).toContain("0商品と仕入れ7件が移る");
+  merge("甲社", "丙社");
   await ok();
-  press("まとめたのを取り消す");
+  press("統合を取り消す");
   await ok();
-  pick("丙社");
-  expect(moves("乙社1商品")).toBe("0商品が乙社に移り、丙社はなくなります。");
+  expect(moves("丙社", "乙社")).toContain("↓0商品が移る");
   const made = ["create_supplier", { name: "丙社", defaultWholesalerId: null }];
   expect(took()).toEqual([made, merged("supplier", 1, 7), UNDO]);
 });
 
 it("UI-WRITE-D4: 取り消しに失敗して保存しないを押しても、もう一度取り消せる。ほかの相手か操作へ移ると、ボタンは消える", async () => {
   await open();
-  const undo = "まとめたのを取り消す";
-  merge("メーカー", "乙社1商品");
+  const undo = "統合を取り消す";
+  merge("甲社", "乙社");
   await ok();
   press(undo);
   await no(broken);
@@ -602,45 +727,38 @@ it("UI-WRITE-D4: 取り消しに失敗して保存しないを押しても、も
   expect(took()).toEqual([merged("supplier", 1, 2), UNDO, UNDO]);
   expect(goods()).toEqual(["甲社/問屋東問屋", "甲社/問屋東問屋", "乙社/問屋問屋なし", "/"]);
   click($("vh"));
-  const joined = async (from: number, to: string) => {
-    merge("問屋", to);
+  const joined = async (from: number, name: string) => {
+    merge(name, "西問屋");
     await ok();
     expect([took(), has(undo)]).toEqual([[merged("wholesaler", from, 12)], true]);
   };
-  await joined(11, "西問屋0メーカー");
+  await joined(11, "東問屋");
   type($("vq"), "南");
   expect([head(), has(undo)]).toEqual(["南問屋", false]);
   type($("vq"), "");
   add("東問屋");
   expect(took()).toEqual([["create_wholesaler", { name: "東問屋", yearEndCutoff: "12-31" }]]);
   await ok({ id: 14, name: "東問屋" });
-  await joined(14, "西問屋1メーカー");
-  press("ほかの問屋とまとめる");
+  await joined(14, "東問屋");
+  press("ほかの問屋をここへ統合する");
   press("やめる");
   expect([head(), has(undo)]).toEqual(["西問屋", false]);
 });
 
-it("UI-WRITE-D4: 商品が 0 でも、移る仕入れの数を言う", async () => {
-  await open({ goods: [], makers: [maker(1, "甲社", null, 7), maker(2, "乙社", null)] });
-  press("ほかのメーカーとまとめる");
-  press("乙社0商品");
-  expect(has("0商品と仕入れ7件が乙社に移り")).toBe(true);
-});
-
-it("UI-WRITE-D4: 問屋をまとめた直後の取り消し。引き継いだ締め日も戻る。断りや失敗では、取り消しは消えない", async () => {
+it("UI-WRITE-D4: 問屋を統合した直後の取り消し。引き継いだ締め日も戻る。断りや失敗では、取り消しは消えない", async () => {
   await open();
   click($("vh"));
-  merge("問屋", "西問屋0メーカー");
+  merge("東問屋", "西問屋");
   await no(broken);
   click($("lostgo"));
-  expect(has("西問屋にまとめますか")).toBe(true); // 元の面へ戻る
-  press("まとめる");
+  expect(head()).toBe("問屋を統合する"); // 元の面へ戻る
+  press("統合する");
   await ok();
   expect(rows()).toEqual(["西問屋20日1", "南問屋12月5日0"]);
   press("月末");
   await no({ ...denied, kind: "not_found" });
-  press("この名前に直す");
-  press("まとめたのを取り消す");
+  enter(); // 名を変えていない
+  press("統合を取り消す");
   await no(broken);
   expect(rows()).toHaveLength(2);
   click($("lostdo"));
@@ -648,13 +766,13 @@ it("UI-WRITE-D4: 問屋をまとめた直後の取り消し。引き継いだ締
   expect(took()).toEqual([ask, ask, cut(12, "西問屋", "12-31"), UNDO, UNDO]);
   await ok();
   expect(rows()).toEqual(["東問屋20日1", "西問屋締め日なし0", "南問屋12月5日0"]);
-  expect([head(), text($("vwill"))]).toEqual(["東問屋", "取り消しました。"]);
-  expect(has("まとめたのを取り消す")).toBe(false);
+  expect([head(), text($("vwill"))]).toEqual(["西問屋", "統合を取り消しました。"]);
+  expect(has("統合を取り消す")).toBe(false);
   // 両方に締め日が在れば、残したほうのまま。取り消しても替わらない
-  merge("問屋", "南問屋0メーカー");
+  merge("東問屋", "南問屋");
   await ok();
   expect(rows()).toEqual(["西問屋締め日なし0", "南問屋12月5日1"]);
-  press("まとめたのを取り消す");
+  press("統合を取り消す");
   await ok();
   expect(took()).toEqual([merged("wholesaler", 11, 13), UNDO]);
   expect(rows()).toEqual(["東問屋20日1", "西問屋締め日なし0", "南問屋12月5日0"]);
