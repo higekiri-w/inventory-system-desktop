@@ -1334,6 +1334,23 @@ function typeNew({ $, click, nav, row, put, w }) {
     );
     act(stop);
   }
+  // 0 から減らしても、打ったことにならない。取り消せば、今の在庫で開き直す。＋ で動かした数は、選んである
+  const step = (n) => {
+    const b = pane.querySelector(`[data-step="${n}"]`);
+    b.focus();
+    click(b);
+  };
+  choose("コットン糸 赤");
+  act("count");
+  put(box(), 0);
+  click($("ggo"));
+  act("count");
+  step(-1);
+  click($("list").querySelector("[data-un]"));
+  assert.equal(box().value, was, "数を動かさない − で、取り消す前の 0 が残った");
+  step(1);
+  assert.deepEqual(range(), [0, box().value.length], "＋ で動かした数を選んでいない");
+  act("stop");
   choose(other);
   // 色違いをまとめた一覧から外れた商品は、右の面から取り消せるが、ほかは直せない
   change("gsort", "fold");

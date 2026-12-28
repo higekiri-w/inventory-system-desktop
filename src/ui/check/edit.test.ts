@@ -769,7 +769,14 @@ it("UI-WRITE-D7・D8: 打っていない欄は、取り消した後の在庫で�
     if (hide) filter();
     if (typed) {
       // 打って、開いた時の数に戻したのは、打った数。残って、決められる（c2664）
-      expect([box()?.value, big(), $("ggo").hidden]).toEqual(["9", "今の在庫3→直した後9玉", false]);
+      expect([box()?.value, big(), $("ggo").hidden, why()]).toEqual([
+        "9",
+        "今の在庫3→直した後9玉",
+        false,
+        "",
+      ]);
+      click($("gpane").querySelector('[data-step="1"]'));
+      expect([box()?.value, big()]).toEqual(["10", "今の在庫3→直した後10玉"]);
       press("やめる");
       continue;
     }
@@ -1357,4 +1364,63 @@ it("UI-WRITE-D7・REQ-205: 上下の矢印で動かした数は、選んであ�
   click($("ggo"));
   expect(took()).toEqual([count("K-2", 12)]);
   await no(denied);
+});
+
+// 直しの確かめ（c2673）
+/** −＋ を押す。browser は、押したボタンへ焦点を移す */
+const bump = (n: number) => {
+  const b = $("gpane").querySelector<HTMLElement>(`[data-step="${n}"]`);
+  b?.focus();
+  click(b);
+};
+it("UI-WRITE-D7・D8、REQ-205: 0 から減らしても数は動かず、打ったことにならない。取り消すと、今の在庫で開き直す", async () => {
+  await open();
+  const ways = {
+    ボタン: () => {
+      bump(-1);
+    },
+    矢印: () =>
+      box()?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })),
+  };
+  for (const [way, down] of Object.entries(ways)) {
+    pick(0);
+    job("在庫数を直す", "0");
+    took();
+    set("K-1", { stock_quantity: 0 });
+    await ok({ id: 1, stock: 0 });
+    press("在庫数を直す");
+    down();
+    expect([way, box()?.value]).toEqual([way, "0"]);
+    back(0);
+    took();
+    set("K-1", { stock_quantity: 3 });
+    await ok();
+    bump(1);
+    click($("ggo"));
+    expect([way, took()]).toEqual([way, [count("K-1", 4)]]);
+    await no(denied);
+  }
+});
+it("UI-WRITE-D7・D8、REQ-205: −＋ で動かした後に取り消しをはさんでも、続けて打った数が、後ろにつながらない", async () => {
+  await open();
+  for (const same of [true, false])
+    for (const n of [1, -1]) {
+      pick(same ? 1 : 0);
+      job(same ? "在庫数を直す" : "売価を変える", same ? "9" : "700");
+      took();
+      set(same ? "K-2" : "K-1", same ? { stock_quantity: 9 } : { selling_price: 700 });
+      await ok({ id: 1, stock: 9 });
+      pick(1);
+      press("在庫数を直す");
+      bump(n);
+      expect(document.activeElement === box()).toBe(false); // 焦点は奪わない
+      back(same ? 1 : 0);
+      took();
+      set(same ? "K-2" : "K-1", same ? { stock_quantity: 8 } : { selling_price: 500 });
+      await ok({ warnings: [] });
+      type(box(), "12");
+      click($("ggo"));
+      expect([same, n, took()]).toEqual([same, n, [count("K-2", 12)]]);
+      await no(denied);
+    }
 });

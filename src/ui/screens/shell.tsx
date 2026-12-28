@@ -369,10 +369,12 @@ export const regTry = (): void => {
 function bump(box: HTMLInputElement, n: number) {
   const m = box.dataset.u === "m";
   const { whole, why } = typedIn(box);
-  if (why) return;
-  box.value = String(m ? Math.max(0, whole + n * 10) / 100 : Math.max(0, whole + n));
+  const to = String(m ? Math.max(0, whole + n * 10) / 100 : Math.max(0, whole + n));
+  if (why || to === box.value) return; // 0 から減らしただけで input を送ると、打ったことになる
+  box.value = to;
   box.dispatchEvent(new window.Event("input", { bubbles: true }));
-  if (document.activeElement === box) box.select(); // 続けて打つ数が、後ろにつながらない
+  // 続けて打つ数が、後ろにつながらない。select は、browser によって焦点も移す
+  box.setSelectionRange(0, to.length);
 }
 /** どの画面にもある操作を受け始め、始めの画面を開く */
 export function init(all: Record<Go, Route>) {
