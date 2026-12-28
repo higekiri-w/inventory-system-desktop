@@ -442,6 +442,13 @@ it("REQ-303 / UI-HIST-D1・D2: 打った字に合う商品のキーを送る", a
     });
     expect([v, asked]).toEqual([v, [query({ product_codes: [...keys] })]]);
   }
+  // 丸付きの数字と、数字で終わらない字は、番号とみなさない。空白とハイフンは外す（UI-READ-D7 の 1）
+  for (const v of ["④9012347", "49012347-"]) {
+    await find(v);
+    expect([took(), list()]).toEqual([[], [[`「${v}」に合う商品はありません。`]]]);
+  }
+  await find("４９０１－２３ ４７");
+  expect(took()).toEqual([query({ product_codes: ["SH-4G"] })]);
   // 合う商品が無ければ、裏側へ聞かない。中のキーには当たらない
   for (const v of ["SH-4B", "赤 青"]) {
     await find(v);
@@ -981,6 +988,34 @@ it("REQ-204 / UI-WRITE-D11: 商品の画面の廃棄も同じ", async () => {
   await click($("lostgo"));
   await click($("ggo"));
   expect([reload.mock.calls.length, names()]).toEqual([1, []]);
+});
+it("UI-WRITE-D1: 「この商品を見る」の 2 回目は、移った先の商品のボタンに届かない", async () => {
+  await disposed({ n: 5 }, [14]);
+  await press("wpane", "この商品を見る");
+  expect(document.querySelector("main:not([hidden])")?.id).toBe("goods");
+  const open = () => !!$("gpane").querySelector("[data-job]");
+  await press("gpane", "在庫数を直す", 100);
+  expect(open()).toBe(false);
+  await press("gpane", "在庫数を直す", 500);
+  expect(open()).toBe(true);
+});
+it("UI-WRITE-D7・UI-HIST-D6: 入れ直す数の欄は、入った時も、マウスで押した時も、中の数を全部選ぶ。もう 1 度押せば、字の間に入る", async () => {
+  await disposed({ n: 5 }, [14]);
+  await press("wpane", CANCEL);
+  const b = redoBox();
+  if (!b) throw new Error("数の欄が無い");
+  const range = () => [b.selectionStart, b.selectionEnd];
+  b.focus();
+  expect(range()).toEqual([0, 1]);
+  b.blur();
+  // browser は、押した時と離した時に、選んだ範囲を外してカーソルを置く
+  b.focus();
+  b.setSelectionRange(1, 1);
+  await click(b);
+  expect(range()).toEqual([0, 1]);
+  b.setSelectionRange(1, 1);
+  await click(b);
+  expect(range()).toEqual([1, 1]);
 });
 it("REQ-208 / UI-WRITE-D1: 取り消した押しの 2 回目は、入れ直す数の −＋ にも当たらない", async () => {
   await disposed({ n: 5 }, [14]);

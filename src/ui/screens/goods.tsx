@@ -138,6 +138,10 @@ export const forget = (loss: boolean, id: number) => {
 };
 /** 右の面が、右の面の押しか返事で替わった時。素早い 2 回目を、替わった中身で受けない（UI-WRITE-D1） */
 let turned = 0;
+/** 右の面を替えた後に呼ぶ。ほかの画面から、右の面の押しか返事で移ってきたときも */
+export const turn = () => {
+  turned = Date.now();
+};
 const Unb = ({ i }: { i: Item }) => (
   <button type="button" className="unb drop" data-un="" aria-label={`${i.name}の変更を取り消す`}>
     取り消す

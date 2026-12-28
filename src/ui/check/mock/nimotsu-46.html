@@ -1197,7 +1197,7 @@ $("gpane").addEventListener("input", e => {
 $("gpane").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); if ("cut" in e.target.dataset) { (splitOk() ? $("ggo") : [...$("gpane").querySelectorAll("[data-cut]")].find(b => !b.value) ?? e.target).focus(); return; } if ("note" in e.target.dataset) { gpaneFocus("noteok"); return; } if ("lown" in e.target.dataset) { $("gpane").querySelector("[data-act=lowone]").focus(); return; } if (ready()) $("ggo").focus(); else if (job.v === null && !e.target.value.trim()) err(e.target, "数を打つ"); } });
 // 数の欄に入ったら、中の数を全部選ぶ（shared.ts の pickAll と同じ）
 let entered = null;  // 欄に入った時の字。1 度押したら null
-const isNum = b => b.matches?.("#gpane :is([data-job], [data-cut], [data-lown]), #rows input, #pane input");
+const isNum = b => b.matches?.("#gpane :is([data-job], [data-cut], [data-lown]), #rows input, #pane input, #wpane input");
 document.addEventListener("focusin", e => { const b = e.target; if (!isNum(b)) return; entered = b.value; if (b.value === b.defaultValue) b.select(); });
 document.addEventListener("click", e => { const b = e.target; if (!isNum(b)) return; if (b.value === entered) b.select(); entered = null; }, true);
 $("gpane").addEventListener("click", e => {
@@ -2301,7 +2301,7 @@ $("wpane").addEventListener("click", e => {
     i.base = R2(i.base - n); i.moves = [{ w: `${day} 廃棄・破損`, n: -n }, ...i.moves]; wafter(i, `廃棄・破損の${n}${i.unit}を入れ直しました`, a); return;
   }
   if (act === "wbox") { openBox(x.d); return; }
-  if (act === "witem") { goTo(NAV("goods"), "in"); if (x.i.gone) $("ngone").value = "all"; choose(x.i); return; }
+  if (act === "witem") { goTo(NAV("goods"), "in"); if (x.i.gone) $("ngone").value = "all"; choose(x.i); turnedAt = Date.now(); return; }
   if (act === "wbill") { goTo(NAV("sales"), "in"); openDay(x.b.day); bchoose(x.b); return; }
   if (act === "wcancel") {
     const a = have(x.i), n = `${Math.abs(wcounted(x) ? x.after : x.n)}${x.i.unit}`, loss = x.kind === "廃棄・破損";

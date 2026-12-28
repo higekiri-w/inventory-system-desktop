@@ -1217,6 +1217,19 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("wpane").querySelector("h2")); // 時計を進めるだけ
   plus();
   assert.equal(qty(), "2");
+  // 「この商品を見る」の 2 回目も、移った先の商品のボタンに届かない
+  nav("在庫の履歴");
+  const count = () => {
+    press("gpane", "在庫数を直す");
+    return !!$("gpane").querySelector("[data-job]");
+  };
+  d.addEventListener("see", () => {
+    press("wpane", "この商品を見る");
+    assert.equal(count(), false, "続けて押した 2 回目が、商品の右の面に届いた");
+  });
+  d.dispatchEvent(new w.Event("see"));
+  click($("gpane").querySelector("h2")); // 時計を進めるだけ
+  assert.equal(count(), true);
 }
 {
   // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る

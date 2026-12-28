@@ -40,9 +40,9 @@ import {
   useMark,
   view,
 } from "../parts";
-import { $, NAV, focusIn, sign, soon, stock, typedIn } from "../shared";
+import { $, NAV, focusIn, pickAll, sign, soon, stock, typedIn } from "../shared";
 import { S, on } from "../state";
-import { MAX_COUNT, choose, forget, numbers, showGone } from "./goods";
+import { MAX_COUNT, choose, forget, numbers, showGone, turn } from "./goods";
 import { bchoose, openDay } from "./sales";
 import { openSheet } from "./sheet";
 import { goTo } from "./shell";
@@ -383,6 +383,7 @@ function After({ f }: { f: Face }) {
           <div>
             <Stepper>
               <Field
+                {...pickAll}
                 cls={cls}
                 data-redo=""
                 data-u={i.unit}
@@ -522,6 +523,7 @@ function press(act: string | undefined, x: Happened) {
     goTo(NAV("goods"), "in");
     if (x.i.gone) showGone();
     choose(x.i);
+    turn();
   }
   if (act === "wbill" && x.b?.day) {
     goTo(NAV("sales"), "in");
