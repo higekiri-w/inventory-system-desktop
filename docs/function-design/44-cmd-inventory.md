@@ -430,7 +430,7 @@ struct ReceivingRecordDetail {
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)] // 画面が待つ間に窓を止めない（52 の UI-WRITE-D5）
 fn get_disposal_record(
     state: State<AppState>,
     record_id: i64,

@@ -69,7 +69,7 @@ pub fn list_inventory_records(
 /// 廃棄・破損記録詳細を返す
 ///
 /// 65-inventory-record-traceability.md §65.7 getDisposalRecord
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn get_disposal_record(
     state: State<AppState>,
@@ -102,7 +102,7 @@ pub fn get_month_stock_sheet(
 fn test_create_disposal_req204_runs_off_main_thread() {
     crate::cmd::assert_commands_run_off_main_thread(
         include_str!("disposal_cmd.rs"),
-        &["create_disposal"],
+        &["create_disposal", "get_disposal_record"],
     );
 }
 
