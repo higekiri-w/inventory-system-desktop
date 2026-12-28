@@ -9,6 +9,7 @@ pub mod inventory_cmd;
 pub mod product_cmd;
 pub mod receiving_cmd;
 pub mod register_link_cmd;
+pub mod register_sales_cmd;
 pub mod settings_cmd;
 pub mod stocktake_cmd;
 pub mod transfer_cmd;

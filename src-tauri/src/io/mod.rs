@@ -11,7 +11,6 @@ pub(crate) mod secret_store;
 pub(crate) mod square_api;
 #[cfg_attr(not(test), expect(dead_code))] // D-194 の L3b の 2 本目が使う
 pub(crate) mod square_items;
-#[cfg_attr(not(test), expect(dead_code))] // D-194 の L4b の 2 本目が使う
 pub(crate) mod square_sales;
 
 /// 既存の file を置き換えずに `source` を `destination` へ移す（71 §71.4.1 の上書きしない公開。

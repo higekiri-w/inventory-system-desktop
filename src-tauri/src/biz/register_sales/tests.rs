@@ -343,6 +343,7 @@ impl Shop {
         let end = ReadEnd {
             mark: "H".to_string(),
             unreadable: Vec::new(),
+            read_at: String::new(),
         };
         receive(&mut self.conn, docs, &end, &self.links)
     }

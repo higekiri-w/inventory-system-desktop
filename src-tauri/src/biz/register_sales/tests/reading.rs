@@ -49,6 +49,7 @@ impl Till {
         let end = ReadEnd {
             mark: reading.mark,
             unreadable: days.map(|(from, to)| DaySpan { from, to }).collect(),
+            read_at: String::new(),
         };
         receive(&mut self.shop.conn, reading.docs, &end, &self.shop.links)
     }
@@ -468,11 +469,11 @@ fn test_register_sales_req401_reading_one_bad_record() {
             json!({ "state": null, "updated_at": null, "created_at": null }),
             "?~12-25",
         ),
-        // 終わりが始まりより前なら、始まりにそろえる
+        // 更新時刻が、作った日より前になっている。作った日も読めない日に入る
         (
             "state",
             json!({ "state": null, "updated_at": "2026-12-02T03:00:00Z" }),
-            "12-19",
+            "12-19~12-22",
         ),
     ];
     let payments = [
@@ -565,6 +566,36 @@ fn test_register_sales_req401_reading_one_bad_record() {
         );
     }
 
+    // 300 円の品を 500 円の品に替えた交換の、行の一覧だけが null。空と読むと、200 円の日計が 500 円になる
+    let (sold, traded) = (jst("2026-12-21", 12), jst("2026-12-22", 11));
+    let mut wrong = Vec::new();
+    for place in ["/returns", "/returns/0/return_line_items", "/line_items"] {
+        let mut till = Till::new(jst("2026-12-01", 0));
+        till.square.put(Orders, red("O", 300, sold));
+        till.square.put(Payments, payment("P", "O", 300, sold));
+        let source = vec![returns("r", "O", vec![back("b", "RED", 300, "a")])];
+        let trade = order("X", traded, vec![line("a", "RED", 500)], source);
+        till.square.put(Payments, payment("PX", "X", 200, traded));
+        let seen = |till: &Till| {
+            let day = till.shop.sum("2026-12-22");
+            (day.total_yen, day.gap_yen, till.unreadable())
+        };
+        let mut days = Vec::new();
+        for broken in [false, true, false] {
+            let given = till.square.put(Orders, trade.clone());
+            if broken {
+                *given.body.pointer_mut(place).unwrap() = Value::Null;
+            }
+            till.read(jst("2026-12-23", 9));
+            days.push(seen(&till));
+        }
+        let whole = || (200, 0, String::new());
+        if days != [whole(), (200, 0, "12-19~12-22".to_string()), whole()] {
+            wrong.push((place, days));
+        }
+    }
+    assert_eq!(wrong, vec![]);
+
     // 応答の全体が知らない形なら、その回は何も残らない。error は中身を持たない
     let mut till = world(Orders, "B", &json!({ "id": null }));
     till.square.now = morning + seconds(60);
@@ -638,6 +669,226 @@ fn test_register_sales_req401_reading_unreadable_days() {
     till.square.put(Payments, again);
     till.read(later + seconds(3600));
     assert_eq!(till.unreadable(), "12-20~01-10");
+}
+
+#[test]
+fn test_register_sales_req401_reading_stale_content_keeps_days() {
+    // REQ-401 / SPEC-SQR-D4: 新しい内容を読めなかった返金は、古い内容が読めても、読めない日から消えない
+    let mut till = Till::new(jst("2026-12-01", 0));
+    let (sold, settled) = (jst("2026-12-22", 12), jst("2026-12-31", 12));
+    till.square.put(Orders, red("S", 500, sold));
+    till.square.put(Payments, payment("P", "S", 500, sold));
+    let waiting = with(refund("F", "R", 100, sold), json!({ "status": "PENDING" }));
+    till.square.put(Refunds, waiting.clone());
+    till.read(sold + seconds(60));
+    assert_eq!(till.unreadable(), "");
+
+    // 成立した内容の、状態が無い。もう一度読むと、更新時刻も無い
+    let done = with(
+        refund("F", "R", 100, sold),
+        json!({ "updated_at": "2026-12-31T03:00:00.000Z" }),
+    );
+    let broken = till
+        .square
+        .put(Refunds, with(done.clone(), json!({ "status": null })));
+    assert_eq!(broken.updated, settled);
+    till.read(settled + seconds(60));
+    assert_eq!(till.unreadable(), "12-19~12-31");
+    let key = (Refunds, "F".to_string());
+    let versions = till.square.records.get_mut(&key).unwrap();
+    versions[1].body = with(versions[1].body.clone(), json!({ "updated_at": null }));
+    till.read(settled + seconds(120));
+    assert_eq!(till.unreadable(), "12-19~12-31");
+
+    // 古い範囲で、成立する前の内容がまた返る
+    till.square.records.get_mut(&key).unwrap().pop();
+    till.read_older();
+    let day = |till: &Till| till.shop.sum("2026-12-22").total_yen;
+    assert_eq!(
+        (day(&till), till.unreadable().as_str()),
+        (500, "12-19~12-31")
+    );
+    // 外した時と同じ更新時刻でも、読めれば消える
+    till.square.put(Refunds, done);
+    till.read(settled + seconds(600));
+    assert_eq!((day(&till), till.unreadable().as_str()), (400, ""));
+}
+
+#[test]
+fn test_register_sales_req401_reading_same_order_as_saving() {
+    // REQ-401 / SPEC-SQR-D4・SPEC-REG-D1: 読めない日が消えるのは、外したどの内容よりも古くない内容が読めた時だけ。
+    // 新旧は、保存する時と同じ、成立・版・更新時刻の順
+    let noon = jst("2026-12-22", 12);
+    let sale = |version: Value, minute: i64| {
+        let at = refund("", "", 0, noon + TimeDelta::minutes(minute))["updated_at"].clone();
+        let fields = json!({ "version": version, "updated_at": at });
+        (Orders, with(red("A", 100, noon), fields))
+    };
+    let back = |status: &str, minute: i64| {
+        let at = refund("", "", 0, noon + TimeDelta::minutes(minute))["updated_at"].clone();
+        let fields = json!({ "status": status, "updated_at": at });
+        (Refunds, with(refund("A", "R", 100, noon), fields))
+    };
+    // 決まった形でない欄、読めない額、始める前に閉じた注文
+    let lacking =
+        |(list, body): (List, Value), name: &str| (list, with(body, json!({ name: true })));
+    let no_yen = |given: (List, Value)| match given.0 {
+        Orders => lacking(given, "line_items"),
+        _ => lacking(given, "amount_money"),
+    };
+    let old = |(list, body)| {
+        let closed = json!({ "closed_at": "2026-11-30T14:59:59Z" });
+        (list, with(body, closed))
+    };
+    // 欄は在るが、中身が null
+    let null = |(list, mut body): (List, Value), name: &str| {
+        body[name] = Value::Null;
+        (list, body)
+    };
+    let v = |version: i64, minute| sale(json!(version), minute);
+    let (done, waiting) = ("COMPLETED", "PENDING");
+    // 渡す順の内容と、その後に読めない日が残るか
+    let cases = [
+        (
+            "古い版では消えない",
+            vec![
+                (no_yen(v(2, 0)), true),
+                (v(1, 0), true),
+                (v(1, 9), true),
+                (v(2, 0), false),
+            ],
+        ),
+        (
+            "正しい版が読めれば、更新時刻が前でも消える",
+            vec![(v(2, 0), false), (no_yen(v(1, 9)), true), (v(2, 0), false)],
+        ),
+        (
+            "成立した返金は、処理中の内容では消えない",
+            vec![
+                (back(waiting, 0), false),
+                (no_yen(back(done, 0)), true),
+                (back(waiting, 0), true),
+                (back(waiting, 9), true),
+                (back(done, 0), false),
+            ],
+        ),
+        (
+            "処理中の内容は、成立した内容が読めれば、更新時刻が前でも消える",
+            vec![(no_yen(back(waiting, 9)), true), (back(done, 0), false)],
+        ),
+        (
+            "状態が読めなければ、版と更新時刻で比べる",
+            vec![
+                (lacking(v(2, 0), "state"), true),
+                (v(1, 9), true),
+                (v(2, 0), false),
+                (lacking(back(done, 9), "status"), true),
+                (back(done, 0), true),
+                (back(waiting, 9), false),
+            ],
+        ),
+        (
+            "版が読めなければ、更新時刻で比べる",
+            vec![
+                (lacking(v(2, 9), "version"), true),
+                (v(2, 0), true),
+                (v(2, 9), false),
+            ],
+        ),
+        (
+            "版の無い内容は、版のある内容より古い",
+            vec![
+                (no_yen(sale(json!(null), 9)), true),
+                (v(1, 0), false),
+                (no_yen(v(1, 0)), true),
+                (sale(json!(null), 9), true),
+                (v(1, 0), false),
+            ],
+        ),
+        (
+            "更新時刻が読めなければ、成立したかと版で比べる",
+            vec![
+                (lacking(back(done, 0), "updated_at"), true),
+                (back(waiting, 9), true),
+                (back(done, 0), false),
+            ],
+        ),
+        (
+            "違う欄が読めない内容を 2 つ外したら、どちらか 1 つより古い間は消えない",
+            vec![
+                (lacking(back(done, 0), "updated_at"), true),
+                (lacking(back(done, 9), "status"), true),
+                (back(done, 0), true),
+                (back(done, 9), false),
+            ],
+        ),
+        (
+            "同じ 2 つを外して、処理中の内容が先に読める",
+            vec![
+                (lacking(back(done, 0), "updated_at"), true),
+                (lacking(back(done, 9), "status"), true),
+                (back(waiting, 9), true),
+                (back(done, 9), false),
+            ],
+        ),
+        (
+            "外した内容に別々の回で 1 つずつ勝っても、どれよりも古くない内容が読めるまで消えない",
+            vec![
+                (null(v(2, 0), "line_items"), true),
+                (null(v(3, 9), "version"), true),
+                (v(2, 0), true),
+                (v(1, 9), true),
+                (v(3, 9), false),
+            ],
+        ),
+        (
+            "始める前に閉じた注文も、古い内容か、版の読めない内容では消えない",
+            vec![
+                (no_yen(v(4, 0)), true),
+                (old(v(3, 9)), true),
+                (old(lacking(v(4, 9), "version")), true),
+                (old(v(4, 0)), false),
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, steps) in cases {
+        let mut till = Till::new(jst("2026-12-01", 0));
+        let (mut got, mut want) = (Vec::new(), Vec::new());
+        for ((list, mut body), left) in steps {
+            // 一覧に出る時刻は、更新時刻が読めない内容でも要る
+            let at = body["updated_at"].clone();
+            if !at.is_string() {
+                body["updated_at"] = body["created_at"].clone();
+            }
+            till.square.put(list, body).body["updated_at"] = at;
+            till.read(noon + TimeDelta::hours(1));
+            got.push(till.unreadable());
+            want.push(if left { "12-19~12-22" } else { "" });
+        }
+        if got != want {
+            wrong.push(format!("{name}: {got:?}"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn test_register_sales_req401_reading_unreadable_over_midnight() {
+    // REQ-401 / SPEC-SQR-D4: 読み始めた後の、日が替わってから作った返金も、その日が読めない日に入る
+    let mut till = Till::new(jst("2026-12-01", 0));
+    let midnight = jst("2027-01-01", 0);
+    let given = till.square.put(Refunds, refund("F", "R", 100, midnight));
+    given.body["updated_at"] = json!("");
+    till.read(midnight - TimeDelta::milliseconds(500));
+    assert_eq!(till.unreadable(), "12-29~01-01");
+    // 更新時刻が、作った日より前を指していても同じ
+    let mut till = Till::new(jst("2026-12-01", 0));
+    let given = json!({ "status": null, "updated_at": "2026-12-31T03:00:00Z" });
+    let given = with(refund("F", "R", 100, midnight), given);
+    till.square.put(Refunds, given);
+    till.read(midnight + seconds(60));
+    assert_eq!(till.unreadable(), "12-29~01-01");
 }
 
 // ---- 乱数の 40 日

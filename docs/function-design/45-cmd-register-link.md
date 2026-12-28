@@ -133,7 +133,10 @@ DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は�
 fn Link::location_id(&self) -> &str
 fn Link::call(&self, request: &Request, within: Option<RangeInclusive<DateTime<Utc>>>, now: &dyn Fn() -> DateTime<Utc>) -> Result<serde_json::Value, CallError>   // 2xx の本文
 fn Link::is_current(&self, conn: &DbConnection) -> Result<bool, DbError>
+fn with_db<T>(db: &Mutex<DbConnection>, link: &Link, work: impl FnOnce(&mut DbConnection) -> Result<T, BizError>) -> Result<Option<T>, LinkError>   // DB を持つ間だけの仕事
 ```
+
+`with_db` は、下の 3 の決まりを 1 か所に持つ。DB を持って `is_current` を見て、偽なら何もせずに `None` を返す。仕事の中の panic は、DB を持ったまま受けて `Db` にする。外で受けると、DB を使う画面が全部止まる。L3b と L4b の両方が使う。
 
 1. 仕事のひとまとまりごとに `open` を呼び、終わったら `Link` を捨てる。
 2. 要求に入れる店舗は `location_id()` だけを使う。応答の店舗が違えば保存しない。
