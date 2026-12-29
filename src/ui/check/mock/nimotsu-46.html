@@ -931,7 +931,7 @@ const sentText = (v, one) => !allReach(v) ? "" : reg.ok ? `レジも${one ? `${o
 const both = (v, c = "") => { const t = n => n.toLocaleString("ja-JP"), f = m => R2(v.reduce((n, [q, u]) => n + ((u === "m") === m ? q : 0), 0)), a = f(false), b = f(true); return [a || !b ? `${t(a)}${c}` : "", b ? `${t(b)}m` : ""].filter(Boolean).join("、"); };
 const points = d => both(d.lines.map(l => [l.arrived ?? 0, l.i.unit]));
 const dnow = d => !d.lines.length ? "まだ商品がありません。" : ended(d) ? "この仕入れは終わりました。" : moves(d).length ? `${moves(d).length}商品を、まだ在庫に入れていません。` : `残りは${waits(d).length}つです。`;
-const dword = d => { const w = waits(d); return ended(d) ? "済み" : w.length ? `${mark(w[0][1])}${w.length > 1 ? `<span class="more">ほか${w.length - 1}</span>` : ""}` : d.lines.length ? "入れていない" : "商品がない"; };
+const dword = d => { const w = waits(d); return ended(d) ? "済み" : w.length ? `${mark(w[0][1])}${w.length > 1 ? `<span class="more">ほか${w.length - 1}</span>` : ""}` : "入れていない"; };
 // 届いた日。欄を作り直すのは、別の仕入れを開いた時だけ。選べない日の知らせは、選び直すまで残る。見本の今日は 12月22日
 const isoOf = day => { const [, m, d] = /(\d+)月(\d+)日/.exec(day) ?? []; return !m ? "" : `2026-${String(+m).padStart(2, "0")}-${String(+d).padStart(2, "0")}`; };
 const dayErr = () => { $("bdate").querySelector(".err")?.remove(); if (dayBad) $("bdate").insertAdjacentHTML("beforeend", `<p class="err" role="alert"><span class="ng">1年前から今日までの日を選ぶ</span></p>`); };
