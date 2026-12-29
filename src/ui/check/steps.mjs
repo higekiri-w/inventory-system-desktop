@@ -1309,11 +1309,18 @@ function typeNew({ $, click, nav, row, put, w }) {
     click(box());
     assert.deepEqual(range(), [all ? 0 : was.length, was.length]);
   }
+  // 開いた時と同じ数を打ち直して押しても、選び直さない
+  $("q").focus();
+  box().focus();
+  put(box(), was);
+  box().setSelectionRange(was.length, was.length);
+  click(box());
+  assert.deepEqual(range(), [was.length, was.length], "打った数を選び直した");
   put(box(), 7);
   key(box(), "ArrowDown", true);
   assert.equal(box().value, "7", "変換中の矢印で、数が動いた");
   key(box(), "ArrowDown");
-  assert.equal(box().value, "6");
+  assert.deepEqual([box().value, ...range()], ["6", 0, 1], "矢印で動かした数を選んでいない");
   // 探す欄の Enter で絞り込みを閉じても、打ちかけは残る。「閉じる」の 2 回目は、現れた −＋ に当たらない
   click($("nopen"));
   key($("q"), "Enter");
@@ -1357,6 +1364,51 @@ function typeNew({ $, click, nav, row, put, w }) {
   });
   assert.deepEqual([pane.querySelector("h2").textContent, box()?.value], [other, "800"]);
   act("stop");
+  // ほかの商品を取り消しても、同じ数を打ち直した欄は作り直さない。打っていない「ばらす数」は、選んで返す
+  const choose = (name) => click($("list").querySelector(`[data-name="${name}"] td`));
+  for (const [a, stop, typed] of [
+    ["count", "stop", true],
+    ["cut", "cutstop", false],
+  ]) {
+    choose("コットン糸 赤");
+    act("price");
+    put(box(), 9000);
+    click($("ggo"));
+    choose("Dカン 15mm 10個入り");
+    act(a);
+    const e = pane.querySelector("input");
+    if (typed) {
+      put(e, e.value);
+      e.setSelectionRange(1, 1);
+    }
+    const un = $("list").querySelector("[data-un]");
+    un.focus(); // browser は、押したボタンへ焦点を移す
+    click(un);
+    assert.deepEqual(
+      [pane.querySelector("input") === e, e.selectionStart, e.selectionEnd],
+      [true, typed ? 1 : 0, 1],
+      a,
+    );
+    act(stop);
+  }
+  // 0 から減らしても、打ったことにならない。取り消せば、今の在庫で開き直す。＋ で動かした数は、選んである
+  const step = (n) => {
+    const b = pane.querySelector(`[data-step="${n}"]`);
+    b.focus();
+    click(b);
+  };
+  choose("コットン糸 赤");
+  act("count");
+  put(box(), 0);
+  click($("ggo"));
+  act("count");
+  step(-1);
+  click($("list").querySelector("[data-un]"));
+  assert.equal(box().value, was, "数を動かさない − で、取り消す前の 0 が残った");
+  step(1);
+  assert.deepEqual(range(), [0, box().value.length], "＋ で動かした数を選んでいない");
+  act("stop");
+  choose(other);
   // 色違いをまとめた一覧から外れた商品は、右の面から取り消せるが、ほかは直せない
   change("gsort", "fold");
   act("gone");

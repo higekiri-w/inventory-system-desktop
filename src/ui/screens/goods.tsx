@@ -2,7 +2,6 @@
 import {
   Fragment,
   type InputHTMLAttributes,
-  type InputEvent as ReactInputEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -85,6 +84,7 @@ import {
   stock,
   yenOr,
   pickAll,
+  touched,
   typedIn,
 } from "../shared";
 import { S, on, type State } from "../state";
@@ -395,10 +395,10 @@ function glist() {
 }
 let series: Item[] = []; // 選んでいるまとまりの商品
 let errs: Partial<Record<string, string>> = {}; // 欄ごとのエラー。ばらす欄は data-cut、ほかは "" で引く
-/** 打ちかけの数が在る。欄の字が、開いた時のままなら無い */
+/** 打ちかけの数が在る */
 const begun = () => {
   const box = $("gpane").querySelector<HTMLInputElement>("[data-job]");
-  return !!S.job && !!box && box.value !== box.defaultValue;
+  return !!S.job && !!box && touched.has(box);
 };
 /** keep なら、欄と訳を作り直さない。打ちかけの数は、絞り込みを開いても絞り直しても残す。打っていない欄は、今の在庫で開き直す */
 function gpane(keep = begun()) {
@@ -1430,8 +1430,7 @@ function cutTyped(box: HTMLInputElement, s: Split) {
   err(box, k === "n" && (v ?? 0) > have(S.pick) ? "在庫より多い" : why);
   gfoot();
 }
-function typed(e: ReactInputEvent) {
-  const box = e.target as HTMLInputElement;
+function typed(box: HTMLInputElement) {
   const { job, split } = S;
   if (split) cutTyped(box, split);
   else if (job) {
@@ -1507,15 +1506,13 @@ function write<T>(
 }
 /** 返事の後は、書けても、取り消しても、断られても（why が訳）、ここで描き直す。mine は、打った数を断られたとき */
 function shownAgain(i: Item, at: At, why = "", mine = false) {
-  // 断られた数と、ばらす数・備考・知らせる数は、開いた時のままでも残す
-  const keep = S.job && !mine ? begun() : busy();
+  // ばらす数・備考・知らせる数は、打っていなくても残す
+  const keep = S.job ? begun() : busy();
   delete errs.act;
   gpaint(keep);
-  // 残した字を、今の在庫で確かめ直す
-  if (keep)
-    $("gpane")
-      .querySelector("[data-job], [data-cut]")
-      ?.dispatchEvent(new window.Event("input", { bubbles: true }));
+  // 残した字を、今の在庫で確かめ直す。input を送ると、打った欄になる
+  const box = $("gpane").querySelector<HTMLInputElement>("[data-job], [data-cut]");
+  if (keep && box) typed(box);
   paint();
   if (why) {
     errs[mine ? "" : "act"] = why;
@@ -1762,7 +1759,9 @@ function Detail({ children }: { children: ReactNode }) {
       id="gpane"
       aria-label="選んでいる商品"
       hidden={S.nshow}
-      onInput={typed}
+      onInput={(e) => {
+        typed(e.target as HTMLInputElement);
+      }}
       onKeyDown={paneKey}
       onClick={(e) => {
         if (soon(e, turned)) return;

@@ -1017,6 +1017,34 @@ it("UI-WRITE-D7・UI-HIST-D6: 入れ直す数の欄は、入った時も、マ�
   await click(b);
   expect(range()).toEqual([1, 1]);
 });
+it("UI-WRITE-D7・UI-HIST-D6: 入れ直す数は、0 から減らしても動かない。＋ で動かした数は選んであり、一覧の返事をはさんでも、続けて打てば置き換わる", async () => {
+  await disposed({}, [10, 8]);
+  hold = ["list_stock_history"];
+  await press("wpane", CANCEL);
+  // browser は、押したボタンへ焦点を移す
+  const step = async (n: number) => {
+    const b = $("wpane").querySelector<HTMLElement>(`[data-step="${n}"]`);
+    b?.focus();
+    await click(b);
+    return redoBox()?.value;
+  };
+  const none = () => pane().includes("数を打つ");
+  expect(await step(-1)).toBe("0");
+  await press("wpane", AGAIN);
+  // 数が動かなければ、断った訳も残る
+  expect([await step(-1), none(), await step(1), none()]).toEqual(["0", true, "1", false]);
+  expect(await step(1)).toBe("2");
+  await free();
+  const b = redoBox();
+  b?.focus();
+  b?.setRangeText("12", b.selectionStart ?? 0, b.selectionEnd ?? 0, "end");
+  await type(b, b?.value ?? "");
+  took();
+  await press("wpane", AGAIN);
+  expect(keyless(took()).all[0]).toEqual(redo("K-1", 12));
+  hold = [];
+  await free();
+});
 it("REQ-208 / UI-WRITE-D1: 取り消した押しの 2 回目は、入れ直す数の −＋ にも当たらない", async () => {
   await disposed({ n: 5 }, [14]);
   await press("wpane", CANCEL);
