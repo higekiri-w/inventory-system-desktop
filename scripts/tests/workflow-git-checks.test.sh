@@ -798,3 +798,18 @@ debt_repo first no-list
 debt_list "$DEBT_BASE"
 debt_passes "起点に一覧が無い"
 echo "PASS: DEBT"
+
+# D-253 の 5 LINT-CONFIG: その場で呼ぶ関数と、書き方を替えた字を見る設定が、元に戻らない。
+# ponytail: この job に node_modules が無いので、設定の行を字で見る。動きで見る試験は、一覧の余りを削る PR（D-254 の 1）が足す。
+python3 - "$SOURCE_ROOT/eslint.config.js" <<'PY' || fail "LINT-CONFIG"
+import re, sys
+code = re.sub(r'^\s*(//[^\n]*|/\*.*?\*/)', '', open(sys.argv[1], encoding='utf-8').read(), flags=re.M | re.S)
+for name, want in {
+    'max-lines-per-function': '"max-lines-per-function": ["error", { max: 50, IIFEs: true }],',
+    'TemplateElement': '`TemplateElement[value.cooked=${pattern}]`,',
+}.items():
+    found = [line.strip() for line in code.splitlines() if name in line]
+    if found != [want]:
+        sys.exit(f'eslint.config.js の {name} は次の 1 行だけにする: {want}\n今: {found}')
+PY
+echo "PASS: LINT-CONFIG"

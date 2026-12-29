@@ -169,7 +169,7 @@ ESLint が持つ一括の除外を使う。file と規則ごとに数を持ち�
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| D-253 の 5・D-254 の 3 | 新しい直書きが通る。注記で外せる | CLI（写しで流す） | T1 `npx eslint <file>` | 8 つの規則のどれかで、数いっぱいの file か新しい file に 1 つ足しても exit 0 になる。`noInlineConfig` を外す。同じ 51 行の関数が、変数に入れる形か、その場で呼ぶ形（`IIFEs`）のどちらかで exit 0 になる。`` `合成\u3002` `` が exit 0 になる。801 行の file が、`words.ts` で落ちるか、ほかの名で通る |
+| D-253 の 5・D-254 の 3 | 新しい直書きが通る。注記で外せる | CLI（写しで流す。`IIFEs` と `cooked` の設定の行は CI でも見る） | T1 `npx eslint <file>` と、`workflow-git-checks.test.sh` の `LINT-CONFIG` | 8 つの規則のどれかで、数いっぱいの file か新しい file に 1 つ足しても exit 0 になる。`noInlineConfig` を外す。同じ 51 行の関数が、変数に入れる形か、その場で呼ぶ形（`IIFEs`）のどちらかで exit 0 になる。`` `合成\u3002` `` が exit 0 になる。この 2 つの設定のどちらかを元に戻しても `LINT-CONFIG` が通る。801 行の file が、`words.ts` で落ちるか、ほかの名で通る |
 | D-254 の 1 | 画面の PR のどれかが、この PR で落ちる | CLI（写しで流す） | T2 `npm run lint` を AC1 の版ごとに | 一覧を main だけの数で作る。`--pass-on-unpruned-suppressions` を外す。どれかの版に、一覧に無い規則の誤り（例: `@typescript-eslint/no-floating-promises`）を 1 つ置いて一覧を作り直しても、exit 0 になる |
 | D-254 の 3 | 一覧に足す・負の数で相殺する・消す差分が通る | CLI | T3 `workflow-git-checks.test.sh` の `DEBT` | AC3 の 4 つか、起点の一覧に在る規則の名を設定に書いて増やした時に、ERROR が出ない。AC3 の通る 3 つか、起点に一覧が無い時に ERROR が出る |
 | D-254 の 3 | 決まりを緩めた差分が packet なしで通る | unit | T4 `test_protected_paths_stop_no_packet_route` | `eslint.config.js` を R0〜R2 で変えられる |
