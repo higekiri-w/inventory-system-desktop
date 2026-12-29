@@ -76,6 +76,7 @@ import {
   noOf,
   have,
   inst,
+  into,
   plain,
   sign,
   soon,
@@ -1099,7 +1100,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
       {type === "count" && today?.text && <p className="quiet">{today.text}</p>}
       <div>
         {type === "price" ? (
-          // label で囲まない。囲むと、「円」を押した時に、mousedown の無い click だけが欄へ届き、pickAll が選べない
+          // label で囲まない。「円」は欄の名ではないので、押しても欄に入らない
           <span>
             <input
               className={cls}
@@ -1408,7 +1409,7 @@ function Body() {
 function err(box: HTMLInputElement, text: string) {
   errs[box.dataset.cut ?? ""] = text;
   paneView.patch();
-  if (text) box.focus();
+  if (text) box.focus(); // 打っている途中なら、もう居るので選び直さない
 }
 /** ばらす数を変えると、まだ直していない数は同じ割合で動く */
 function cutTyped(box: HTMLInputElement, s: Split) {
@@ -1450,7 +1451,8 @@ function paneKey(e: KeyboardEvent) {
   e.preventDefault();
   const empty = () =>
     [...$("gpane").querySelectorAll<HTMLInputElement>("[data-cut]")].find((b) => !b.value);
-  if (S.split) (splitOk(S.split) ? $("ggo") : (empty() ?? box)).focus();
+  if (S.split && splitOk(S.split)) $("ggo").focus();
+  else if (S.split) into(empty() ?? box);
   else if (noteEdit && !S.job) focusIn("gpane", "[data-act=noteok]");
   else if (lowEdit && !S.job) focusIn("gpane", "[data-act=lowone]");
   else if (ready()) {
@@ -1504,7 +1506,8 @@ function shownAgain(why = "", mine = false) {
     errs[mine ? "" : "act"] = why;
     paneView.patch();
   }
-  focusIn("gpane", mine ? "input" : "h2");
+  if (mine) into($("gpane").querySelector("input"));
+  else focusIn("gpane", "h2");
   turned = Date.now();
 }
 const setPrice = (i: Item, price: number) => {
@@ -1859,7 +1862,7 @@ function Foot() {
     </footer>
   );
 }
-/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「在庫なし」（96px）が入り、残りが品名 */
+/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「仕入れの途中」（132px）が入り、残りが品名。状態の言葉の全部は widths.mjs が見る */
 const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
@@ -1899,7 +1902,7 @@ export const Goods = () => (
             <col className="g7 wide" />
             <col className="g3" style={room(140)} />
             <col className="g4" />
-            <col style={room(108)} />
+            <col style={room(132)} />
           </colgroup>
           <thead>
             <tr>

@@ -5,7 +5,7 @@
 import { createElement as h, Fragment } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Job, Reply } from "../data/send";
 import type { Route } from "../screens/shell";
 
@@ -163,6 +163,13 @@ beforeEach(async () => {
   // 初めの画面を開くと、main が隠れる。この試験の main は、どの画面でもない
   document.querySelector("main")?.removeAttribute("hidden");
   $("f")?.focus();
+});
+/** 返事を待ったまま終えると、「保存しています」を出す 0.5 秒の時計が、画面を捨てた後に鳴る。返した後に送られた物へも返す */
+afterEach(async () => {
+  for (const x of sent) {
+    x.no(broken);
+    await settle();
+  }
 });
 
 const at = () => document.activeElement?.id;

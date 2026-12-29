@@ -2,6 +2,9 @@
 // 商品を直す所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（D-217、UI-WRITE-D1〜D3）。
 // 送った物は、いつも列を丸ごと比べる。件数だけを見ると、相手や値を誤っても通る
 import { mockIPC } from "@tauri-apps/api/mocks";
+import { createElement as h } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as mouse from "./mouse";
 
@@ -1396,4 +1399,129 @@ it("UI-WRITE-D8: 残した行を、件数と「全部の値札を替えた」に
     "1商品の値札",
   ]);
   expect(tagWin()?.list.map((x) => (x.who as { name: string }).name)).toEqual(["紐5"]);
+});
+
+// 題（label）で囲んだ数の欄。この版の画面には無いので、小さい合成の欄で見る（登録の画面が使う形）
+const labelled = async () => {
+  const { pickAll } = await import("../shared");
+  document.body.innerHTML = "<div id=root></div><input id=other>";
+  flushSync(() => {
+    createRoot($("root")).render(
+      h("label", null, "原価（税抜）", h("input", { ...pickAll, id: "n", defaultValue: "310" })),
+    );
+  });
+  return $("n");
+};
+it("UI-WRITE-D7: 打った数の欄へ、題の字を押しても、Tab でも、code でも、戻れば中の数を全部選ぶ。続けて打った数が後ろにつながらない", async () => {
+  await open();
+  const e = await labelled();
+  const ways = {
+    題: () => {
+      mouse.pokeText($("root"), "原価（税抜）", click);
+    },
+    Tab: () => {
+      e.focus();
+    },
+  };
+  for (const [way, go] of Object.entries(ways))
+    for (const v of ["", "7", "7x"]) {
+      e.focus();
+      e.value = v;
+      e.dispatchEvent(new Event("input", { bubbles: true }));
+      $("other").focus();
+      go();
+      expect([way, document.activeElement === e, e.value]).toEqual([way, true, v]);
+      type(e, "800");
+      expect([way, v, e.value]).toEqual([way, v, "800"]);
+      type(e, "5"); // 打っている途中は、選び直さない
+      expect([way, v, e.value]).toEqual([way, v, "8005"]);
+      $("other").focus();
+    }
+  // 直に押した時は今までどおり。1 度目で全部選び、2 度目で字の間に入る
+  poke(e, 1);
+  expect([e.selectionStart, e.selectionEnd]).toEqual([0, 4]);
+  poke(e, 1);
+  expect([e.selectionStart, e.selectionEnd]).toEqual([1, 1]);
+});
+it("UI-WRITE-D7: 打っている途中に、ほかの窓へ移って戻っても、選び直さない", async () => {
+  await open();
+  const e = await labelled();
+  poke(e);
+  type(e, "12");
+  // 窓が替わる時、browser は、activeElement を欄のままにして、focus の event だけを起こす
+  for (const t of ["blur", "focusout", "focus", "focusin"])
+    e.dispatchEvent(new FocusEvent(t, { bubbles: t.startsWith("focus") && t.length > 5 }));
+  type(e, "3");
+  expect(e.value).toBe("123");
+});
+it.each(
+  (
+    [
+      ["売価を変える", "900"],
+      ["在庫数を直す", "7"],
+      ["廃棄・破損", "2"],
+    ] as const
+  ).flatMap(([what, n]) => ["", n, "7x"].map((v) => [what, v, v === n] as const)),
+)(
+  "UI-WRITE-D7・D8、REQ-205: 「%s」の欄に「%s」と打ってあれば、アプリが戻した時も全部選ぶ。ほかの窓から戻った時だけ、選び直さない",
+  async (what, v, good) => {
+    await open();
+    pick(0);
+    press(what);
+    await settle(); // 今日の出入りが届くまで、数を決めさせない（UI-HIST-D7）
+    const e = box() ?? $("q");
+    const ways: [way: string, go: () => unknown][] = [
+      [
+        "ほかの窓",
+        () => {
+          for (const t of ["blur", "focusout", "focus", "focusin"])
+            e.dispatchEvent(new FocusEvent(t, { bubbles: t.startsWith("focus") && t.length > 5 }));
+        },
+      ],
+      [
+        "Tab",
+        () => {
+          $("q").focus();
+          e.focus();
+        },
+      ],
+      [
+        "押す",
+        () => {
+          $("q").focus();
+          poke(e, 0);
+        },
+      ],
+    ];
+    // 決められるのは、読める数の時だけ
+    if (good)
+      ways.push([
+        "断られた後",
+        async () => {
+          click($("ggo"));
+          await no(denied);
+        },
+      ]);
+    for (const [way, go] of ways) {
+      e.focus();
+      e.value = v;
+      e.dispatchEvent(new Event("input", { bubbles: true }));
+      e.setSelectionRange(v.length, v.length);
+      await go();
+      const all = way === "ほかの窓" ? v.length : 0;
+      expect([way, box() === document.activeElement, e.value]).toEqual([way, true, v]);
+      expect([way, e.selectionStart, e.selectionEnd]).toEqual([way, all, v.length]);
+    }
+    took();
+  },
+);
+it("UI-WRITE-D7: 読めない字を打って訳が出ても、打っている途中は選び直さない", async () => {
+  await open();
+  for (const what of ["売価を変える", "在庫数を直す", "廃棄・破損"]) {
+    pick(0);
+    press(what);
+    for (const v of ["7", "x", "1"]) type(box(), v);
+    expect([what, box()?.value, why()]).toEqual([what, "7x1", "0から9の数字だけで打つ"]);
+    press("やめる");
+  }
 });

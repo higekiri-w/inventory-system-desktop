@@ -600,7 +600,9 @@ const SCENES = {
     assert.match(text("pane"), /今回の原価83.33円/);
     // 届いた日。先の日と、1 年より前の日は受けない
     put($("bday"), "2026-12-23");
+    row("rows", "白"); // ほかの行を押しても、知らせと打った日は残る
     assert.match(text("bdate"), /1年前から今日までの日を選ぶ/);
+    eq($("bday").value, "2026-12-23");
     nav("商品");
     eq(face(), "box");
     put($("bday"), "2026-12-18");

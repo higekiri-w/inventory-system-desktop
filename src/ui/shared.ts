@@ -59,13 +59,21 @@ export const typedIn = ({ value, dataset: { u, max } }: HTMLInputElement) =>
 export const touched = new WeakSet<HTMLInputElement>();
 /** 数の欄に入ってから、まだ打っても押してもいない */
 let entered = false;
-/** 数の欄に渡す。入ったら、中の数を全部選ぶ。選ばないと、8 の後ろに 12 を打って 812 になる（UI-WRITE-D7）。
- *  code から入った時は、打ちかけなら選ばない。1 度目に押した時は、browser の動きを止めて、自分で焦点を置いて選ぶ。
+/** 居るまま、ほかの窓へ移った欄。戻った時は、選び直さない */
+let going: HTMLInputElement | null = null;
+/** 数の欄に渡す。題・Tab・押す・code のどれで入っても、中の数を全部選ぶ。選ばないと、8 の後ろに 12 を打って 812 になる（UI-WRITE-D7）。
+ *  打っている途中にほかの窓から戻った時だけ、選び直さない。
+ *  1 度目に押した時は、browser の動きを止めて、自分で焦点を置いて選ぶ。
  *  止めないと、もう選んである字の上を押した時に、browser が click の後で外すため。もう 1 度押せば、字の間に入れる */
 export const pickAll = {
   onFocus: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
     entered = true;
-    if (!touched.has(box)) box.select();
+    if (going !== box) box.select();
+    going = null;
+  },
+  // 窓が替わる時だけ、activeElement が欄のまま残る
+  onBlur: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
+    if (document.activeElement === box) going = box;
   },
   onInput: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
     entered = false;
@@ -85,7 +93,7 @@ export const pickAll = {
     entered = false;
   },
 };
-/** 数の欄へ code で移り、中の字を全部選ぶ。書いた後も作り直さない一覧の欄は、打った欄のままなので、pickAll だけでは選ばれない */
+/** 数の欄へ code で移り、中の字を全部選ぶ。もう焦点が在っても選ぶ */
 export const into = (box?: HTMLInputElement | null) => {
   box?.focus();
   box?.select();

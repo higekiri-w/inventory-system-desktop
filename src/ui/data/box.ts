@@ -137,8 +137,8 @@ export const removeDelivery = (d: Delivery) => {
   if (at >= 0) deliveries.splice(at, 1);
   return at;
 };
-/** 読み直した物に入れ替える */
-export const swapDelivery = (d: Delivery, to: Delivery) => {
+/** 別の物に入れ替える */
+const swapDelivery = (d: Delivery, to: Delivery) => {
   const at = deliveries.indexOf(d);
   if (at >= 0) deliveries.splice(at, 1, to);
 };
@@ -471,7 +471,7 @@ export const deleteJob = (d: Delivery, gone: boolean, done: () => void): Job<num
   };
 };
 /** 入れた仕入れを取り消し、同じ中身を、途中の仕入れ to に書く。取り消す → 記録を読む → 下書きを書く、の 3 つで 1 件（UI-RCV-D6）。
- *  途中で失敗しても、同じ ID と中身で初めから送るので、下書きは 1 つしかできない。書けても断られても、入っていた商品を読み直す */
+ *  下書きの ID と中身は、いつも同じなので、下書きは 1 つしかできない。書けても断られても、入っていた商品を読み直す */
 export const cancelJob = (d: Delivery, to: Delivery, done: () => void): Job<number> => {
   const record = d.rec?.id ?? 0;
   const id = idOf(to);
@@ -492,15 +492,24 @@ export const cancelJob = (d: Delivery, to: Delivery, done: () => void): Job<numb
     );
     return read.status === "error" ? read : wrote;
   };
+  /** 取り消しの、断りか失敗の返事。まだ取り消していないと分かって、出すまで持つ */
+  let no: Extract<Reply<never>, { status: "error" }> | null = null;
   return {
     to: id,
     what: `${whatOf(d)}の取り消し`,
     ask: async () => {
-      const r = await commands.cancelInventoryRecord("receiving_record", record);
-      const v = await finish();
-      if (v.status === "error") return v;
-      if (v.data !== null) return { status: "ok", data: v.data };
-      return r.status === "error" ? r : { status: "error", error: "取り消しを確かめられない" };
+      // もう返事が在るのは、look で、まだ取り消していないと分かった時。送り直さずに出す
+      if (!no) {
+        const r = await commands.cancelInventoryRecord("receiving_record", record);
+        if (r.status === "error") no = r; // 後の読取りが例外で終わっても残るように、先に持つ
+        const v = await finish();
+        if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
+        // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる（UI-WRITE-D11 の 5）
+        if (v.status === "error" || !no) throw new Error("取り消した後を確かめられない");
+      }
+      const r = no;
+      no = null;
+      return r;
     },
     look: finish,
     done: (rev) => {
