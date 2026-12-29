@@ -166,7 +166,7 @@ T1〜T3 は `biz/product_service/tests.rs`、T4 は `drafts/tests.rs`。T1 と T
 
 起点の写しに、この形を作って確かめた（commit していない）。
 
-- `cargo slot test` は全部 `ok`（lib は 1068 件）。足場の 2 行を替える前は、上に挙げた 2 つの試験だけが落ちた。
+- 試験の表を 9 通りにした後は、`cargo slot test --lib` が 1068 件とも `ok`。integration の試験は、表が 6 通りの時に全部 `ok` で、その後は流していない。足場の 2 行を替える前は、上に挙げた 2 つの試験だけが落ちた。
 - 誤り M1〜M19 は、どれも表の試験が `FAILED` になった（`cargo slot test --lib test_partner`）。
-- 商品 CSV をつなぐ branch（`85e46e43`）の上に同じ形を当てても、`cargo slot test --lib` は全部 `ok`。
+- 表が 6 通りの時に、商品 CSV をつなぐ branch（`85e46e43`）の上に同じ形を当てても、`cargo slot test --lib` は全部 `ok`。
 - `supplier.rs` の増えた行は 76（`git diff --numstat`）。fmt と clippy は exit 0。`generate_traceability` は流していない。
