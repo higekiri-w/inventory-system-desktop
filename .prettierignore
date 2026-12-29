@@ -13,6 +13,9 @@ src/lib/bindings.ts
 src/ui/check/mock/
 src/ui/next.css
 
+# ESLint が書く（D-254）
+eslint-suppressions.json
+
 # Lockfiles
 package-lock.json
 *.lock

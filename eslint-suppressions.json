@@ -1,0 +1,393 @@
+{
+  "src/main.tsx": {
+    "debt/terms": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 1
+    }
+  },
+  "src/ui/Frame.tsx": {
+    "debt/words": {
+      "count": 1
+    }
+  },
+  "src/ui/box.tsx": {
+    "complexity": {
+      "count": 3
+    },
+    "debt/terms": {
+      "count": 3
+    },
+    "debt/words": {
+      "count": 26
+    },
+    "jsx-a11y/click-events-have-key-events": {
+      "count": 2
+    },
+    "jsx-a11y/no-noninteractive-element-interactions": {
+      "count": 3
+    },
+    "jsx-a11y/no-static-element-interactions": {
+      "count": 1
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 7
+    },
+    "react/forbid-elements": {
+      "count": 11
+    }
+  },
+  "src/ui/confirm.tsx": {
+    "debt/terms": {
+      "count": 3
+    },
+    "debt/words": {
+      "count": 1
+    },
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 2
+    },
+    "react/forbid-elements": {
+      "count": 4
+    }
+  },
+  "src/ui/data/backup.ts": {
+    "debt/terms": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 4
+    }
+  },
+  "src/ui/data/box.ts": {
+    "debt/terms": {
+      "count": 2
+    },
+    "debt/words": {
+      "count": 3
+    }
+  },
+  "src/ui/data/bulk.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/ui/data/config.ts": {
+    "debt/terms": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 1
+    }
+  },
+  "src/ui/data/hist.ts": {
+    "debt/words": {
+      "count": 2
+    }
+  },
+  "src/ui/data/price.ts": {
+    "debt/words": {
+      "count": 3
+    }
+  },
+  "src/ui/data/regist.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/ui/data/sales.ts": {
+    "max-depth": {
+      "count": 1
+    }
+  },
+  "src/ui/data/send.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/ui/data/take.ts": {
+    "debt/words": {
+      "count": 1
+    },
+    "max-params": {
+      "count": 2
+    }
+  },
+  "src/ui/parts.tsx": {
+    "debt/words": {
+      "count": 2
+    }
+  },
+  "src/ui/screens/backup.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "debt/terms": {
+      "count": 3
+    },
+    "debt/words": {
+      "count": 16
+    },
+    "react/forbid-elements": {
+      "count": 4
+    }
+  },
+  "src/ui/screens/boot.tsx": {
+    "debt/words": {
+      "count": 3
+    },
+    "jsx-a11y/click-events-have-key-events": {
+      "count": 1
+    },
+    "jsx-a11y/no-noninteractive-element-interactions": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 1
+    }
+  },
+  "src/ui/screens/bulk.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 4
+    },
+    "react/forbid-elements": {
+      "count": 5
+    }
+  },
+  "src/ui/screens/config.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "debt/terms": {
+      "count": 13
+    },
+    "debt/words": {
+      "count": 38
+    },
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 4
+    }
+  },
+  "src/ui/screens/connect.tsx": {
+    "complexity": {
+      "count": 2
+    },
+    "debt/terms": {
+      "count": 25
+    },
+    "debt/words": {
+      "count": 24
+    },
+    "max-lines-per-function": {
+      "count": 2
+    }
+  },
+  "src/ui/screens/file.tsx": {
+    "complexity": {
+      "count": 3
+    },
+    "debt/terms": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 16
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 4
+    }
+  },
+  "src/ui/screens/goods.tsx": {
+    "complexity": {
+      "count": 6
+    },
+    "debt/terms": {
+      "count": 2
+    },
+    "debt/words": {
+      "count": 28
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 3
+    },
+    "max-params": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 18
+    }
+  },
+  "src/ui/screens/hist.tsx": {
+    "debt/terms": {
+      "count": 2
+    },
+    "debt/words": {
+      "count": 8
+    },
+    "max-depth": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 3
+    },
+    "react/forbid-elements": {
+      "count": 3
+    }
+  },
+  "src/ui/screens/home.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "debt/terms": {
+      "count": 4
+    },
+    "debt/words": {
+      "count": 22
+    },
+    "react/forbid-elements": {
+      "count": 5
+    }
+  },
+  "src/ui/screens/link.tsx": {
+    "debt/words": {
+      "count": 8
+    },
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 2
+    }
+  },
+  "src/ui/screens/regist.tsx": {
+    "complexity": {
+      "count": 3
+    },
+    "debt/words": {
+      "count": 8
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 7
+    }
+  },
+  "src/ui/screens/reprice.tsx": {
+    "debt/words": {
+      "count": 9
+    },
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 10
+    }
+  },
+  "src/ui/screens/sales.tsx": {
+    "complexity": {
+      "count": 2
+    },
+    "debt/terms": {
+      "count": 5
+    },
+    "debt/words": {
+      "count": 21
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 4
+    },
+    "react/forbid-elements": {
+      "count": 16
+    }
+  },
+  "src/ui/screens/sheet.tsx": {
+    "debt/words": {
+      "count": 2
+    },
+    "react/forbid-elements": {
+      "count": 4
+    }
+  },
+  "src/ui/screens/shell.tsx": {
+    "complexity": {
+      "count": 2
+    },
+    "debt/terms": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 4
+    },
+    "max-lines-per-function": {
+      "count": 2
+    },
+    "react/forbid-elements": {
+      "count": 8
+    }
+  },
+  "src/ui/screens/take.tsx": {
+    "complexity": {
+      "count": 3
+    },
+    "debt/terms": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 30
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 4
+    },
+    "react/forbid-elements": {
+      "count": 7
+    }
+  },
+  "src/ui/screens/vendor.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "debt/words": {
+      "count": 7
+    },
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "react/forbid-elements": {
+      "count": 6
+    }
+  }
+}

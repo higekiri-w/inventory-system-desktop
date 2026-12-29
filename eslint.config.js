@@ -7,6 +7,34 @@ import jsxA11y from "eslint-plugin-jsx-a11y";
 import prettier from "eslint-config-prettier";
 import globals from "globals";
 
+/** AST の形を断る、小さい規則を作る */
+const ban = (message, selectors) => ({
+  create: (context) =>
+    Object.fromEntries(
+      selectors.map((selector) => [
+        selector,
+        (node) => {
+          context.report({ node, message });
+        },
+      ]),
+    ),
+});
+/** 画面に出る字のどこかに pattern が在る所 */
+const text = (pattern) => [
+  `Literal[value=${pattern}]`,
+  `TemplateElement[value.raw=${pattern}]`,
+  `JSXText[value=${pattern}]`,
+];
+const debt = {
+  rules: {
+    words: ban("画面に出す文は src/ui/words.ts に置き、名で呼ぶ（D-253）", text("/。/")),
+    terms: ban(
+      "画面では使わない言葉。定番の言い方に替える（例: 確認してください・再接続・取り込めません・応答がありません。D-253）",
+      text("/確かめ(て|る|ら)|つなが(ら|り|っ)|つなぎ直|読めません|返事がありません/"),
+    ),
+  },
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -68,5 +96,27 @@ export default tseslint.config(
       "@typescript-eslint/restrict-template-expressions": ["error", { allowNumber: true }],
     },
   },
+  // 画面の code の決まり（D-253・D-254）。前から在る超過は eslint-suppressions.json が file ごとに数を持ち、増やせない
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/ui/check/**"],
+    linterOptions: { noInlineConfig: true },
+    plugins: { debt },
+    rules: {
+      "debt/words": "error",
+      "debt/terms": "error",
+      "react/forbid-elements": [
+        "error",
+        { forbid: [{ element: "button", message: "src/ui/parts.tsx の部品を使う（D-253）" }] },
+      ],
+      complexity: ["error", 15],
+      "max-lines-per-function": ["error", 50],
+      "max-lines": ["error", 800],
+      "max-depth": ["error", 3],
+      "max-params": ["error", 4],
+    },
+  },
+  { files: ["src/ui/words.ts"], rules: { "debt/words": "off", "max-lines": "off" } },
+  { files: ["src/ui/parts.tsx"], rules: { "react/forbid-elements": "off" } },
   prettier,
 );
