@@ -164,6 +164,7 @@ export const sign = (n: number) => `${n > 0 ? "＋" : n < 0 ? "−" : ""}${Math.
 export const neg = (n: number) => `${n}`.replace("-", "−");
 /** 店内コード */
 export const inst = (no?: string) => !!no && no.startsWith("24");
+export const noKind = (no: string) => (inst(no) ? "店内コード" : "JAN");
 /** この PC の今日。裏側が「今日」を決めるのと同じ時計 */
 export const today = () => {
   const t = new Date();

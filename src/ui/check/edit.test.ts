@@ -511,7 +511,7 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
   expect([row(0), big(), said()]).toEqual([
     ["2玉", "500円", ""],
     "2玉",
-    "糸1は、2玉に戻りました。",
+    "糸1の記録を取り消しました。今の在庫は2玉です。",
   ]);
   await job("廃棄・破損", "1");
   took();
@@ -521,7 +521,11 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
   took();
   set("K-1", { stock_quantity: 7 });
   await ok({ stock_warnings: [] });
-  expect([row(0)[0], big(), said()]).toEqual(["7玉", "7玉", "糸1は、7玉に戻りました。"]);
+  expect([row(0)[0], big(), said()]).toEqual([
+    "7玉",
+    "7玉",
+    "糸1の記録を取り消しました。今の在庫は7玉です。",
+  ]);
 });
 it("UI-WRITE-D8: もう取り消してあって断られたら、訳を出し、今の値にする", async () => {
   await open();

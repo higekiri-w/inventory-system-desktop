@@ -5,7 +5,7 @@ import {
   type ProductUpdateRequest_Deserialize,
   type ProductWithRelations,
 } from "../../lib/bindings";
-import { R2, noOf, seek, today } from "../shared";
+import { R2, noKind, noOf, seek, today } from "../shared";
 import { on } from "../state";
 import type { Reply } from "./send";
 import type { Item, Move } from "./types";
@@ -87,6 +87,11 @@ export function product(name: string): Item {
   if (!i) throw new Error(`商品が無い: ${name}`);
   return i;
 }
+/** 商品から離れた所の文で名指しする名。同じ名の商品が在る時だけ、番号も付ける（UI-WRITE-D8） */
+export const nameOf = (i: Item) =>
+  i.no && all().some((x) => x !== i && x.name === i.name)
+    ? `${i.name}（${noKind(i.no)} ${i.no}）`
+    : i.name;
 const hasNo = (i: Item, no: string) => !!no && (i.no === no || i.inst === no);
 /** 打った字 v に合うか。全部の語が、名・品番・備考か番号に入っているか、番号の全部が同じ */
 export const finds = (v: string) => {

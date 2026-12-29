@@ -173,7 +173,7 @@ export function arrive(t: HTMLElement) {
   $("wspan").value = only ? "all" : "30";
   S.wpick = null;
   load();
-  $("wq").focus();
+  into($("wq")); // 次に読む番号で置き換わる
 }
 /** 取り消した後に、今の在庫を読めていない */
 const unread = () => !!face && face.b === null;
@@ -350,6 +350,8 @@ function One({ e }: { e: Happened }) {
     </>
   );
 }
+/** 記録の表を出さない面の番号。一覧に、同じ名の別の商品だけが見えていることがある */
+const No = ({ i }: { i: Item }) => i.no && <Slim rows={numbers(i)} />;
 /** 取り消した後と、入れ直した後 */
 function After({ f }: { f: Face }) {
   const { i, a, b, lost } = f;
@@ -357,6 +359,7 @@ function After({ f }: { f: Face }) {
   return (
     <>
       <p className="quiet">{i.name}</p>
+      <No i={i} />
       <p className="label">店の在庫</p>
       {b === null ? (
         <>
@@ -419,7 +422,10 @@ function Body() {
         (rows.some((x) => sameRow(x, e)) ? (
           <One e={e} />
         ) : (
-          <p>この記録は、今の一覧にありません。</p>
+          <>
+            <No i={e.i} />
+            <p>この記録は、今の一覧にありません。</p>
+          </>
         ))
       )}
     </Fragment>
@@ -587,6 +593,9 @@ export const Hist = () => (
           onInput={() => {
             only = null;
             load();
+          }}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" && !ev.nativeEvent.isComposing) $("wq").select(); // 次に読む番号で置き換わる
           }}
         />
         <select id="wkind" aria-label="何があったか" onChange={load}>

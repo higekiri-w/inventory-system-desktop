@@ -30,6 +30,7 @@ import {
   key,
   mates,
   moveStock,
+  nameOf,
   onceReset,
   partsOf,
   prod,
@@ -76,6 +77,7 @@ import {
   byText,
   digits,
   focusIn,
+  noKind,
   noOf,
   have,
   inst,
@@ -1241,7 +1243,7 @@ function regPrice(i: Item) {
 /** JAN か店内コード。履歴の右の面も使う */
 export const numbers = (i: Item) => {
   const no = (t: string) => <span className="jan">{t}</span>;
-  const v: [string, ReactNode][] = [[inst(i.no) ? "店内コード" : "JAN", no(i.no)]];
+  const v: [string, ReactNode][] = [[noKind(i.no), no(i.no)]];
   if (i.inst) v.push(["店内コード", no(i.inst)]);
   return v;
 };
@@ -1532,7 +1534,7 @@ const setPrice = (i: Item, price: number) => {
   write(
     i,
     () => askPrice(i, price),
-    () => `${i.name}を${i.price}円にしました。${i.tagWait ? "値札がまだです。" : ""}`,
+    () => `${nameOf(i)}を${i.price}円にしました。${i.tagWait ? "値札がまだです。" : ""}`,
     () => {
       note(i, "price", a, was);
     },
@@ -1542,7 +1544,7 @@ const setGone = (i: Item, gone = !i.gone) => {
   write(
     i,
     () => askGone(i, gone),
-    () => (i.gone ? `${i.name}を廃番にしました。` : `${i.name}の廃番をやめました。`),
+    () => (i.gone ? `${nameOf(i)}を廃番にしました。` : `${nameOf(i)}の廃番をやめました。`),
   );
 };
 /** 廃棄か、数え直し */
@@ -1551,7 +1553,7 @@ const setStock = (i: Item, loss: boolean, whole: number, date: string) => {
   write(
     i,
     loss ? askLoss(i, { whole }) : askCount(i, whole, date),
-    () => `${i.name}は、${TEXT.stock(i)}になりました。`,
+    () => `${nameOf(i)}は、${TEXT.stock(i)}になりました。`,
     () => {
       note(i, "stock", a);
     },
@@ -1563,7 +1565,7 @@ const unprice = (i: Item) => {
   write(
     i,
     () => askPrice(i, r.was),
-    () => `${i.name}を${i.price}円に戻しました。`,
+    () => `${nameOf(i)}を${i.price}円に戻しました。`,
     () => {
       forget(i, "price");
     },
@@ -1580,7 +1582,7 @@ const unrecord = (i: Item, e: Happened) => {
     i,
     // 送るたびに見る。日が替わった後の「もう一度保存」でも、前の日の記録は取り消さない
     () => (!own(e) ? Promise.resolve(past) : loss ? askUnloss(i, id) : askUncount(i, id)),
-    () => `${i.name}は、${TEXT.stock(i)}に戻りました。`,
+    () => `${nameOf(i)}の記録を取り消しました。今の在庫は${TEXT.stock(i)}です。`,
     () => {
       forget(i, "stock");
     },

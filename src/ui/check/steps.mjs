@@ -651,6 +651,32 @@ function typeNew({ $, click, nav, row, put, w }) {
   nav("売価の一括変更");
   put($("xq"), "かぎ針 9号");
   click($("xhits").querySelector("button"));
+  // 結果の文と、履歴で取り消した後の面は、同じ名のどちらの物かを番号で言う（UI-WRITE-D8・UI-HIST-D6）
+  nav("商品");
+  pick("gsort", "name");
+  put($("q"), "かぎ針 9号");
+  assert.equal($("list").children.length, 2);
+  click($("list").querySelector("td"));
+  const said = (t) =>
+    assert.match($("gwill").textContent, new RegExp(`^かぎ針 9号（(JAN|店内コード) \\d+）${t}`));
+  const lose = () => {
+    press("gpane", "廃棄・破損");
+    put($("gpane").querySelector("[data-job]"), 1);
+    click($("ggo"));
+    said("は、");
+  };
+  lose();
+  press("gpane", "取り消す");
+  said("の記録を取り消しました。今の在庫は");
+  lose();
+  press("gpane", "在庫の履歴を見る");
+  assert.deepEqual([$("wq").selectionStart, $("wq").selectionEnd], [0, 6]);
+  press("wpane", "この記録を取り消す");
+  assert.match($("wpane").textContent, /取り消しましたかぎ針 9号(JAN|店内コード)\d+店の在庫/);
+  // 探す欄で Enter を押すと、次に読む番号で置き換わる（UI-HIST-D2）
+  put($("wq"), "かぎ針");
+  enter($("wq"));
+  assert.deepEqual([$("wq").selectionStart, $("wq").selectionEnd], [0, 3]);
   // 番号のある商品を「JANがない」に、番号の無い商品をその逆に直して、CSV と比べる
   nav("商品");
   row("list", "赤");
