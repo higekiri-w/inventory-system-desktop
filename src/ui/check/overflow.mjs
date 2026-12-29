@@ -273,7 +273,7 @@ function selfCheck(win) {
     `<div class="named" ${at(0, top)}><label><input id="${id}" ${at(0, 0, `box-sizing:border-box;width:200px;height:46px;padding:0 ${room}px 0 0`)}></label><button id="${id}b" ${at(158, 4, "width:38px;height:38px;margin:0;padding:0")}></button></div>`;
   /** 小さい見出しと、行の高さが 1 の大きい数 */
   const tall = (left, top) =>
-    `<p ${at(left, 500, "margin:0;font-size:16px;line-height:1.5")}>見出し${left}</p><p ${at(left, top, "margin:0;font-size:76px;line-height:1")}>9998</p>`;
+    `<p ${at(left, 500, "margin:0;white-space:nowrap;font-size:16px;line-height:1.5")}>見出し${left}</p><p ${at(left, top, "margin:0;font-size:76px;line-height:1")}>9998</p>`;
   box.innerHTML = `<input id="narrow" ${at(0, 0, "width:60px")}><input id="wide" ${at(100, 0, "width:200px")}>
 <span id="on1" ${at(400, 0)}>12345</span><span id="on2" ${at(420, 0)}>678</span><span id="off" ${at(600, 0)}>9</span>
 ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${named("half0", 310, 0)}
@@ -282,7 +282,7 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${na
 <span id="yen" ${at(600, 100, cut)}>99,999円</span>
 <div id="list" ${at(0, 150, "width:60px;height:60px;overflow:auto")}><div style="width:900px;height:9000px"></div><button id="inlist">中</button></div>
 <div class="mv"><h3 id="fold" ${at(0, 400, "margin:0;width:60px")}>最近の動き</h3><h3 id="flat" ${at(200, 400, "margin:0;width:60px;white-space:nowrap")}>最近の動き</h3></div>
-<span class="mk" id="thick" ${at(400, 400, "font-size:18px;padding:0")}>値札がまだ</span><span class="mk" id="even" ${at(600, 400, "font-size:18px;line-height:1.15;padding:0 6px .11em")}>値札がまだ</span>
+<span class="mk" id="thick" ${at(400, 400, "font-size:18px;padding:0")}>値札がまだ</span><span class="mk" id="even" ${at(600, 400, "font-size:18px;line-height:1.17;padding:0 6px .075em")}>値札がまだ</span>
 ${tall(0, 526)}${tall(300, 500)}
 <button id="out" ${at(0, 9000)}>外</button><footer><b id="foot" ${at(9000, 0)}>外</b></footer>`;
   d.body.append(box);
@@ -303,42 +303,69 @@ ${tall(0, 526)}${tall(300, 500)}
     return pen.measureText("0").width;
   });
   box.remove();
+  /** 1 つの検査は [題, 合うか, 当たる見本の字か名]。不合格なら、その見本で見つけた物を全部出す */
   const has = (...words) => got.some((g) => words.every((x) => g.includes(x)));
   return [
     [
       "狭い欄だけを、ふつうの値でも上限の値でも見つける",
       has("誤り #narrow") && has("受ける上限の値だと欠ける #narrow") && !has("#wide"),
+      /#(narrow|wide)/,
     ],
-    ["重なる字だけを見つける", has("12345", "678", "重なる") && !has("「9」")],
+    ["重なる字だけを見つける", has("12345", "678", "重なる") && !has("「9」"), /「(12345|678|9)」/],
     [
       "大きい数に本当に掛かる見出しだけを見つける",
       has("見出し300", "重なる") && !has("見出し0", "重なる"),
+      /見出し|9998/,
     ],
-    ["「×」が字に掛かる探す欄だけを見つける", has("#tight", "×", "重なる") && !has("#room")],
+    [
+      "「×」が字に掛かる探す欄だけを見つける",
+      has("#tight", "×", "重なる") && !has("#room"),
+      /#(tight|room)|×/,
+    ],
     [
       "「元の名前に戻す」が字に掛かる名前の欄だけを見つける",
       has("#half0", "重なる") && !got.some((g) => /#halfb?[ 」]/.test(g) && g.includes("重なる")),
+      /#half/,
     ],
-    ["隣に掛かる名だけを見つけ、「…」で切った名は数えない", has("右2", "重なる") && !has("右1")],
+    [
+      "隣に掛かる名だけを見つけ、「…」で切った名は数えない",
+      has("右2", "重なる") && !has("右1"),
+      /右[12]/,
+    ],
     [
       "箱からはみ出す金額を「誤り」に出し、「…」で切った名は数えない",
       has("誤り #yen", "箱からはみ出す") && !has("#dots", "箱からはみ出す"),
+      /#(yen|dots)/,
     ],
     [
       "窓の外のボタンと、下の帯の字だけを見つけ、一覧の中は数えない",
       has("#out ") && has("#foot ") && !has("#inlist"),
+      /#(out|foot|inlist)/,
     ],
-    ["途中で折れた見出しだけを見つける", has("#fold", "途中で折れる") && !has("#flat", "折れる")],
+    [
+      "途中で折れた見出しだけを見つける",
+      has("#fold", "途中で折れる") && !has("#flat", "折れる"),
+      /#(fold|flat)/,
+    ],
     [
       "字の上と下の空きが違う印だけを見つける",
       has("#thick", "印の空き") && !has("#even", "印の空き"),
+      /#(thick|even)/,
     ],
-    ["画面と一覧の、横の scroll を見つける", has("誤り 画面 ") && has("一覧に横の scroll #list")],
+    [
+      "画面と一覧の、横の scroll を見つける",
+      has("誤り 画面 ") && has("一覧に横の scroll #list"),
+      /scroll/,
+    ],
     [
       `字は同梱の Noto Sans JP（数字の幅は、ふつう ${digits[0]}、太字 ${digits[1]}。57 と 59 のはず）`,
       Math.abs(digits[0] - 57) < 0.5 && Math.abs(digits[1] - 59) < 0.5,
     ],
-  ].map(([t, ok]) => `自己検査 ${ok ? "合格" : "不合格"}: ${t}`);
+  ].map(([t, ok, about]) => {
+    if (ok) return `自己検査 合格: ${t}`;
+    const near = about ? got.filter((g) => about.test(g)) : [];
+    return `自己検査 不合格: ${t}〔見つけた物: ${near.join("｜") || "無し"}〕`;
+  });
 }
 /** 境目を矢印で動かし、右の枠を want まで広げる。文字の大きさを替えた後の形も、ここで合う */
 function setPane(w, want) {
