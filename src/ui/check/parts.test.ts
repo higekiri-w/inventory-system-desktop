@@ -239,6 +239,12 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
         }
         return [box] as unknown as DOMRectList;
       };
+      const m = {
+        fontBoundingBoxAscent: 9,
+        actualBoundingBoxAscent: 9,
+        actualBoundingBoxDescent: 0,
+      };
+      frame.HTMLCanvasElement.prototype.getContext = () => ({ measureText: () => m }) as never;
       edit?.(d as unknown as Document);
       for (const id of first ? ids : again || ids) {
         now = id;

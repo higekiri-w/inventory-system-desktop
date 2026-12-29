@@ -116,6 +116,26 @@ function* measure(w, fields, found) {
     const cell = e.closest("td, th");
     return cell?.closest("tbody") ? column(cell) : nameOf(e);
   };
+  const pen = d.createElement("canvas").getContext("2d");
+  const inks = new Map();
+  /** 書体の上下の幅でなく、字の大きさの分の上と下。行の高さが 1 の大きい数は、書体の幅だと、すぐ上の字に掛かって見える */
+  const ink = (e, { left, right, top }) => {
+    const { fontWeight, fontSize, fontFamily } = style(e);
+    const zoom = e.currentCSSZoom ?? 1; // 文字の大きさを替えた分。canvas は知らない
+    const key = [zoom, fontWeight, fontSize, fontFamily].join();
+    if (!inks.has(key)) {
+      pen.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+      const m = pen.measureText("国");
+      const base = Math.round(m.fontBoundingBoxAscent * zoom);
+      const ends = [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
+      inks.set(
+        key,
+        ends.map((v) => base + v * zoom),
+      );
+    }
+    const [from, to] = inks.get(key);
+    return { left, right, top: top + from, bottom: top + to };
+  };
   const seen = [];
   const cells = new Set();
   const add = (e, r, text, box) => {
@@ -151,7 +171,7 @@ function* measure(w, fields, found) {
         `「${text.slice(0, 14)}」が箱からはみ出す`,
         px,
       );
-    for (const r of rects) add(e, r, text.slice(0, 14), e); // 自分の箱で切ってある字も、出ない
+    for (const r of rects) add(e, ink(e, r), text.slice(0, 14), e); // 自分の箱で切ってある字も、出ない
   }
   for (const e of parts)
     if (e.matches("input, select, button") && e.getClientRects().length) {
@@ -207,7 +227,6 @@ function* measure(w, fields, found) {
     if (px > 0.5) found("誤り", nameOf(e), "窓の外に出る", px);
   }
   // 4. 途中で折れる言葉（UI-HIST-D7）と、字の上と下の空きが違う黄色の印（D-251 の 5）
-  const pen = d.createElement("canvas").getContext("2d");
   for (const e of parts) {
     yield;
     const word = e.matches(".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) dt");
@@ -224,7 +243,7 @@ function* measure(w, fields, found) {
     const s = style(e);
     pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
     const m = pen.measureText(text);
-    const zoom = e.currentCSSZoom ?? 1; // 文字の大きさを替えた分。canvas は知らない
+    const zoom = e.currentCSSZoom ?? 1;
     const box = e.getBoundingClientRect();
     // browser は、書体の上の幅を px に丸めて、字の座る線を決める
     const base = Math.round(m.fontBoundingBoxAscent * zoom);
@@ -252,6 +271,9 @@ function selfCheck(win) {
     `<span ${at(0, top)}><input id="${id}" ${at(0, 0, `box-sizing:border-box;width:200px;padding:0 ${room}px 0 0`)}><button class="clr" ${at(170, 0, "width:30px;padding:0")}>×</button></span>`;
   const named = (id, top, room) =>
     `<div class="named" ${at(0, top)}><label><input id="${id}" ${at(0, 0, `box-sizing:border-box;width:200px;height:46px;padding:0 ${room}px 0 0`)}></label><button id="${id}b" ${at(158, 4, "width:38px;height:38px;margin:0;padding:0")}></button></div>`;
+  /** 小さい見出しと、行の高さが 1 の大きい数 */
+  const tall = (left, top) =>
+    `<p ${at(left, 500, "margin:0;font-size:16px;line-height:1.5")}>見出し${left}</p><p ${at(left, top, "margin:0;font-size:76px;line-height:1")}>9998</p>`;
   box.innerHTML = `<input id="narrow" ${at(0, 0, "width:60px")}><input id="wide" ${at(100, 0, "width:200px")}>
 <span id="on1" ${at(400, 0)}>12345</span><span id="on2" ${at(420, 0)}>678</span><span id="off" ${at(600, 0)}>9</span>
 ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${named("half0", 310, 0)}
@@ -261,6 +283,7 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${na
 <div id="list" ${at(0, 150, "width:60px;height:60px;overflow:auto")}><div style="width:900px;height:9000px"></div><button id="inlist">中</button></div>
 <div class="mv"><h3 id="fold" ${at(0, 400, "margin:0;width:60px")}>最近の動き</h3><h3 id="flat" ${at(200, 400, "margin:0;width:60px;white-space:nowrap")}>最近の動き</h3></div>
 <span class="mk" id="thick" ${at(400, 400, "font-size:18px;padding:0")}>値札がまだ</span><span class="mk" id="even" ${at(600, 400, "font-size:18px;line-height:1.15;padding:0 6px .11em")}>値札がまだ</span>
+${tall(0, 526)}${tall(300, 500)}
 <button id="out" ${at(0, 9000)}>外</button><footer><b id="foot" ${at(9000, 0)}>外</b></footer>`;
   d.body.append(box);
   box.show();
@@ -287,6 +310,10 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${na
       has("誤り #narrow") && has("受ける上限の値だと欠ける #narrow") && !has("#wide"),
     ],
     ["重なる字だけを見つける", has("12345", "678", "重なる") && !has("「9」")],
+    [
+      "大きい数に本当に掛かる見出しだけを見つける",
+      has("見出し300", "重なる") && !has("見出し0", "重なる"),
+    ],
     ["「×」が字に掛かる探す欄だけを見つける", has("#tight", "×", "重なる") && !has("#room")],
     [
       "「元の名前に戻す」が字に掛かる名前の欄だけを見つける",
