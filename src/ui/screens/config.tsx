@@ -171,13 +171,13 @@ export function arrive(t: HTMLElement): void {
   S.cpick = t.dataset.c ?? (on("rules") ? "low" : "reg");
   S.csaid = S.cdept = "";
   $("cq").value = "";
-  show();
   probe();
+  show();
 }
 /** 道筋で戻ったとき */
 export function back(): void {
-  cpaint();
   probe();
+  cpaint();
 }
 
 // ---- 左の一覧
@@ -201,8 +201,8 @@ function Menu() {
               onClick={() => {
                 S.cpick = c.id;
                 S.cdept = S.csaid = "";
-                show();
                 if (c.id === "reg") probe();
+                show();
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -547,8 +547,8 @@ function press(act: string, { name = "", day = "" }: DOMStringMap) {
   setLimit(act);
   if (act === "cgone") dropDept();
   summary();
-  show();
   if (act.startsWith("reg")) probe();
+  show();
 }
 function Detail() {
   const n = confView.useKey();

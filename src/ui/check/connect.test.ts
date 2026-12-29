@@ -229,6 +229,14 @@ it("REQ-905: 別の鍵に替えたら、前の鍵の店は消える。断られ�
     expect(alert()).toBe(said);
     expect(buttons()).toEqual(["確認"]);
   }
+  // 初めてつなぐときも、コピーに残れば言う
+  again();
+  await ok({ connected_before: false, shops: [L1] });
+  press("接続する");
+  expect(took()).toEqual([join("L1", "synthetic-other")]);
+  await ok({ key_left_in_clipboard: true });
+  expect(warned()).toEqual(["アクセストークンがクリップボードに残っています。"]);
+  expect(pane()).toContain("メモ帳などで、別の文字をコピーしてください。");
 }, 30_000);
 
 it("REQ-905: 鍵が古い: 前と同じ店なら、聞かずにつなぐ。コピーに残れば言う。貼り直す間は、前の状態を言わない", async () => {
@@ -244,10 +252,19 @@ it("REQ-905: 鍵が古い: 前と同じ店なら、聞かずにつなぐ。コ�
   expect(boxLive()).toBe(false);
   await ok({ key_left_in_clipboard: true });
   expect(warned()).toEqual(["アクセストークンがクリップボードに残っています。"]);
-  nav("設定");
-  expect(took()).toEqual([NOW]);
-  expect([pane(), list()]).toEqual(["レジとの接続確認中です", "確認中です"]); // 前の状態を言わない
-  await ok(link());
+  // 前の状態を言わない。見出しが焦点を受けた時にも、もう替わっている
+  const heads: string[] = [];
+  $("cpane").addEventListener("focusin", (e) => {
+    heads.push(`${text(e.target as Element)}/${list()}`);
+  });
+  for (const go of [nav, menu]) {
+    heads.length = 0;
+    go("設定");
+    expect(took()).toEqual([NOW]);
+    expect(heads).toEqual(["レジとの接続/確認中です"]);
+    expect([pane(), list()]).toEqual(["レジとの接続確認中です", "確認中です"]);
+    await ok(link());
+  }
   expect(pane()).toBe("レジとの接続接続済みです。事業者見本の事業者店舗本店アクセストークンを変更");
   press("アクセストークンを変更");
   expect(document.activeElement === box()).toBe(true);

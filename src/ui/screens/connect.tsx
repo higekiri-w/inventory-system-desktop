@@ -62,11 +62,13 @@ export function blank(): void {
   shops = [];
   no = "";
 }
-/** Square に 1 回確かめる。quiet は、今の警告を出したまま確かめる */
+/** Square に 1 回確かめる。quiet は、今の警告を出したまま確かめる。
+ *  quiet でなければ、画面を描いて焦点を移す前に呼ぶ。後だと、焦点が前の状態の見出しへ行く（UI-LINK-D2） */
 export function probe(quiet = false): void {
   clearTimeout(timer);
   timer = undefined;
   if (!quiet) {
+    blank();
     now = undefined;
     bad = "";
     again = trying = false;
