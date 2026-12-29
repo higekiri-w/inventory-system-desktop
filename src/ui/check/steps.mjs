@@ -16,6 +16,7 @@ const ZIP = "ファスナー";
   row("blist", HOUSE);
   row("rows", ZIP);
   press("pane", "売価を変える");
+  assert.ok(!$("pane").querySelector(".ask label"), "「円」を押すと、売価の欄に入る");
   put($("pane").querySelector("[data-price]"), "");
   press("pane", "原価が違う");
   put($("pane").querySelector("[data-cost]"), 100);
@@ -1288,6 +1289,17 @@ function typeNew({ $, click, nav, row, put, w }) {
       new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, isComposing }),
     );
   const range = () => [box().selectionStart, box().selectionEnd];
+  /** 欄の at 字目を押す。browser は、もう選んである字の上なら、click の後で選択を外す（edit.test.ts の poke と同じ） */
+  const tap = (e, at) => {
+    const on = d.activeElement === e && e.selectionStart < e.selectionEnd;
+    const down = new w.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    const free = e.dispatchEvent(down);
+    if (free) e.focus();
+    if (free && !on) e.setSelectionRange(at, at);
+    click(e);
+    if (free && on) e.setSelectionRange(at, at);
+    return [e.selectionStart, e.selectionEnd];
+  };
   const change = (id, v) => {
     $(id).value = v;
     $(id).dispatchEvent(new w.Event("change", { bubbles: true }));
@@ -1304,18 +1316,11 @@ function typeNew({ $, click, nav, row, put, w }) {
   act("count");
   const was = box().value;
   assert.deepEqual(range(), [0, was.length], "開いた欄の数を選んでいない");
-  for (const all of [true, false]) {
-    box().setSelectionRange(was.length, was.length); // browser は、押すとカーソルを置く
-    click(box());
-    assert.deepEqual(range(), [all ? 0 : was.length, was.length]);
-  }
   // 開いた時と同じ数を打ち直して押しても、選び直さない
   $("q").focus();
   box().focus();
   put(box(), was);
-  box().setSelectionRange(was.length, was.length);
-  click(box());
-  assert.deepEqual(range(), [was.length, was.length], "打った数を選び直した");
+  assert.deepEqual(tap(box(), 0), [0, 0], "打った数を選び直した");
   put(box(), 7);
   key(box(), "ArrowDown", true);
   assert.equal(box().value, "7", "変換中の矢印で、数が動いた");
@@ -1389,6 +1394,33 @@ function typeNew({ $, click, nav, row, put, w }) {
       [true, typed ? 1 : 0, 1],
       a,
     );
+    act(stop);
+  }
+  // 数の欄は、1 度目に押すと全部選び、もう 1 度押すか、打った後に押すと、字の間に入る
+  for (const [a, stop, count] of [
+    ["price", "stop", 1],
+    ["count", "stop", 1],
+    ["loss", "stop", 1],
+    ["lowedit", "lowstop", 1],
+    ["cut", "cutstop", 2],
+  ]) {
+    act(a);
+    // 「やめる」は、欄の横でなく、欄の下の行に置く
+    if (stop === "stop")
+      assert.equal(pane.querySelector("[data-act=stop]").previousElementSibling.tagName, "DIV", a);
+    const boxes = [...pane.querySelectorAll("input")];
+    assert.equal(boxes.length, count, a);
+    for (const e of boxes) {
+      e.focus();
+      const n = e.value.length;
+      e.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, button: 2 })); // 右の押しは数えない
+      assert.deepEqual(tap(e, n), [0, n], `${a}: 1 度目の押しで選んでいない`);
+      assert.deepEqual(tap(e, 0), [0, 0], `${a}: 2 度目の押しで字の間に入れない`);
+      put(e, 12);
+      assert.deepEqual(tap(e, 1), [1, 1], `${a}: 打った数を選び直した`);
+      $("q").focus();
+      assert.deepEqual(tap(e, 1), [0, 2], `${a}: 戻って押しても選んでいない`);
+    }
     act(stop);
   }
   // 0 から減らしても、打ったことにならない。取り消せば、今の在庫で開き直す。＋ で動かした数は、選んである
