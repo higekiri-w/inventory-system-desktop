@@ -134,7 +134,8 @@ function ruler(w, list, pane) {
 
 const did = new Set();
 const bad = new Map();
-/** 黄色の印。書体の上下の幅で太らず、字の上と下の空きがそろう（D-251 の 5）。どの大きさでも同じなので、1 つの字は 1 度だけ見る */
+/** 黄色の印。書体の上下の幅で太らず、字の上と下の空きがそろう（D-251 の 5）。Chrome が丸める所も同じに計算する。
+ *  2026-12-29 の測り（文字の大きさ 3 段の、印 55 通り）の、合格も不合格も言い当てた。1 つの字は 1 度だけ見る */
 const marked = new Map();
 function marks(main, style) {
   for (const e of main.querySelectorAll(".mk")) {
@@ -142,30 +143,38 @@ function marks(main, style) {
     const size = px(s.fontSize);
     const where = `${e.closest("[id]").id} ${e.textContent} ${size}`;
     if (!shown(e) || marked.has(where)) continue;
-    const { line, ends } = /bold|[6-9]00/.test(s.fontWeight) ? BOLD : MEDIUM;
-    const [up, down] = line.map((v) => v * size);
+    // happy-dom は、strong を太くしない
+    const bold = e.closest("strong") || /bold|[6-9]00/.test(s.fontWeight);
+    const { line, ends } = bold ? BOLD : MEDIUM;
     const all = [...e.textContent.replace(/\s/g, "")].map(ends);
-    // 字は、行の真ん中に座る（px への丸めは見ない。描いた形は overflow.mjs が測る）。
-    // inline のままなら、行の高さに関わらず、書体の上下の幅の全部を塗る
-    const tall = s.display === "inline-block" ? Number(s.lineHeight) * size : up + down;
-    const base = (tall + up - down) / 2;
+    // canvas の measureText は、字の端を px に切り上げる。掛かりが 0.1px に満たなければ数えない
+    const [low, high] = [-Math.min(...all.map((v) => v[0])), Math.max(...all.map((v) => v[1]))].map(
+      (v) => Math.ceil(v * size - 0.1),
+    );
     // happy-dom は、余白の em を、その字でなく、すぐ上の部品に書いた大きさで px にする
     const outer = e.parentElement.style;
     const was = outer.fontSize;
     outer.fontSize = `${size}px`;
     const [above, below] = [px(style(e).paddingTop), px(style(e).paddingBottom)];
     outer.fontSize = was;
-    const top = above + base - Math.max(...all.map((v) => v[1])) * size;
-    const bottom = below + tall - base + Math.min(...all.map((v) => v[0])) * size;
-    const high = above + tall + below;
-    const text = `黄色の印 ${where}px: 上 ${top.toFixed(1)}、下 ${bottom.toFixed(1)}、高さ ${high.toFixed(1)}`;
-    marked.set(where, text);
-    // 読めない決まり（NaN）も、ここで落ちる
-    assert.ok(
-      Math.abs(top - bottom) <= 1 && Math.min(top, bottom) > 0,
-      `上と下の空きが違う: ${text}`,
-    );
-    assert.ok(high <= size * 1.3, `太りすぎ: ${text}`);
+    // 文字の大きさ「小さい」は、画面の全部を 0.9 倍にする
+    for (const z of [1, 0.9]) {
+      const [up, down] = line.map((v) => Math.round(v * size * z));
+      // inline のままなら、行の高さに関わらず、書体の上下の幅の全部を塗る
+      const tall = s.display === "inline-block" ? Number(s.lineHeight) * size * z : up + down;
+      const base = up + Math.floor((tall - up - down) / 2);
+      const top = above * z + base - high * z;
+      const bottom = below * z + tall - base - low * z;
+      const full = above * z + tall + below * z;
+      const text = `黄色の印 ${where}px の ${z} 倍: 上 ${top.toFixed(1)}、下 ${bottom.toFixed(1)}、高さ ${full.toFixed(1)}`;
+      marked.set(where, text);
+      // 読めない決まり（NaN）も、ここで落ちる
+      assert.ok(
+        Math.abs(top - bottom) <= 1 && Math.min(top, bottom) > 0,
+        `上と下の空きが違う: ${text}`,
+      );
+      assert.ok(full <= size * z * 1.3, `太りすぎ: ${text}`);
+    }
   }
 }
 /** 今の画面の欄と表を、大きさを替えて全部計算する */

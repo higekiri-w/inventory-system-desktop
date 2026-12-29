@@ -253,7 +253,7 @@
   col.u1 { width: 240px; } col.u3 { width: 110px; } #ulist td { font-size: 20px; } #ulist td:first-child { padding-left: 10px; } #upane label { display: block; font-size: 16px; color: var(--sub); margin-top: 12px; } #upane select { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 10px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; }
 
   /* 色は、消えても文字だけで通じる所にだけ足す */
-  body[data-color="mark"] .mk, body[data-color="blue"] .mk { display: inline-block; background: #ffc800; color: #111; padding: 0 6px .11em; margin-left: -6px; line-height: 1.15; }  /* 高さは、書体の上下の幅でなく字の大きさで決める。字が少し下に座る分を下に足し、上と下の空きをそろえる（D-251 の 5） */
+  body[data-color="mark"] .mk, body[data-color="blue"] .mk { display: inline-block; background: #ffc800; color: #111; padding: 0 6px .075em; margin-left: -6px; line-height: 1.17; }  /* 高さは、書体の上下の幅でなく字の大きさで決める。字が少し下に座る分を下に足し、上と下の空きをそろえる（D-251 の 5） */
   body[data-color="blue"] tr.cur td { background: #dbe9f8; }
   body[data-color="blue"] main :focus-visible:not([tabindex="-1"]) { outline-color: #0067c0; }
   body[data-color="blue"] main .find input:focus, body[data-color="blue"] main td input:focus { border-color: #0067c0; }
