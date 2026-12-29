@@ -570,7 +570,7 @@ pub fn update_wholesaler(
     Ok(())
 }
 
-/// 統合する相手の種類
+/// まとめる相手の種類
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum PartnerKind {

@@ -465,6 +465,7 @@
     ],
     "次の操作で消える。画面を移っても残る": [
       "shared shut",
+      "shared touched",
       "shared entered",
       "S.back",
       "S.result",
