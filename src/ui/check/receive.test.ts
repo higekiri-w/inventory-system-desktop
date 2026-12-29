@@ -334,6 +334,13 @@ const face = () => document.querySelector("main:not([hidden])")?.id;
 const missed = () => ($("bmiss").hidden ? "" : text($("bmiss")));
 const band = () => ($("lost").hidden ? "" : text($("lost")));
 
+/** 読み直しのキー。止めれば false */
+const reload = async (key = "F5", more = {}) => {
+  const init = { key, bubbles: true, cancelable: true, ...more };
+  const ok = (at() ?? document.body).dispatchEvent(new KeyboardEvent("keydown", init));
+  await settle();
+  return ok;
+};
 const heard: Parameters<typeof document.addEventListener>[] = [];
 const hear = document.addEventListener.bind(document);
 let reloads = 0;
@@ -789,24 +796,24 @@ it.each([
 ])(
   "REQ-201・UI-RCV-D2・UI-WRITE-D11 の 4: 欄に居るまま読み直しのキー（%s）を押したら、打った数と原価を書く。読めない字なら、その欄に留まる",
   async (key, more) => {
-    const reload = async () => {
-      const init = { key, bubbles: true, cancelable: true, ...more };
-      const ok = (at() ?? document.body).dispatchEvent(new KeyboardEvent("keydown", init));
-      await settle();
-      return ok; // 止めれば false
-    };
     await newBox();
     await scan(NO.red);
     took();
     await qty("毛糸 赤", "6", false);
-    expect([await reload(), brief()]).toEqual([false, [[1, `毛糸 赤 6 ball 300円 ${NO.red}`]]]);
-    expect([await reload(), took()]).toEqual([true, []]); // 書き終えた後は、読み直せる
+    expect([await reload(key, more), brief()]).toEqual([
+      false,
+      [[1, `毛糸 赤 6 ball 300円 ${NO.red}`]],
+    ]);
+    expect([await reload(key, more), took()]).toEqual([true, []]); // 書き終えた後は、読み直せる
     await press("#pane", "原価が違う");
     await typeCost("83.33");
-    expect([await reload(), brief()]).toEqual([false, [[2, `毛糸 赤 6 ball 83.33円 ${NO.red}`]]]);
+    expect([await reload(key, more), brief()]).toEqual([
+      false,
+      [[2, `毛糸 赤 6 ball 83.33円 ${NO.red}`]],
+    ]);
     await qty("毛糸 赤", "6x", false);
-    await reload();
-    expect([await reload(), at() === box("毛糸 赤"), box("毛糸 赤").value]).toEqual([
+    await reload(key, more);
+    expect([await reload(key, more), at() === box("毛糸 赤"), box("毛糸 赤").value]).toEqual([
       false,
       true,
       "6x",
@@ -1015,6 +1022,56 @@ it("REQ-201・UI-WRITE-D7: 届いた数と原価の欄は、移った時も、�
   await poke(at() as HTMLInputElement, 1);
   expect(await type("3")).toBe("2350");
 });
+/** 欄に居るまま、ほかの窓へ移って戻る。browser は、activeElement を欄のままにして、event だけを起こす */
+const away = async () => {
+  for (const t of ["blur", "focusout", "focus", "focusin"])
+    at()?.dispatchEvent(new FocusEvent(t, { bubbles: t.startsWith("focus") && t.length > 5 }));
+  await settle();
+};
+it("REQ-201・UI-WRITE-D7・UI-RCV-D2: 打っている途中にほかの窓へ移っても、欄の字を作り直さない。保存はする。欄を離れれば、いつもの形になる", async () => {
+  await newBox();
+  await scan(NO.tape);
+  took();
+  await click(tr("ゴムひも").firstElementChild);
+  await type("1.0");
+  await away();
+  expect(brief()).toEqual([[1, `ゴムひも 1 m 123.3円 ${NO.tape}`]]);
+  expect(await type("5")).toBe("1.05");
+  $("bq").focus();
+  await settle();
+  expect(brief()).toEqual([[2, `ゴムひも 1.05 m 123.3円 ${NO.tape}`]]);
+  await click(tr("ゴムひも").firstElementChild);
+  await type("1.10");
+  await away();
+  $("bq").focus();
+  expect(box("ゴムひも").value).toBe("1.1");
+});
+it("REQ-201・UI-WRITE-D7・UI-RCV-D4: 行を作り直した後も、読めない字の欄へ戻れば続きを打てる。Tab で入れば、全部選ぶ", async () => {
+  const back = {
+    F5: () => reload(),
+    移る: () => nav("商品"),
+    行の名: () => click(tr("ゴムひも").firstElementChild),
+  };
+  for (const [way, go] of Object.entries(back)) {
+    await newBox();
+    await scan(NO.tape);
+    await qty("ゴムひも", "1.", false);
+    await scan(NO.blue); // 行を作り直す
+    await go();
+    await away(); // 戻った後に、ほかの窓を見ても同じ
+    expect([way, await type("5")]).toEqual([way, "1.5"]);
+  }
+  // 読んで開いた、読めない字も同じ
+  put("DRAFT-a", [{ quantity: "7x" }]);
+  await nav("仕入れ");
+  await openRow("12月26日");
+  await reload();
+  expect(await type("4")).toBe("7x4");
+  $("bq").focus();
+  await scan(NO.blue);
+  box("毛糸 赤").focus();
+  expect(await type("4")).toBe("4");
+});
 it("REQ-201・UI-WRITE-D7: 打ちかけの原価の横の「円」を押しても、続けて打った数が後ろにつながらない。ボタンは、欄の下の行に置く", async () => {
   await newBox();
   await scan(NO.red);
@@ -1128,6 +1185,80 @@ it("REQ-201・UI-RCV-D4: 開いた途中の仕入れの日が、もう選べな�
   expect([text($("bdate")), $("go").disabled]).toEqual(["届いた日", false]);
   await enterAll();
   expect(world.recs.map((r) => r.date)).toEqual(["2025-12-27"]);
+});
+it("REQ-201・UI-RCV-D1・D3: 番号を調べ直しても、同じ仕入れは 1 つ。後から足した行と日を、古い中身で消せない", async () => {
+  put("DRAFT-a", [{}]);
+  world.review = null;
+  await nav("仕入れ");
+  await openRow("東問屋");
+  for (const review of [null, []]) {
+    world.review = review;
+    await click($("bagain"));
+    expect(text($("trail"))).toBe("仕入れ東問屋 12月26日");
+  }
+  await input($("bday"), "2026-12-25");
+  await scan(NO.blue);
+  await qty("毛糸 青", "5");
+  // 一覧と道筋から戻っても、調べ直した後の中身
+  await press("#trail", "仕入れ");
+  expect(list()).toEqual(["東問屋 12月25日 2 8 入れていない"]);
+  await openRow("東問屋");
+  expect(text($("trail"))).toBe("仕入れ東問屋 12月25日");
+  await qty("毛糸 赤", "7");
+  const [d] = world.drafts.values();
+  expect([d.input.receiving_date, d.input.rows.map((r) => r.quantity)]).toEqual([
+    "2026-12-25",
+    ["7", "5"],
+  ]);
+});
+it("REQ-201・UI-RCV-D3・D5: 番号を調べ直しても、年の答えは残る。計数の答えは、読み直した行ごと消える", async () => {
+  world.cut = "12-20";
+  await newBox();
+  await scan(NO.red);
+  await click($("go"));
+  await say("year", "no");
+  await click($("cstop"));
+  next = [["save_receiving_draft", "broken"]];
+  await qty("毛糸 赤", "3");
+  world.review = null;
+  await click($("lostgo"));
+  world.review = [];
+  await click($("bagain"));
+  world.counted = { "KEY-red": 9 };
+  await click($("go"));
+  expect([win()[0].includes("＋1玉"), $("cgo").disabled]).toEqual([true, true]);
+  await say("0", "no");
+  took();
+  await click($("cgo"));
+  expect((took()[0][1] as { req: DraftCommit }).req.year_answer).toEqual({
+    cutoff: "12-20",
+    next_year: true,
+  });
+});
+it("REQ-201・UI-RCV-D1・D6: 消して戻す、入れて取り消す、ほかの画面から戻る、のどれでも、道筋に同じ仕入れは 1 つ", async () => {
+  const trail = () => text($("trail"));
+  const one = "仕入れ東問屋 12月27日";
+  await newBox();
+  await scan(NO.red);
+  await nav("商品");
+  await nav("仕入れ");
+  await openRow("東問屋");
+  expect(trail()).toBe(one);
+  await click($("bdel"));
+  await click($("bundo"));
+  expect([trail(), list().length]).toEqual(["仕入れ", 1]);
+  await openRow("東問屋");
+  expect(trail()).toBe(one);
+  await enterAll();
+  expect(trail()).toBe(one);
+  await press("#pane", "この仕入れを取り消す");
+  expect([trail(), $("bfind").hidden]).toEqual([one, false]);
+  await qty("毛糸 赤", "4");
+  await press("#trail", "仕入れ");
+  expect(list()).toEqual([
+    "東問屋 12月27日 1 4 入れていない",
+    "東問屋 12月27日 1 123、1.5m 取り消し済み",
+  ]);
 });
 it("REQ-201・UI-RCV-D4: 選べない日を打ったら、ほかの行を押しても、読んでも、原価を決めても、日を選び直すまで入れられない", async () => {
   await newBox();
@@ -1693,6 +1824,45 @@ it.each([
     await click($(go));
     expect([cmds(), band(), world.drafts.size]).toEqual([cancelCmds.slice(1), "", 1]);
     expect([row("毛糸 赤")[1], box("毛糸 赤").readOnly]).toEqual(["3", false]);
+  },
+);
+it.each([
+  ["denied", "get_product"],
+  ["denied", "get_receiving_record"],
+  ["broken", "get_product"],
+  ["broken", "get_receiving_record"],
+] as const)(
+  "REQ-208・UI-RCV-D6・UI-WRITE-D11 の 5: 取り消しの返事が %s で、後の %s も失敗したら、取り消しを自動では送り直さず、初めの返事を出す",
+  async (how, cmd) => {
+    const tries = (v: string[]) => v.filter((c) => c === "cancel_inventory_record").length;
+    const broken = "東問屋の仕入れの取り消しを保存できませんでした。打った内容は残っています。";
+    did(71, "2026-12-20", [RED]);
+    for (const times of [1, 2]) {
+      await nav("仕入れ");
+      await openRow("12月20日");
+      took();
+      next = [
+        ["cancel_inventory_record", how],
+        ...Array<(typeof next)[0]>(times).fill([cmd, "broken"]),
+      ];
+      await click($("bdel"));
+      let all = cmds();
+      if (times > 1) {
+        expect(band()).toContain("取り消しを保存できたか分かりません。");
+        await click($("lostdo")); // 続きを読むだけ
+        all = [...all, ...cmds()];
+      }
+      expect([tries(all), world.recs[0].gone, world.drafts.size]).toEqual([1, false, 0]);
+      expect([pane().startsWith("毛糸 赤断る訳"), band().startsWith(broken)]).toEqual([
+        how === "denied",
+        how === "broken",
+      ]);
+      if (how === "broken" && times < 2) await click($("lostgo"));
+    }
+    // 押し直せば、送り直す。帯の「もう一度保存」も同じ
+    took();
+    await click($(how === "broken" ? "lostdo" : "bdel"));
+    expect([tries(cmds()), world.recs[0].gone, world.drafts.size]).toEqual([1, true, 1]);
   },
 );
 it("REQ-208・UI-RCV-D6: 2 商品の仕入れを取り消すと、2 つとも読み直した在庫になる", async () => {

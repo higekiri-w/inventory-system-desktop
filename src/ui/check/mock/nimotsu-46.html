@@ -897,6 +897,7 @@ function pane() {
 }
 function brows() {
   $("rows").innerHTML = dv.lines.map((l, k) => `<tr data-k="${k}" class="end"><td>${l.i.group}</td><td>${words1(l.i.size)}</td><td>${l.i.color}</td><td class="num was"></td><td class="num arrived"><input inputmode="numeric" autocomplete="off" ${dv.old ? "readonly" : ""} value="${esc(String(l.typed ?? l.arrived ?? ""))}" aria-label="${l.i.name}の届いた数"></td><td class="num stock"></td><td class="word"></td></tr>`).join("");
+  dv.lines.forEach((l, k) => { if (l.typed === undefined) return; const b = qty(k); touched.add(b); b.setSelectionRange(l.typed.length, l.typed.length); });  // 読めない字は打ちかけ。作り直した欄でも、戻れば続きを打てる
 }
 const bword = l => { const t = open(l), n = pending(l); return wrong(l) ? `<span class="ng" role="alert">${t[0]}</span>` : t[0] ? mark(t[0]) : n > 0 && l.put ? `あと${n}${l.i.unit}入れる` : n < 0 ? mark(`${-n}${l.i.unit}多い`) : l.put ? "入れた" : l.i.draft ? "新しい商品" : ""; };
 function linePaint(big = null) {  // big は、もう 1 つ足すと数が大きすぎる行
@@ -2611,7 +2612,7 @@ $("rows").addEventListener("input", e => {
   const { n, why } = amount(e.target.value, l.i.unit, 9999); l.arrived = why ? null : n; l.typed = why ? e.target.value : undefined; l.choice = null; l.settled = false;
   cur = k; result = null; edit = ""; paint();
 });
-$("rows").addEventListener("focusout", e => { const l = dv.lines[+e.target.closest("tr").dataset.k]; if (l) e.target.value = l.typed ?? l.arrived ?? ""; });
+$("rows").addEventListener("focusout", e => { const l = dv.lines[+e.target.closest("tr").dataset.k]; if (l && document.activeElement !== e.target) e.target.value = l.typed ?? l.arrived ?? ""; });
 $("rows").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("bq").focus(); } });
 $("pane").addEventListener("input", e => { err(e.target, ""); if (!("price" in e.target.dataset)) return; const v = digits(e.target.value), price = v ? +v : null, l = dv.lines[cur];
   if (l.i.draft) { l.i.price = price; l.priceChoice = v ? "keep" : null; } else l.price = price; });  // 登録しかけの商品には、貼り替える値札が無い。打った売価を、そのまま登録する売価にする

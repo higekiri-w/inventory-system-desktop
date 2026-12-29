@@ -52,7 +52,6 @@ import {
   saveTag,
   short,
   stockJob,
-  swapDelivery,
   tagLeft,
   unreceive,
   yearOf,
@@ -919,7 +918,9 @@ function rowInput(e: ReactInputEvent) {
 }
 function rowBlur(e: FocusEvent) {
   const l = dv().lines.at(Number(at(e).dataset.k));
-  if (l) (e.target as HTMLInputElement).value = String(l.typed ?? l.arrived ?? "");
+  const box = e.target as HTMLInputElement;
+  // ほかの窓へ移っただけなら、打っている途中。「1.0」を「1」にすると、続きの 5 で 15 になる
+  if (l && document.activeElement !== box) box.value = String(l.typed ?? l.arrived ?? "");
   if (dirty) keep();
 }
 function rowKey(e: KeyboardEvent) {
@@ -940,6 +941,13 @@ const setQty = (k: number, v: number | null) => {
 export function brows() {
   drawn = [...dv().lines];
   rowsView.redraw();
+  // 読めない字は打ちかけ。作り直した欄でも、戻れば続きを打てる
+  drawn.forEach((l, k) => {
+    const box = qty(k);
+    if (l.typed === undefined || !box) return;
+    touched.add(box);
+    box.setSelectionRange(l.typed.length, l.typed.length);
+  });
 }
 /** 今の状態で描き直す。big は、もう 1 つ足すと数が大きすぎる行 */
 export function paint(big: number | null = null) {
@@ -1485,15 +1493,16 @@ function openRow(d: Delivery) {
     });
   else if (!d.bad) reopen(d);
 }
-/** 途中の 1 件を読んで開く。名が替わった行は、今の名に替えて積む */
+/** 途中の 1 件を読んで開く。今在る物の中身を替える。物を 2 つにすると、道筋に残った古いほうを開いて直せる。
+ *  名が替わった行は、今の名に替えて積む */
 const reopen = (d: Delivery, again = false) => {
   send({
     read: true,
     what: d.house,
     ask: () => askDraft(d.id),
     done: ({ d: to, renamed }) => {
-      swapDelivery(d, to);
-      openBox(to, again);
+      saveDelivery(d, to);
+      openBox(d, again);
       if (renamed) keep();
     },
   });
