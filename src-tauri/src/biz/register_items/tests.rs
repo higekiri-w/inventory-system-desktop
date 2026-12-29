@@ -793,6 +793,124 @@ fn test_old_tag_price_req402_waits_until_the_tag_is_replaced() {
 }
 
 #[test]
+fn test_old_tag_price_req402_cancelled_first_price_is_not_sent() {
+    // REQ-402 / SPEC-RITEM-D3: 0 円から付けて取り消した額は送らない。次に額を付ければ、「値札がまだ」で知らせる
+    let start = |price: i64, stock: i64| {
+        let mut w = World::empty();
+        w.add_as("p", "赤", price, Some("J1"), stock, "10", false);
+        w
+    };
+    // 商品の画面と同じ道（商品の変更）だけで、付けて取り消す
+    let mut w = start(0, 5);
+    for (price, state) in [(5000, ""), (0, "zero"), (500, "tag")] {
+        let request = ProductUpdateRequest {
+            selling_price: Some(price),
+            ..Default::default()
+        };
+        crate::biz::product_service::update_product(&mut w.conn, "p", &request).unwrap();
+        assert_eq!(w.state("p"), state, "{price} 円");
+    }
+    // 価格改定で付けて、商品の変更で戻す
+    let mut w = start(0, 5);
+    w.reprice("p", 5000);
+    w.reprice("p", 0);
+    w.calm(1);
+    assert_eq!((w.live().len(), w.state("p").as_str()), (0, "zero"));
+    // 次の額は、どう直しても今の売価で届き、「替えた」まで知らせる
+    for price in [500, 600, 5000, 0, 500] {
+        w.reprice("p", price);
+        w.rest();
+        let (sent, state) = if price > 0 {
+            (price, "tag")
+        } else {
+            (5000, "zero")
+        };
+        assert_eq!((w.at("v001"), w.state("p").as_str()), (Some(sent), state));
+    }
+    // 控えを取ってから「替えた」を押し、控えを戻せば、知らせも戻る
+    let old = w.backup();
+    w.replace("p");
+    assert_eq!(w.state("p"), "");
+    w.restore(&old);
+    w.rest();
+    assert_eq!((w.at("v001"), w.state("p").as_str()), (Some(500), "tag"));
+    // 取り消した直後の 0 円の控えでも、戻してから付け直せば知らせる
+    let mut zero = start(0, 5);
+    zero.reprice("p", 500);
+    zero.reprice("p", 0);
+    let old = zero.backup();
+    zero.reprice("p", 600);
+    zero.rest();
+    zero.replace("p");
+    zero.restore(&old);
+    zero.reprice("p", 600);
+    zero.rest();
+    assert_eq!((zero.at("v001"), zero.found().old_tags), (Some(600), 1));
+    // 「替えた」の取り消しでも戻る。送る額は変わらない
+    w.replace("p");
+    assert_eq!(w.state("p"), "");
+    w.undo("p");
+    w.rest();
+    assert_eq!((w.at("v001"), w.state("p").as_str()), (Some(500), "tag"));
+    // 替えた後は、500 円の札が在る
+    w.replace("p");
+    w.reprice("p", 600);
+    w.rest();
+    assert_eq!((w.at("v001"), w.tag("p")), (Some(500), Some(500)));
+
+    // 初めて付けた印は、消した額として返さない
+    let mut w = start(0, 5);
+    w.reprice("p", 500);
+    assert_eq!(tag_replaced(&mut w.conn, "p", 500).unwrap(), None);
+
+    // 在庫が 0 の間に付けても、取り消しても同じ。知らせは、数えた後に出る
+    let mut w = start(0, 0);
+    w.reprice("p", 5000);
+    w.count("p", 3);
+    w.reprice("p", 0);
+    w.calm(1);
+    assert_eq!((w.live().len(), w.state("p").as_str()), (0, "zero"));
+    let mut w = start(0, 0);
+    for price in [5000, 0, 600] {
+        w.reprice("p", price);
+    }
+    assert_eq!(w.state("p"), "");
+    w.count("p", 3);
+    assert_eq!(w.state("p"), "tag");
+
+    // 貼ってある札は、0 円を通っても忘れない
+    for prices in [&[0, 600][..], &[0, 100, 0, 600], &[520, 0, 600]] {
+        let mut w = start(100, 5);
+        w.calm(1);
+        for price in prices {
+            w.reprice("p", *price);
+        }
+        w.rest();
+        assert_eq!((w.tag("p"), w.at("v001")), (Some(100), Some(100)));
+    }
+    // 売り切れの後に入った品と、「替えた」を押した品には、500 円の札が付いている
+    for sold_out in [false, true] {
+        for prices in [&[500][..], &[5000, 0, 500]] {
+            let mut w = start(0, 5);
+            for price in prices {
+                w.reprice("p", *price);
+            }
+            if sold_out {
+                w.sell_out("p");
+                w.restock("p");
+            } else {
+                w.replace("p");
+            }
+            assert_eq!(w.state("p"), "");
+            w.reprice("p", 0);
+            w.reprice("p", 600);
+            w.rest();
+            assert_eq!((w.tag("p"), w.at("v001")), (Some(500), Some(500)));
+        }
+    }
+}
+
+#[test]
 fn test_old_tag_price_req402_refuses_an_outdated_price() {
     // REQ-402 / SPEC-RITEM-D3 / T5: 画面に出ていた売価が古ければ、「替えた」も取り消しも断る
     let mut w = World::sent();

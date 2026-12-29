@@ -26,8 +26,12 @@ const OVERLAP: i64 = MINUTE;
 const ASK: [&str; 4] = ["name", "price_yen", "tax_rate", "jan"];
 const FIELDS: [&str; 5] = ["name", "price_yen", "tax_rate", "jan", "sku"];
 
-/// 全部の表と、その時に店が答えていない候補
-type Backup = (Vec<(String, Vec<Vec<Cell>>)>, BTreeSet<(String, String)>);
+/// 全部の表と、その時に店が答えていない候補と、`marks`
+type Backup = (
+    Vec<(String, Vec<Vec<Cell>>)>,
+    BTreeSet<(String, String)>,
+    BTreeMap<String, i64>,
+);
 
 /// 商品ごとの、画面に出る訳
 pub type States = BTreeMap<String, BTreeSet<&'static str>>;
@@ -112,6 +116,8 @@ struct Row {
     name: String,
     price: i64,
     tag: Option<i64>,
+    /// 額の代わりの印
+    mark: Option<i64>,
     tax: String,
     jan: Option<String>,
     code: Option<String>,
@@ -124,6 +130,10 @@ impl Row {
     /// アプリが「今貼ってある」とみなす額
     fn believed(&self) -> i64 {
         self.tag.filter(|_| self.most > 0).unwrap_or(self.price)
+    }
+
+    fn tag_waits(&self) -> bool {
+        self.most > 0 && (self.tag.is_some() || self.mark == Some(TAG_UNSURE) && self.price > 0)
     }
 
     fn facts(&self) -> ItemValues {
@@ -208,11 +218,13 @@ pub struct World {
     last: HashMap<String, ItemValues>,
     /// 店の答えで、もう 1 つ作ってよい商品
     allow: BTreeSet<String>,
+    /// アプリが持つはずの印。初めて付けた間は貼ったとみなし、0 円へ戻した後は、札が分からない（`label` は None）
+    marks: BTreeMap<String, i64>,
     /// 受け入れた穴で、アプリの札の額が現物と違う商品
     stale: BTreeSet<String>,
     /// 在庫を 0 と打ち間違えている商品
     wrong: BTreeSet<String>,
-    /// 「替えた」を押した商品 → 前の現物の札、消した額、売価
+    /// 「替えた」を押した商品 → 前の現物の札、消した物（額か `TAG_UNSURE`）、売価
     pub pressed: BTreeMap<String, (Option<i64>, i64, i64)>,
     /// 送る物を選んだ時の、現物の札
     at_first: HashMap<String, Option<i64>>,
@@ -257,6 +269,7 @@ impl World {
             agreed: HashMap::new(),
             last: HashMap::new(),
             allow: BTreeSet::new(),
+            marks: BTreeMap::new(),
             stale: BTreeSet::new(),
             wrong: BTreeSet::new(),
             pressed: BTreeMap::new(),
@@ -316,10 +329,12 @@ impl World {
             )
             .unwrap();
         let rows = statement.query_map([], |row| {
+            let old: Option<i64> = row.get(3)?;
             let product = Row {
                 name: row.get(1)?,
                 price: row.get(2)?,
-                tag: row.get(3)?,
+                tag: old.filter(|old| *old > 0),
+                mark: old.filter(|old| *old <= 0),
                 tax: row.get(4)?,
                 jan: row.get(5)?,
                 code: row.get(6)?,
@@ -419,10 +434,8 @@ impl World {
             add(p, "zero");
         }
         let tags = self.rows().into_iter();
-        let tags: Vec<_> = tags
-            .filter(|(_, row)| row.tag.is_some() && row.most > 0)
-            .collect();
-        assert_eq!(found.old_tags, tags.len(), "値札を待つ商品の数");
+        let tags: Vec<_> = tags.filter(|(_, row)| row.tag_waits()).collect();
+        assert_eq!(found.old_tags, tags.len(), "「値札がまだ」の商品の数");
         for (p, _) in &tags {
             add(p, "tag");
         }
@@ -1020,10 +1033,12 @@ impl World {
         }
         let reg = &self.reg;
         self.edits.retain(|(i, _)| !reg[i].dead);
-        let (wrong, label) = (&self.wrong, &self.label);
+        let (wrong, label, marks) = (&self.wrong, &self.label, &self.marks);
         self.stale.retain(|p| {
             rows.get(p).is_some_and(|row| {
-                wrong.contains(p) || Some(row.believed()) != label.get(p).copied().flatten()
+                wrong.contains(p)
+                    || Some(row.believed()) != label.get(p).copied().flatten()
+                    || row.mark != marks.get(p).copied()
             })
         });
     }
@@ -1049,6 +1064,7 @@ impl World {
             name: name.to_string(),
             price,
             tag: None,
+            mark: None,
             tax: tax.to_string(),
             jan: jan.map(number),
             code: jan.is_none().then(|| instore(p)),
@@ -1124,16 +1140,31 @@ impl World {
         set_discontinued(&mut self.conn, p, !gone).unwrap();
     }
 
-    fn first_label(&mut self, p: &str) {
-        if self.stock[p] > 0 && self.label[p].is_none() {
-            // 0 円で札が無かった品に、初めて付ける
-            let price = Some(self.price(p)).filter(|price| *price > 0);
-            self.label.insert(p.to_string(), price);
+    fn first_label(&mut self, p: &str, old: i64) {
+        let price = self.price(p);
+        match self.marks.get(p) {
+            Some(&TAG_FIRST) if price == 0 => {
+                self.marks.insert(p.to_string(), TAG_UNSURE);
+                self.label.insert(p.to_string(), None);
+            }
+            Some(&TAG_FIRST) if price != old => {
+                self.marks.remove(p);
+            }
+            None if self.label[p].is_none() && price > 0 => {
+                // 0 円で札が無かった品に、初めて付ける
+                let label = (self.stock[p] > 0).then_some(price);
+                self.label.insert(p.to_string(), label);
+                if old == 0 {
+                    self.marks.insert(p.to_string(), TAG_FIRST);
+                }
+            }
+            _ => {}
         }
     }
 
     /// 商品の変更と価格改定を、代わる代わる使う
     pub fn reprice(&mut self, p: &str, price: i64) {
+        let old = self.price(p);
         self.while_wrong(p, price);
         self.day += 1;
         if self.day % 2 == 0 {
@@ -1154,7 +1185,7 @@ impl World {
             };
             revise_product_price(&mut self.conn, input).unwrap();
         }
-        self.first_label(p);
+        self.first_label(p, old);
     }
 
     fn while_wrong(&mut self, p: &str, price: i64) {
@@ -1176,6 +1207,7 @@ impl World {
             return false;
         };
         assert_eq!(shown, price, "古い画面の「替えた」が通った");
+        self.marks.remove(p);
         let Some(was) = was else {
             return true;
         };
@@ -1191,6 +1223,11 @@ impl World {
         let (label, was, price) = self.pressed.remove(p).unwrap();
         let still = self.price(p) == price && self.label[p].unwrap_or(0) == price;
         if undo_tag_replaced(&mut self.conn, p, was, price).is_ok() && self.stock[p] > 0 {
+            if was == TAG_UNSURE {
+                self.marks.insert(p.to_string(), was);
+                self.label.insert(p.to_string(), None);
+                return;
+            }
             if still && label.is_some() {
                 self.label.insert(p.to_string(), label);
             }
@@ -1259,13 +1296,19 @@ impl World {
         if self.stock[p] == 0 {
             let price = Some(row.price).filter(|price| *price > 0);
             self.label.insert(p.to_string(), price);
+            self.marks.remove(p);
         }
         *self.stock.get_mut(p).unwrap() += 5;
         self.moved(p, 5);
-        if wrong && row.most <= 0 && self.label[p].is_some() {
+        if wrong && row.most <= 0 && self.tagged(p) {
             // 0 と打ち間違えたまま仕入れを入れた（受け入れた穴）
             self.stale.insert(p.to_string());
         }
+    }
+
+    /// 札が在るか、在るかもしれない
+    fn tagged(&self, p: &str) -> bool {
+        self.label[p].is_some() || self.marks.contains_key(p)
     }
 
     /// 数を 0 と打ち間違えた、または廃棄を間違えて入れた
@@ -1296,7 +1339,7 @@ impl World {
     pub fn ghost_receipt(&mut self, p: &str) {
         let record = self.moved(p, 5);
         cancel_inventory_record(&mut self.conn, ReferenceType::ReceivingRecord, record).unwrap();
-        if self.wrong.contains(p) && self.label[p].is_some() {
+        if self.wrong.contains(p) && self.tagged(p) {
             self.stale.insert(p.to_string());
         }
     }
@@ -1332,7 +1375,7 @@ impl World {
         if new != price && self.wrong.contains(p) && self.label[p].is_some() {
             self.stale.insert(p.to_string());
         }
-        self.first_label(p);
+        self.first_label(p, price);
         for field in ASK {
             let grouped = shown.register.shared && ["name", "tax_rate"].contains(&field);
             if !grouped && get(&shown.app, field) != get(&shown.register, field) {
@@ -1383,7 +1426,11 @@ impl World {
     }
 
     pub fn backup(&self) -> Backup {
-        (all_tables(&self.conn), self.asked.clone())
+        (
+            all_tables(&self.conn),
+            self.asked.clone(),
+            self.marks.clone(),
+        )
     }
 
     fn pick_backup(&mut self) -> Backup {
@@ -1391,7 +1438,7 @@ impl World {
     }
 
     /// 控えを戻し、`forget_base` を呼ぶ。在庫は、棚の本当の数に合わせる
-    pub fn restore(&mut self, (old, asked): &Backup) {
+    pub fn restore(&mut self, (old, asked, marks): &Backup) {
         self.conn
             .execute_batch("PRAGMA foreign_keys = OFF; BEGIN;")
             .unwrap();
@@ -1416,6 +1463,7 @@ impl World {
         self.last.clear();
         self.agreed.clear();
         self.asked.clone_from(asked);
+        self.marks.clone_from(marks);
         self.pressed.clear();
         self.stale.clear();
         let items = self.items();
@@ -1439,11 +1487,14 @@ impl World {
             self.count(p, self.stock[p]);
         }
         for (p, row) in self.rows() {
-            if self.stock[&p] > 0 && self.label[&p].is_none() {
+            if self.marks.get(&p) == Some(&TAG_UNSURE) {
+                self.label.insert(p.clone(), None);
+            } else if self.stock[&p] > 0 && self.label[&p].is_none() {
                 let price = Some(row.believed()).filter(|price| *price > 0);
                 self.label.insert(p.clone(), price);
             }
-            if self.label[&p].is_some() && self.label[&p] != Some(row.believed()) {
+            let other = self.label[&p].is_some_and(|label| label != row.believed());
+            if other || row.mark != self.marks.get(&p).copied() {
                 self.stale.insert(p);
             }
         }
@@ -1469,6 +1520,13 @@ impl World {
             }
             let state = states.get(&p).cloned().unwrap_or_default();
             let shown = |any: &[&str]| any.iter().any(|what| state.contains(what));
+            if self.stock[&p] > 0 && !self.stale.contains(&p) {
+                let unsure = self.marks.get(&p) == Some(&TAG_UNSURE) && row.price > 0;
+                let waits = self.label[&p].map_or(unsure, |label| label != row.price);
+                assert_eq!(shown(&["tag"]), waits, "「値札がまだ」が札と合わない: {p}");
+                let price = self.label[&p].unwrap_or(row.price);
+                assert_eq!(row.believed(), price, "送る額が札と合わない: {p}");
+            }
             let made = self
                 .reg
                 .iter()
@@ -1891,6 +1949,7 @@ impl World {
         let before = self.lost.remove(p).unwrap();
         let mut row = Row {
             tag: None,
+            mark: None,
             ..before.clone()
         };
         if self.rng.gen_bool(0.3) {
@@ -1900,9 +1959,10 @@ impl World {
             row.meter = !row.meter;
         }
         self.insert(p, &row);
+        self.marks.remove(p);
         if self.label[p].is_some() && self.label[p] != Some(row.price) {
             self.stale.insert(p.to_string());
         }
-        self.first_label(p);
+        self.first_label(p, row.price);
     }
 }

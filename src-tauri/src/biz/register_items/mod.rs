@@ -7,7 +7,7 @@ mod judge;
 #[cfg(test)]
 mod tests;
 
-use crate::biz::product_service::{update_product_in, ProductUpdateRequest};
+use crate::biz::product_service::{update_product_in, ProductUpdateRequest, TAG_FIRST, TAG_UNSURE};
 use crate::biz::register_sales::{settle_open, ItemLinks};
 use crate::biz::BizError;
 use crate::db::product_repo::{
@@ -57,9 +57,17 @@ fn commit(tx: Transaction<'_>) -> Result<(), BizError> {
 
 // ---- 店の商品の側の値
 
-/// まだ貼ってある、前の売価の値札の額。在庫が無ければ、替える値札も無い（D3）
+/// まだ貼ってある、前の売価の値札の額。負の印は額でない。在庫が無ければ、替える値札も無い（D3）
 fn old_tag(product: &RegisterProduct) -> Option<i64> {
-    product.old_tag_price.filter(|_| product.most_stock > 0)
+    product
+        .old_tag_price
+        .filter(|old| *old > 0 && product.most_stock > 0)
+}
+
+/// 「値札がまだ」。棚の札が分からない時も、今の売価の札はまだ貼っていない（D3）
+fn tag_waits(product: &RegisterProduct) -> bool {
+    let unsure = product.old_tag_price == Some(TAG_UNSURE) && product.selling_price > 0;
+    old_tag(product).is_some() || (unsure && product.most_stock > 0)
 }
 
 /// レジにあるべき値（37「型」）
@@ -835,7 +843,7 @@ pub(crate) struct Differences {
     pub unsent: usize,
     /// 返事を待つ商品の数
     pub waiting: usize,
-    /// 値札を待つ商品の数
+    /// 「値札がまだ」の商品の数
     pub old_tags: usize,
 }
 
@@ -873,7 +881,7 @@ pub(crate) fn differences(conn: &mut DbConnection) -> Result<Differences, BizErr
         let free = attempt.is_none() || stopped == Some(Stopped::Refused) && edited;
         found.unsent += usize::from(free && body.is_some());
         found.waiting += usize::from(attempt.is_some() && stopped.is_none());
-        found.old_tags += usize::from(old_tag(product).is_some());
+        found.old_tags += usize::from(tag_waits(product));
         let zero = match view.current.get(code.as_str()) {
             Some((_, item)) => {
                 let verdict = judge(&app, &item.seen, &item.base);
@@ -1124,7 +1132,8 @@ fn set_old_tag(
     Ok(())
 }
 
-/// 値札を今の売価の物に替えた。返すのは、消した前の額（取り消すときに渡す）
+/// 値札を今の売価の物に替えた。返すのは、消した前の額か `TAG_UNSURE` で、取り消すときに渡す。
+/// 額とは限らないので、画面に額として出さない
 pub(crate) fn tag_replaced(
     conn: &mut DbConnection,
     product_code: &str,
@@ -1139,7 +1148,7 @@ pub(crate) fn tag_replaced(
         set_old_tag(&tx, product_code, None)?;
     }
     commit(tx)?;
-    Ok(product.old_tag_price)
+    Ok(product.old_tag_price.filter(|old| *old != TAG_FIRST))
 }
 
 /// 「替えた」を取り消す。`selling_price` は、消したときの売価
@@ -1151,8 +1160,8 @@ pub(crate) fn undo_tag_replaced(
 ) -> Result<(), BizError> {
     let tx = begin(conn)?;
     let product = find_product(&tx, product_code)?;
-    // 売価と同じ額と 0 円以下は、`tag_replaced` が返さない額
-    let real = old_tag_price > 0 && old_tag_price != selling_price;
+    // 売価と同じ額と、`TAG_UNSURE` のほかの 0 以下は、`tag_replaced` が返さない
+    let real = old_tag_price == TAG_UNSURE || old_tag_price > 0 && old_tag_price != selling_price;
     if product.selling_price != selling_price || product.old_tag_price.is_some() || !real {
         return Err(refused("売価が変わったので、取り消せません"));
     }

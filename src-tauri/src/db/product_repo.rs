@@ -189,7 +189,7 @@ pub struct ProductUpdates {
     /// 値を検査しない（個数の単位どうしの判定は BIZ、BIZ-01-D8）
     pub stock_unit: Option<ProductStockUnit>,
     pub is_discontinued: Option<bool>,
-    /// まだ貼ってある、前の売価の値札の額。決め方は BIZ（37 の D3）
+    /// 値の意味と決め方は BIZ（37 の D3）
     pub old_tag_price: Option<Option<i64>>,
 }
 
