@@ -190,7 +190,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 ## Acceptance Criteria
 
 - AC1: `npm test` が exit 0。下絵との比べは、操作のたびに違い 0 で、許す違いを増やさない。
-- AC2: Test Plan の誤り M1〜M105 を 1 つずつ入れると、M1〜M34・M39〜M75・M94・M96・M97・M99〜M105 は `hist.test.ts`、M98 は `receive.test.ts`、M35〜M38 は `cargo test`、M76〜M84・M93・M95 は `edit.test.ts`、M85〜M92 は `port.test.ts`（`widths.mjs`）の、確かめの文（`AssertionError`、Rust は panic の文）が落ちる。強制終了は「落ちた」に数えない。
+- AC2: Test Plan の誤り M1〜M106 を 1 つずつ入れると、M1〜M34・M39〜M75・M94・M96・M97・M99〜M106 は `hist.test.ts`、M98 は `receive.test.ts`、M35〜M38 は `cargo test`、M76〜M84・M93・M95 は `edit.test.ts`、M85〜M92 は `port.test.ts`（`widths.mjs`）の、確かめの文（`AssertionError`、Rust は panic の文）が落ちる。強制終了は「落ちた」に数えない。
 - AC3: `cargo test`・`cargo run --bin generate_traceability -- --check`・`bash scripts/check-command-drift.sh`・`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build`・`bash scripts/doc-consistency-check.sh` が exit 0。
 - AC4: `git diff --name-only origin/main...HEAD -- src-tauri/src/db/migration.rs package.json package-lock.json` が何も出さない。
 - AC5: `rg -n 'HISTORY_KEYWORD_MAX_LEN|filter\.words' src-tauri/src` が何も出さない。
@@ -288,7 +288,7 @@ T1 は `src/ui/check/hist.test.ts`（足す）。店の版の入口を happy-dom
 | UI-HIST-D3・D6 | 入れ直せる唯一の欄が消える。取り消すたびに、一覧の送った所が上へ戻る | integration | T1 の 16「書けた後は、一覧を残したまま読み直す」（取り消した後と、入れ直した後。読み終える前に、描いてある行をどれも 120 ミリ秒後に押す。行の部品が替わっていないことも見る。条件を変えて待つ間の行は選べる） | M97 書いてから読み終えるまでの、行の押しを受ける。M105 書けた後に、一覧を空にする |
 | UI-HIST-D7、UI-WRITE-D8・D11 の 5 | 取り消せたのに、断られたと言う。動いていない前の在庫が残る | integration | T1 の 17「最近の動きから取り消した返事を失っても、書けていれば送り直さない」（廃棄の後に数えた商品で、廃棄と数のそれぞれ。在庫は同じまま。確かめも失って「もう一度保存」「保存しない」） | M99 廃棄の記録を読まない。M100 数の記録を読まない |
 | UI-HIST-D7 | 前の日の記録を、履歴を通らずに取り消す | integration | T1 の 18「日が替わってから「もう一度保存」を押しても、前の日の記録を取り消さない」（廃棄と数。失敗した時と、書けたか分からない時） | M101 初めに押した時だけ、日付を比べる |
-| SPEC-STK-CNT-D5、UI-HIST-D7 | 昨日の数を、今日の数として書く。昨日の出入りを「今日」と見せて決めさせる | integration | T1 の 19「日をまたいだ打ちかけの数は、今日の数にしない」（日が替わってから決める、失敗した次の日に「もう一度保存」、離れて戻ってから決める。断られた後は、出入りを読み終えても、打ち直すまで決められない。替わった後に初めて打った数は、読み直した後に決められる） | M102 決めた日の日付で送る。M103 断られた後も、前の日の数のまま決められる。M104 日が替わった後に打っても、出入りを読み直さない |
+| SPEC-STK-CNT-D5、UI-HIST-D7 | 昨日の数を、今日の数として書く。昨日の出入りを「今日」と見せて決めさせる。書けていた昨日の数を、正しい数へ直せない | integration | T1 の 19「日をまたいだ打ちかけの数は、今日の数にしない」（日が替わってから決める、離れて戻ってから決める、次の日に「もう一度保存」〈失敗した・書けずに返事を失った・書けたのに返事を失った〉。書けていた時は、元の数へ打ち直して直せる。書けた後の「最近の動き」は、今日の行。断られた後は、出入りを読み終えても、打ち直すまで決められない。替わった後に初めて打った数は、読み直した後に決められる） | M102 決めた日の日付で送る。M103 断られた後も、前の日の数のまま決められる。M104 日が替わった後に打っても、出入りを読み直さない。M106 日が替わって断られた後に、商品を読み直さない |
 | UI-RCV-D3 | 別の仕入れに、商品を足し忘れたように見える | integration | T7（`receive.test.ts` の「足せなかった番号は残る。仕入れを離れると消える」に、済みの別の仕入れを開く操作を足す） | M98 番号だけで開いた仕入れに、前の仕入れの足せなかった番号を残す |
 | UI-HIST-D5 | 仕入れから戻ると、別の記録を見ている | integration | T1 の 8「戻った時に、選んだ記録が無ければ、そう言う」（仕入れの画面で取り消した、200 件から押し出された。行に焦点を置いてから読み直す） | M27 初めの記録を選ぶ。M28 焦点が body に落ちる。M46 「取り消した」と言う |
 | UI-HIST-D7 | 前の商品の動きを出す。押し間違える所に出る | integration | T1 の 9「最近の動きは、選んでいる商品の新しい 2 件」（矢印で素早く移る、取り消した後、読めない、動きが無い。ボタンの並びが「廃番」、「在庫の履歴を見る」、行の「取り消す」の順。読んでいる間に廃棄を書き、前の返事を先に返す） | M10 書く前に読み始めた返事を出す。M29 遅れた返事を描く。M30 直した後に読み直さない。M31 ボタンより上に出す |
