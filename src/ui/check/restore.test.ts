@@ -1146,9 +1146,10 @@ it("UI-RST-D6・UI-WRITE-D3・REQ-901: 書けなければ、前の時刻のま�
   await set("12時");
   await reply("no", err("internal"));
   expect([$("lost").hidden, time(), text($("uwill"))]).toEqual([false, "16時", ""]);
+  expect(text($("lost"))).toContain("毎日とる時刻を保存できませんでした。");
   await click($("lostdo"));
   expect([took(), sent.at(-1)?.args]).toEqual([["update_setting", "update_setting"], same]);
-  await reply("no", new Error("届かない"));
+  await reply("no", err("internal"));
   expect([$("lost").hidden, time()]).toEqual([false, "16時"]);
   await click($("lostgo"));
   expect([$("lost").hidden, time(), text($("uwill")), onTitle()]).toEqual([true, "16時", "", true]);
@@ -1165,15 +1166,59 @@ const waiting = async () => {
   await restored();
   await press("#upane", "閉じる");
 };
-it("UI-RST-D6・REQ-901: 一覧を読み直す間に断られても、焦点は題へ移り、読み直しは続く", async () => {
+it("UI-RST-D6・UI-WRITE-D11・REQ-901: 返事を失ったら今の時刻を読み、書けていれば書けたと言い、いなければ送り直す", async () => {
+  await waiting();
+  await set("12時");
+  world.time = "12:00";
+  await reply("no", new Error("届かない"));
+  expect(took()).toEqual(["update_setting"]);
+  expect([$("lost").hidden, time(), text($("uwill"))]).toEqual([
+    true,
+    "12時",
+    "毎日12時にとります。",
+  ]);
+  await set("15時");
+  await reply("no", new Error("届かない"));
+  expect(took()).toEqual(["update_setting", "update_setting"]);
+  // 送り直した返事を待つ間も、欄は先に替わらない
+  world.time = "15:00";
+  await wait();
+  expect(time()).toBe("12時");
+  world.time = "12:00";
+  await reply("no", new Error("届かない"));
+  expect([$("lost").hidden, time()]).toEqual([false, "12時"]);
+  // 「保存しない」の後は、読めるまで待つ。欄は、読んだ時刻になり、送り直さない
+  world.made = false;
+  await click($("lostgo"));
+  expect(text($("lost"))).toContain("毎日とる時刻を読めませんでした。");
+  made();
+  world.time = "16:00";
+  await click($("lostdo"));
+  expect([$("lost").hidden, time(), text($("uwill")), onTitle()]).toEqual([true, "16時", "", true]);
+  expect(took()).toEqual([]);
+  // 止めていた、印を見る読取りが続く
+  await wait();
+  expect(rows()).toEqual(["12月22日 16時06分 このパソコン"]);
+  // 書けていたと分かれば、「保存しない」を押した後でも、書けたと言う
+  await set("12時");
+  await reply("no", err("internal"));
+  world.time = "12:00";
+  await click($("lostgo"));
+  expect([time(), text($("uwill"))]).toEqual(["12時", "毎日12時にとります。"]);
+  expect(took()).toEqual(["update_setting"]);
+});
+
+it("UI-RST-D6・REQ-901: 返事を待つ間は、欄の時刻が先に替わらない。断られたら、印を見る続きに戻る", async () => {
   await waiting();
   await set("12時");
   made();
-  const late = await hold("list_medium_backups");
+  world.time = "12:00";
   await wait();
+  expect([time(), world.asked]).toEqual(["16時", []]);
+  world.time = "16:00";
   await reply("no", err("validation"));
-  expect([took(), time(), onTitle()]).toEqual([["update_setting"], null, true]);
-  await late.ok();
+  expect([took(), time(), onTitle()]).toEqual([["update_setting"], "16時", true]);
+  await wait();
   expect([time(), rows()]).toEqual(["16時", ["12月22日 16時06分 このパソコン"]]);
   expect(text($("uwill"))).toBe("裏側の文");
 });
@@ -1227,20 +1272,18 @@ it("UI-RST-D6・UI-RST-D1・REQ-901: 読めるまで時刻を出さない。遅�
   expect(took()).toHaveLength(3);
 });
 
-it.each(["印を見ている間", "一覧を読み直す間", "1 本が出来る前"])(
+it.each(["印を見ている間", "1 本が出来る前"])(
   "UI-RST-D6・REQ-901: 戻した後の 1 本が出来て、（%s）に時刻を書けても、一覧と新しい時刻が出る",
   async (during) => {
     await waiting();
-    await set("12時");
     const after = during === "1 本が出来る前";
     let late: Awaited<ReturnType<typeof hold>> | undefined;
     if (!after) {
-      late = await hold(
-        during === "印を見ている間" ? "get_backup_screen_state" : "list_medium_backups",
-      );
+      late = await hold("get_backup_screen_state");
       made();
       await wait();
     }
+    await set("12時");
     world.slow = {};
     world.time = "12:00";
     await reply("ok", null);

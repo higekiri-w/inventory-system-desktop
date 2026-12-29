@@ -16,6 +16,7 @@ const ZIP = "ファスナー";
   row("blist", HOUSE);
   row("rows", ZIP);
   press("pane", "売価を変える");
+  assert.ok(!$("pane").querySelector(".ask label"), "「円」を押すと、売価の欄に入る");
   put($("pane").querySelector("[data-price]"), "");
   press("pane", "原価が違う");
   put($("pane").querySelector("[data-cost]"), 100);
@@ -1175,6 +1176,27 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal($("goods").hidden, false, "続けて押しただけで、在庫の履歴へ移った");
 }
 {
+  // 仕入れの右の面でも、開いた直後の押しは −＋ に届かない
+  const { w, d, $, click, nav, row, press } = await open();
+  nav("仕入れ");
+  row("blist", HOUSE);
+  row("rows", ZIP);
+  const qty = () => $("pane").querySelector("[data-slip]").value;
+  const plus = () => click($("pane").querySelector('[data-step="1"]'));
+  let was;
+  d.addEventListener("twice", () => {
+    // この中の操作は、record.mjs の時計が進まない
+    press("pane", "伝票");
+    was = qty();
+    plus();
+    assert.equal(qty(), was, "続けて押した 2 回目が、伝票の数の ＋ に届いた");
+  });
+  d.dispatchEvent(new w.Event("twice"));
+  click($("pane").querySelector("h2")); // 時計を進めるだけ
+  plus();
+  assert.equal(qty(), String(Number(was) + 1));
+}
+{
   // メーカー名と品番は、商品の一覧と右の面と絞り込みに、打った字のまま出る
   const { w, $, click, nav, put, press, row } = await open();
   nav("商品を登録");
@@ -1311,7 +1333,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   });
   assert.deepEqual([pane.querySelector("h2").textContent, box()?.value], [other, "800"]);
   act("stop");
-  // ほかの商品を取り消しても、同じ数を打ち直した欄は作り直さない。打っていない「ばらす数」は、選んで返す
+  // ほかの商品を取り消しても、同じ数を打ち直した欄は作り直さない。どの数も、選んで返す
   const choose = (name) => click($("list").querySelector(`[data-name="${name}"] td`));
   for (const [a, stop, typed] of [
     ["count", "stop", true],
@@ -1333,7 +1355,7 @@ function typeNew({ $, click, nav, row, put, w }) {
     click(un);
     assert.deepEqual(
       [pane.querySelector("input") === e, e.selectionStart, e.selectionEnd],
-      [true, typed ? 1 : 0, 1],
+      [true, 0, 1],
       a,
     );
     act(stop);

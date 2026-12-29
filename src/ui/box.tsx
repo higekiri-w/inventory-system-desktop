@@ -9,20 +9,41 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { PRICES, type Win } from "./confirm";
+import { confirm, kept, PRICES, type Win } from "./confirm";
 import {
+  BAD_DAY,
+  MAX_QTY,
   addLine as keepLine,
   adds,
+  askBoxes,
+  askDraft,
+  askRecord,
+  blockOf,
+  cancelJob,
+  commitJob,
+  committed,
+  copyOf,
+  costOf,
   costWas,
   countOf,
+  dateOf,
+  dayOk,
+  deleteJob,
   deliveries,
   dropLine,
   incoming,
+  keepJob,
   ln,
   moves,
+  newDelivery,
+  now,
+  oldest,
   over,
   pending,
+  plus,
   priceOf,
+  questionsJob,
+  readCost,
   receive,
   removeDelivery,
   restoreDelivery,
@@ -30,13 +51,17 @@ import {
   saveLine,
   saveTag,
   short,
+  stockJob,
   tagLeft,
+  unreceive,
   yearOf,
+  type Incoming,
 } from "./data/box";
 import { all as items, saveItem } from "./data/goods";
 import { priceStop } from "./data/price";
 import { DIRECT, brands, houses } from "./data/regist";
-import type { Delivery, Item, Line } from "./data/types";
+import { post, send } from "./data/send";
+import type { Delivery, Item, Line, Qty } from "./data/types";
 import {
   Ask,
   Btn,
@@ -58,24 +83,34 @@ import {
 } from "./parts";
 import { kadd } from "./screens/bulk";
 import { summary } from "./screens/home";
-import { Add, enter, goTo } from "./screens/shell";
-import { total } from "./screens/take";
+import { same } from "./screens/goods";
+import { Add, crumbs, enter, goTo, leave } from "./screens/shell";
+import { amt, total } from "./screens/take";
 import {
   $,
   NAV,
   R2,
   amount,
   both,
+  dayName,
   digits,
   dlgopen,
   focusIn,
   have,
+  into,
+  neg,
+  noOf,
+  pickAll,
   plain,
+  seek,
   sign,
+  soon,
+  stock,
+  touched,
   yen,
   yenOr,
 } from "./shared";
-import { S } from "./state";
+import { S, on } from "./state";
 
 /** 選んでいる仕入れを、一覧の初めに戻す。復元の後など、別の画面が開いている仕入れを替えたときにも使う */
 const resetBox = () => {
@@ -95,18 +130,37 @@ let edit = ""; // 右で打っている欄（伝票の数か原価、登録し�
 let hitsFor: string | null = null; // 探している言葉
 /** 右の欄のエラー。打ち直して消えた後は、描き直すまで空の text で残る */
 let bad: { box: string; text: string } | null = null;
-let tooMany: number | null = null; // 数が大きすぎる行
+let tooMany: number | null = null; // もう 1 つ足すと、数が大きすぎる行
+let dirty = false; // 数の欄に打って、まだ積んでいない
+let missed: string[] = []; // 足せなかった番号
+let dayBad = false; // 届いた日の欄が、選べない日
+let why = ""; // 右の面の題の下に出す、断られた訳と、在庫がマイナスの知らせ。次に描くまで
+let read = false; // 仕入れの一覧を読んだ
+let first = "bnewbox"; // 一覧を開いたときに、焦点を置く所
+/** 右の面の押しか返事で、右の面の中身が替わった時（UI-WRITE-D1） */
+let turned = 0;
 
 const rowsView = view();
 let drawn: Line[] = []; // 出している行。ほかの画面で足した行は、作り直すまで出さない
 const paneView = view();
 const lineView = view();
 const footView = view();
+const dayView = view(); // 届いた日の欄。別の仕入れを開いた時と、書いてある日に戻す時だけ作り直す
 const listView = view();
 const dlgView = view();
 
+/** 打った数の単位。数え方が替わった行は、選び直すまで前のまま */
+const unitOf = (l: Line) => l.unit ?? l.i.unit;
+/** 数の欄の、受けない字。一部だけ入れられない間は、0 も受けない */
+const wrong = (l: Line) => {
+  if (l.typed === undefined) return l.arrived === 0 && !on("boxRest") ? "数を確かめる" : "";
+  const big = amount(l.typed, unitOf(l), MAX_QTY).n !== null;
+  return big ? "数が大きすぎる" : "数を確かめる";
+};
 /** その商品で、まだ人が決めるか待つかしていることを短い言葉で返す */
 export function open(l: Line): string[] {
+  if (l.pick) return ["商品を選び直す"];
+  if (wrong(l)) return [wrong(l)];
   if (l.arrived === null) return ["数がまだ"];
   const list: string[] = [];
   const s = `${short(l)}${l.i.unit}`;
@@ -123,14 +177,23 @@ export function open(l: Line): string[] {
   return list;
 }
 /** 入荷前と入荷後。数がまだの商品は入荷後が空き、入れ終えた商品は入れたときの前後を残す */
-const inOut = (l: Line): [number, number | null] =>
+const inOut = (l: Line): [Qty, Qty | null] =>
   pending(l)
-    ? [have(l.i), R2(have(l.i) + adds(dv(), l))]
-    : (l.log ?? [have(l.i), l.arrived === null ? null : have(l.i)]);
+    ? [plus(l.i, 0), plus(l.i, adds(dv(), l))]
+    : (l.log ?? [plus(l.i, 0), l.arrived === null ? null : plus(l.i, 0)]);
 export const waits = (d: Delivery) =>
   d.lines.flatMap((l) => open(l).map((t): [Line, string] => [l, t]));
-export const ended = (d: Delivery) => d.lines.length > 0 && !moves(d).length && !waits(d).length;
-const points = (d: Delivery): string => both(d.lines.map((l) => [l.arrived ?? 0, l.i.unit]));
+export const ended = (d: Delivery) =>
+  !!d.rec || (d.lines.length > 0 && !moves(d).length && !waits(d).length);
+const points = ({ rec, lines }: Delivery): string =>
+  both(
+    rec
+      ? [
+          [rec.pieces, ""],
+          [rec.metres, "m"],
+        ]
+      : lines.map((l) => [l.arrived ?? 0, l.i.unit]),
+  );
 export const dnow = (d: Delivery) =>
   !d.lines.length
     ? "まだ商品がありません。"
@@ -141,48 +204,61 @@ export const dnow = (d: Delivery) =>
         : `残りは${waits(d).length}つです。`;
 // 足す商品の候補。押したときも同じ一覧から、押した所の商品を選ぶ。名前と番号は、2 つの商品で同じことがある
 const bmatch = (t: string) => {
-  const words: string[] = plain(t).split(/\s+/).filter(Boolean);
-  return items().filter(
-    (i) => !i.gone && words.every((x) => plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x)),
-  );
+  const has = seek(t);
+  return items().filter((i) => !i.gone && has(`${i.name} ${i.code ?? ""}`, i.no));
 };
 const gmatch = (t: string) =>
-  items().find((i) => i.gone && (i.no === digits(t) || plain(i.name).includes(plain(t))));
+  items().find((i) => i.gone && (i.no === noOf(t) || plain(i.name).includes(plain(t))));
+/** 番号の全部が合う商品。登録しかけの商品も、この仕入れの分は見る。番号でなければ undefined（UI-RCV-D3） */
+const exact = (t: string) =>
+  same(t, [
+    ...items(),
+    ...dv()
+      .lines.map((l) => l.i)
+      .filter((i) => i.draft),
+  ]);
+/** 打った字に合う、足せる商品と、廃番の商品 */
+const hits = (t: string) => {
+  const v = exact(noOf(t));
+  const f = v?.filter((i) => !i.gone) ?? bmatch(t);
+  return { f, gone: f.length ? undefined : v ? v.at(0) : gmatch(t) };
+};
+/** 選び直す行の候補。読んだ番号に合う商品か、数え方が替わった商品そのもの */
+const again = (l: Line) =>
+  l.auto?.length ? [...new Set(l.auto.flatMap((n) => hits(n).f))] : l.i.gone ? [] : [l.i];
 
 // ---- 右の欄
 function Entry({
   box,
-  label,
   unit,
   children,
 }: {
   box: string;
-  label?: boolean;
   unit?: string;
   children: (cls: string | undefined) => ReactNode;
 }) {
   const ng = bad?.box === box ? bad.text : undefined;
   const field = children(ng && "bad");
-  const err = ng && <Err>{ng}</Err>;
-  return label ? (
-    <>
-      <label>
-        {field}
-        {unit}
-      </label>
-      {err}
-    </>
-  ) : (
+  return (
     <div>
-      <Stepper>{field}</Stepper>
-      {err}
+      {unit ? (
+        // label で囲まない（goods.tsx の JobAsk と同じ）
+        <span>
+          {field}
+          {unit}
+        </span>
+      ) : (
+        <Stepper>{field}</Stepper>
+      )}
+      {ng && <Err>{ng}</Err>}
     </div>
   );
 }
 const PriceBox = ({ l }: { l: Line }) => (
-  <Entry box="price" label unit=" 円">
+  <Entry box="price" unit=" 円">
     {(c) => (
       <input
+        {...pickAll}
         data-price=""
         className={c}
         inputMode="numeric"
@@ -204,6 +280,7 @@ function Asks({ l }: { l: Line }) {
         <Entry box="slip">
           {(c) => (
             <input
+              {...pickAll}
               data-slip=""
               data-u={u}
               className={c}
@@ -223,15 +300,16 @@ function Asks({ l }: { l: Line }) {
     );
   if (edit === "cost")
     return (
-      <Ask title="伝票の原価">
-        <Entry box="cost" label unit=" 円">
+      <Ask title="原価（税抜）">
+        <Entry box="cost" unit=" 円">
           {(c) => (
             <input
+              {...pickAll}
               data-cost=""
               className={c}
-              inputMode="numeric"
-              defaultValue={i.cost}
-              aria-label="伝票の原価"
+              inputMode="decimal"
+              defaultValue={costOf(l)}
+              aria-label="原価（税抜）"
             />
           )}
         </Entry>
@@ -251,6 +329,27 @@ function Asks({ l }: { l: Line }) {
           決める
         </Btn>
       </Ask>
+    );
+  if (l.pick && !dv().old)
+    return (
+      <>
+        <Ask title="商品を選び直す">
+          {again(l).map((x, k) => (
+            <button type="button" className="pick2" data-act="repick" data-k={k} key={k}>
+              {x.name}
+              <small>
+                {x.supplier}、店の在庫 {stock(x)}
+                {x.unit}
+              </small>
+            </button>
+          ))}
+        </Ask>
+        <p className="bare lnk">
+          <Btn act="drop" cls="undo drop">
+            この商品を消す
+          </Btn>
+        </p>
+      </>
     );
   return (
     <>
@@ -336,9 +435,11 @@ function Asks({ l }: { l: Line }) {
         ))}
       {!dv().old && (
         <p className="bare lnk">
-          <Btn act="slipedit" cls="undo">
-            {l.slip === null ? "伝票と数が違う" : "伝票の数を直す"}
-          </Btn>
+          {on("boxRest") && (
+            <Btn act="slipedit" cls="undo">
+              {l.slip === null ? "伝票と数が違う" : "伝票の数を直す"}
+            </Btn>
+          )}
           <Btn act="costedit" cls="undo">
             原価が違う
           </Btn>
@@ -361,8 +462,7 @@ function PaneBody() {
   const live = dv().lines.at(cur()); // 「入荷後」だけは、確認の窓で答えると変わる
   if (hitsFor !== null) {
     const q = hitsFor;
-    const f = bmatch(q);
-    const g = !f.length && gmatch(q);
+    const { f, gone: g } = hits(q);
     if (g)
       return (
         <>
@@ -371,14 +471,16 @@ function PaneBody() {
             rows={[
               ["商品", `${g.name}（廃番）`],
               ["売価", `${g.price}円`],
-              ["店の在庫", `${have(g)}${g.unit}`],
+              ["店の在庫", `${stock(g)}${g.unit}`],
             ]}
           />
-          <div className="ask">
-            <Btn act="ungone" cls="main">
-              廃番をやめて足す
-            </Btn>
-          </div>
+          {on("boxRest") && (
+            <div className="ask">
+              <Btn act="ungone" cls="main">
+                廃番をやめて足す
+              </Btn>
+            </div>
+          )}
         </>
       );
     if (!f.length)
@@ -388,28 +490,31 @@ function PaneBody() {
           <p className="quiet" style={{ marginTop: 8 }}>
             {q.replace(/[<&]/g, "")}
           </p>
-          <div className="ask">
-            <Btn act="toreg" cls="main">
-              ＋ 新しい商品
-            </Btn>
-          </div>
+          {on("regist") && (
+            <div className="ask">
+              <Btn act="toreg" cls="main">
+                ＋ 新しい商品
+              </Btn>
+            </div>
+          )}
         </>
       );
+    const list = exact(noOf(q)) ? f : f.slice(0, 8); // 番号の全部が合う商品は、ほかに選ぶ所が無いので全部出す
     return (
       <>
         <H2>届いた商品を選ぶ</H2>
-        {f.slice(0, 8).map((i, k) => (
+        {list.map((i, k) => (
           <button type="button" className="pick2" data-act="addhit" data-k={k} key={k}>
             {i.name}
             <small>
-              {i.supplier}、店の在庫 {have(i)}
+              {i.supplier}、店の在庫 {stock(i)}
               {i.unit}
             </small>
           </button>
         ))}
-        {f.length > 8 && (
+        {f.length > list.length && (
           <p className="quiet" style={{ marginTop: 10 }}>
-            ほか{f.length - 8}商品
+            ほか{f.length - list.length}商品
           </p>
         )}
       </>
@@ -420,22 +525,21 @@ function PaneBody() {
     return (
       <>
         <H2>在庫に入れました</H2>
+        <Why />
         <p className="label">{last}</p>
         <div className="ask bare">
           <Btn act="unrecv" cls="undo drop">
             この仕入れを取り消す
           </Btn>
         </div>
-        <Table
-          heads={["店の在庫", "入荷前", "入荷後"]}
-          rows={done.map((r) => [r.name, r.a, r.b])}
-        />
+        <Table heads={["店の在庫", "入荷前", "入荷後"]} rows={done} />
       </>
     );
   if (!l || !live)
     return (
       <>
         <H2>{dv().house}</H2>
+        <Why />
         <p className="quiet" style={{ marginTop: 8 }}>
           届いた商品のバーコードを読むと、左に並びます。
         </p>
@@ -445,6 +549,7 @@ function PaneBody() {
   return (
     <>
       <H2>{l.i.name}</H2>
+      <Why />
       <p className="label">店の在庫</p>
       <p className="big">
         {b === null ? (
@@ -455,15 +560,20 @@ function PaneBody() {
       </p>
       <Slim
         rows={[
-          ["届いた数", l.arrived === null ? "—" : `${l.arrived}${l.i.unit}`],
+          ["届いた数", l.arrived === null ? "—" : `${l.arrived}${unitOf(l)}`],
           ...(l.slip === null ? [] : [["伝票の数", `${l.slip}${l.i.unit}`] as [string, string]]),
           ["売価", l.i.price === null ? "—" : `${l.i.price}円`],
-          ["原価", `${l.i.cost}円`],
+          ["原価（税抜）", `${costOf(l)}円`],
         ]}
       />
       <Asks l={l} />
     </>
   );
+}
+/** 題の下に出す文。patch で、欄を作り直さずに出す */
+function Why() {
+  paneView.useKey();
+  return why && <Err>{why}</Err>;
 }
 function Pane() {
   const n = paneView.useKey();
@@ -491,7 +601,7 @@ const paneBox = (k: string) => {
 function ng(box: string, text: string) {
   bad = { box, text };
   paneView.patch();
-  paneBox(box).focus();
+  into(paneBox(box));
 }
 function paneInput(e: ReactInputEvent) {
   if (bad?.text) {
@@ -519,11 +629,77 @@ function paneKey(e: KeyboardEvent) {
   e.preventDefault();
   focusIn("pane", "[data-act=slipok], [data-act=costok], [data-act=priceok], [data-act=tag]");
 }
+/** 原価の欄を閉じる。「やめる」のほかは、全部ここを通り、打った原価に決める。読めなければ、その欄へ戻して false（UI-RCV-D2） */
+function shutCost() {
+  if (edit !== "cost") return true;
+  const box = paneBox("cost");
+  const { n, why: no } = readCost(box.value);
+  if (no || n === null) {
+    ng("cost", no || "数を打つ");
+    return false;
+  }
+  edit = "";
+  const l = dv().lines[cur()];
+  const i = l.i;
+  if (!touched.has(box)) return true;
+  if (!on("boxRest")) saveLine(l, { cost: n });
+  else if (n !== i.cost) {
+    const was = l.oldCost ?? i.cost;
+    saveItem(i, { cost: n, ...(i.once?.l === l ? { once: null } : {}) });
+    saveLine(l, { oldCost: was === n ? null : was, priceChoice: null, tagged: null });
+  }
+  keep();
+  return true;
+}
+/** 今の仕入れの全部を、列に積む（UI-RCV-D2） */
+function keep() {
+  dirty = false;
+  const d = dv();
+  if (!d.lines.length && !d.id) return; // 相手を選んだだけの仕入れは残さない。1 度でも積んだ物は、空でも書く
+  post(
+    keepJob(d, () => {
+      if (d !== dv()) return;
+      S.cur = Math.max(0, Math.min(cur(), d.lines.length - 1));
+      edit = "";
+      dayView.redraw();
+      brows();
+      paint();
+      turned = Date.now();
+      crumbs();
+    }),
+  );
+}
+/** 移る前と閉じる前。打ちかけを積み、読めない字が在れば、その欄へ戻して false */
+export function take() {
+  const typing = edit === "cost";
+  if (!shutCost()) return false;
+  if (dirty) keep();
+  if (typing) paint();
+  const k = dv().lines.findIndex((l) => l.typed !== undefined);
+  if (k < 0 && !dayBad) return true;
+  if (k < 0) $("bday").focus();
+  else into(qty(k));
+  return false;
+}
+/** 断られた訳を題の下に出し、焦点を題へ移す。商品を選ぶ面が出ていれば、仕入れの面に戻す */
+function deny(text: string) {
+  hitsFor = null;
+  paint();
+  why = text;
+  turned = Date.now();
+  paneView.patch();
+  focusIn("pane", "h2");
+}
 function paneClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
   const act = t.dataset.act;
-  if (!act) return;
+  if (soon(e, turned) || !act) return;
+  turned = Date.now();
   if (act === "unrecv") {
+    if (!on("boxRest")) {
+      cancel();
+      return;
+    }
     undo?.();
     undo = null;
     S.result = null;
@@ -540,14 +716,18 @@ function paneClick(e: MouseEvent) {
     return;
   }
   if (act === "addhit") {
-    addLine(bmatch(hitsFor ?? "")[Number(t.dataset.k)], false);
+    const q = hitsFor ?? "";
+    const no = noOf(q);
+    // 番号の全部が合う候補なら、番号を読んだ時と同じに 1 つ足す。手で選んだので、番号は行に残さない
+    $("bq").focus();
+    addLine(hits(q).f[Number(t.dataset.k)], !!exact(no), no, "");
     return;
   }
   if (act === "toreg") {
     const q = hitsFor ?? "";
     hitsFor = null;
-    if (/^[0-9０-９]+$/.test(q)) kadd(dv(), digits(q));
-    else kadd(dv(), "", q);
+    const no = noOf(q);
+    kadd(dv(), no, no ? "" : q);
     return;
   }
   const l = dv().lines[cur()];
@@ -555,24 +735,35 @@ function paneClick(e: MouseEvent) {
   if (act === "slipedit") edit = "slip";
   else if (act === "costedit") edit = "cost";
   else if (act === "noedit") edit = "";
-  else if (act === "slipok" || act === "costok") {
-    const box = act === "slipok" ? "slip" : "cost";
-    const v: number | string =
-      act === "slipok" ? (amount(paneBox(box).value, i.unit).n ?? "") : digits(paneBox(box).value);
-    if (v === "" || +v >= 1e6 || (act === "costok" && !+v)) {
-      ng(box, v !== "" ? "数を確かめる" : "数を打つ");
+  else if (act === "slipok") {
+    const v = amount(paneBox("slip").value, i.unit).n;
+    if (v === null || v >= 1e6) {
+      ng("slip", v !== null ? "数を確かめる" : "数を打つ");
       return;
     }
-    if (act === "slipok") {
-      saveLine(l, { slip: +v === l.arrived ? null : +v, choice: null, settled: false });
-    } else {
-      const was = l.oldCost ?? i.cost;
-      saveItem(i, { cost: +v, ...(i.once?.l === l ? { once: null } : {}) });
-      saveLine(l, { oldCost: was === +v ? null : was, priceChoice: null, tagged: null });
-    }
+    saveLine(l, { slip: v === l.arrived ? null : v, choice: null, settled: false });
     edit = "";
+  } else if (act === "costok") {
+    if (!shutCost()) return;
+  } else if (act === "repick") {
+    const x = again(l)[Number(t.dataset.k)];
+    // 数え方が替われば、数も打ち直す。3玉を 3m にしない
+    const same = unitOf(l) === x.unit;
+    saveLine(l, {
+      i: x,
+      pick: false,
+      auto: [],
+      unit: undefined,
+      ...(same ? {} : { arrived: null, typed: undefined }),
+    });
+    keep();
+    brows();
+    paint();
+    into(qty(cur()));
+    return;
   } else if (act === "drop") {
     dropLine(dv(), cur());
+    keep();
     S.cur = Math.max(0, Math.min(cur(), dv().lines.length - 1));
     brows();
     paint();
@@ -610,6 +801,12 @@ function paneClick(e: MouseEvent) {
 const bword = (l: Line) => {
   const t = open(l)[0];
   const n = pending(l);
+  if (wrong(l))
+    return (
+      <span className="ng" role="alert">
+        {t}
+      </span>
+    );
   return t
     ? mark(t)
     : n > 0 && l.put
@@ -627,11 +824,12 @@ function Arrived({ l }: { l: Line }) {
   const [name] = useState(l.i.name);
   return (
     <Field
+      {...pickAll}
       cls={useMark(l.arrived === null, "blank")}
       inputMode="numeric"
       autoComplete="off"
       readOnly={!!dv().old}
-      first={l.arrived ?? ""}
+      first={l.typed ?? l.arrived ?? ""}
       aria-label={`${name}の届いた数`}
     />
   );
@@ -692,26 +890,35 @@ const at = (e: { target: EventTarget }) => {
 };
 function rowFocus(e: FocusEvent) {
   const k = Number(at(e).dataset.k);
-  if (k !== cur() || result() || hitsFor !== null) select(k);
+  if (k !== cur() || result() || hitsFor !== null || edit === "cost") select(k);
 }
 function rowClick(e: MouseEvent) {
   const tr = at(e);
-  select(Number(tr.dataset.k));
-  tr.querySelector("input")?.focus();
+  const k = Number(tr.dataset.k);
+  const box = tr.querySelector("input");
+  // 押したのが欄そのものなら pickAll に任せる
+  if (select(k) && box !== document.activeElement) into(box);
 }
 function rowInput(e: ReactInputEvent) {
   const k = Number(at(e).dataset.k);
   const l = dv().lines[k];
+  if (dv().old) return;
+  const v = (e.target as HTMLInputElement).value;
+  const { n, why: no } = amount(v, unitOf(l), MAX_QTY);
+  const arrived = no ? null : n;
+  saveLine(l, { arrived, typed: no ? v : undefined, choice: null, settled: false });
+  dirty = true;
   S.cur = k;
-  const { n: v } = amount((e.target as HTMLInputElement).value, l.i.unit);
-  saveLine(l, { arrived: v !== null && v < 1e4 ? v : null, choice: null, settled: false });
   S.result = null;
   edit = "";
-  paint(v !== null && v >= 1e4 ? k : null);
+  paint();
 }
 function rowBlur(e: FocusEvent) {
   const l = dv().lines.at(Number(at(e).dataset.k));
-  if (l) (e.target as HTMLInputElement).value = String(l.arrived ?? "");
+  const box = e.target as HTMLInputElement;
+  // ほかの窓へ移っただけなら、打っている途中。「1.0」を「1」にすると、続きの 5 で 15 になる
+  if (l && document.activeElement !== box) box.value = String(l.typed ?? l.arrived ?? "");
+  if (dirty) keep();
 }
 function rowKey(e: KeyboardEvent) {
   if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
@@ -732,10 +939,11 @@ export function brows() {
   drawn = [...dv().lines];
   rowsView.redraw();
 }
-/** 今の状態で描き直す。big は、数が大きすぎた行 */
+/** 今の状態で描き直す。big は、もう 1 つ足すと数が大きすぎる行 */
 export function paint(big: number | null = null) {
   tooMany = big;
   bad = null;
+  why = "";
   lineView.patch();
   paneView.redraw();
   summary();
@@ -744,56 +952,77 @@ export function paint(big: number | null = null) {
 export function boxfoot() {
   footView.redraw();
 }
+/** 読めない原価が在れば、選ばずに false */
 export const select = (k: number) => {
+  if (!shutCost()) return false;
   S.cur = k;
   S.result = null;
   hitsFor = null;
   edit = "";
   paint();
+  return true;
 };
 const nextOf = () => {
   const w = dv().lines.findIndex((l) => open(l).length);
   return w < 0 ? Math.max(0, dv().lines.length - 1) : w;
 };
-/** back は、道筋で戻ったとき。登録の途中で「もう一度保存」が通っていれば、結果が出る */
-export function openBox(d: Delivery, back = false) {
-  if (!back) S.result = null;
+/** again は、同じ仕入れの読み直し。足せなかった番号を残す */
+export function openBox(d: Delivery, again = false) {
+  S.result = null;
   S.dv = d;
   S.cur = nextOf();
   hitsFor = null;
   edit = "";
+  if (!again) missed = [];
+  dirty = dayBad = false;
+  dayView.redraw();
   $("bq").value = "";
-  if (!d.old && !S.result) last = "";
+  if (!d.old) last = "";
   enter({ go: "box", d }, "in");
   brows();
   paint();
+  turned = Date.now(); // 開いた押しや取り消した押しの 2 回目が、消す・取り消すに当たらないように
   (d.old ? $("pane").querySelector<HTMLElement>("h2") : $("bq"))?.focus();
 }
-/** バーコードは 1 回読むと 1 つ増える。名前で選んだときは、数を打つ欄へ移る */
-function addLine(i: Item, scan: boolean) {
+/** 足せなかった番号を、読み続けても残す */
+const miss = (no: string) => {
+  if (!missed.includes(no)) missed.push(no);
+};
+/** 番号 no を読むと 1 つ増える。名前で選んだときは、数を打つ欄へ移る。auto は、行に残す番号 */
+function addLine(i: Item, scan: boolean, no = "", auto = no) {
   const lines = dv().lines;
   let k = lines.findIndex((l) => l.i === i);
   if (k < 0) {
-    k = keepLine(dv(), ln(i, scan ? 1 : null));
+    k = keepLine(dv(), ln(i, scan ? 1 : null, on("boxRest") ? {} : { cost: i.cost }));
     brows();
   } else if (scan) {
     const l = lines[k];
-    saveLine(l, { arrived: (l.arrived ?? 0) + 1, choice: null, settled: false });
+    const { n, why: big } = amount(String(R2((l.arrived ?? 0) + 1)), i.unit, MAX_QTY);
+    // 読めない数か、これ以上足せない数の行には足さない
+    if (l.typed !== undefined || big) {
+      miss(no);
+      select(k);
+      if (big) paint(k);
+      $("bq").select();
+      return;
+    }
+    saveLine(l, { arrived: n, choice: null, settled: false });
     setQty(k, l.arrived);
   }
+  if (auto) saveLine(lines[k], { auto: [...new Set([...(lines[k].auto ?? []), auto])] });
+  missed = missed.filter((x) => x !== i.no && x !== i.inst && x !== no);
+  keep();
   $("bq").value = "";
   select(k);
   const row = $("rows").children[k];
   if ("scrollIntoView" in row) row.scrollIntoView({ block: "nearest" });
   if (scan) $("bq").focus();
-  else {
-    qty(k)?.focus();
-    qty(k)?.select();
-  }
+  else into(qty(k));
 }
 function find(e: ReactInputEvent<HTMLInputElement>) {
+  if (!shutCost()) return;
   const t = e.currentTarget.value.trim();
-  hitsFor = t && !/^[0-9０-９]+$/.test(t) ? t : null;
+  hitsFor = t && !noOf(t) ? t : null;
   edit = "";
   paint();
 }
@@ -801,16 +1030,17 @@ function findKey(e: KeyboardEvent<HTMLInputElement>) {
   if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
   e.preventDefault();
   const t = e.currentTarget.value.trim();
-  if (!t) return;
-  const same =
-    dv().lines.find((l) => l.i.no === digits(t))?.i ??
-    items().find((i) => !i.gone && i.no === digits(t));
-  const f = bmatch(t);
-  if (same) addLine(same, true);
-  else if (f.length === 1) addLine(f[0], false);
+  if (!t || !shutCost()) return;
+  const no = noOf(t);
+  const { f } = hits(t);
+  // 番号は、全部が合う 1 商品だけに足す。名前は、1 つに決まれば足す
+  if (f.length === 1 && exact(no)) addLine(f[0], true, no);
+  else if (f.length === 1 && !no) addLine(f[0], false);
   else {
+    if (no) miss(no);
     hitsFor = t;
     paint();
+    $("bq").select(); // 次に読む番号で置き換わる
   }
 }
 /** 右の面の「値札を貼った」。打ち間違いらしい売価のときだけ出す */
@@ -830,16 +1060,19 @@ export function priceWin(): Win | null {
     rows: [{ who: l, no: i.no, name: i.name, stop, c }],
   };
 }
-/** 伝票の日付の答えで決まる、払う年と、棚卸しの金額に入れるか。cut が無いのは、12月分が翌年の問屋 */
-const payDay = (yes: boolean, cut: boolean) =>
+/** 1/100円まで在る額は、小数 2 桁で */
+const fine = (n: number) =>
+  n % 1 ? `${n.toLocaleString("ja-JP", { minimumFractionDigits: 2 })}円` : yen(n);
+/** 伝票の日付の答えで決まる、払う年と、棚卸しの金額に入れるか */
+const payDay = (yes: boolean) =>
   yes
-    ? `${cut ? "12月の締めに入る分です。" : "11月までの分なので、年内払いです。"}年末の棚卸しの金額に入れます。`
-    : `${cut ? "12月の締めの後" : "12月分"}なので、翌年払いです。年末の棚卸しの金額には入れません。`;
-export function boxWin(): Win {
+    ? "問屋の締めまでなので、年内払いです。年末の棚卸しの金額に入れます。"
+    : "問屋の締めの後なので、翌年払いです。年末の棚卸しの金額には入れません。";
+export function boxWin(): Win<Incoming> {
   const d = dv();
   const list = incoming(d);
   const left = d.lines.filter((l) => l.arrived === null).length;
-  const year = yearOf(d);
+  const { cut, v: year } = yearOf(d);
   return {
     list,
     title: "この内容で在庫に入れますか",
@@ -854,18 +1087,18 @@ export function boxWin(): Win {
           "点",
         ),
       ],
-      ["仕入れの金額", yen(list.reduce((n, x) => n + total([x.to]), 0))],
+      ["仕入れの金額", yen(total(list.map((x) => x.to)))],
     ],
-    ask: year.asks
+    ask: cut
       ? {
-          text: `伝票の日付は、${year.cut ? `12月${year.cut}日` : "11月30日"}までですか`,
+          text: `伝票の日付は、${dayName(`-${cut}`, "")}までですか`,
           yes: "はい",
           no: "いいえ",
-          v: year.v,
+          v: year,
           set: (a) => {
-            saveDelivery(d, { year: [year.cut, a] });
+            saveDelivery(d, { year: [cut, a] });
           },
-          say: year.v && payDay(year.v === "yes", !!year.cut),
+          say: year && payDay(year === "yes"),
         }
       : undefined,
     note: left ? `数がまだの${left}商品は、入れずに残します。` : "",
@@ -911,40 +1144,111 @@ export function boxWin(): Win {
           : undefined,
         stop: tagLeft(l) ? undefined : priceStop(undefined, to.price, to.cost),
         why,
-        c: [[sign(to.n), u], was.have, R2(was.have + to.add), yen(total([to]))],
+        c: [[sign(to.n), u], was.have, plus(i, to.add), fine(amt(to.n, to.cost))],
       };
     }),
   };
 }
+/** 「在庫に入れる」。聞くことを裏側から読み、窓で決めた一覧を、そのまま送る（UI-RCV-D5） */
 function put() {
-  const list = incoming(dv());
+  leave(() => {
+    const d = dv();
+    // 待つ間に「保存しない」で、前の中身に戻っていることがある
+    const no = blockOf(d);
+    if (no) {
+      paint();
+      if (typeof no.to === "number") into(qty(no.to));
+      else $(no.to).focus();
+      return;
+    }
+    let rev = 0;
+    const win = () => {
+      rev = d.rev ?? 0;
+      return boxWin();
+    };
+    send({
+      ...questionsJob(d, () => {
+        lineView.patch(); // 打ちかけの欄は作り直さない
+        paneView.patch();
+        $("go").focus();
+        confirm($("go"), win, (w) => ({
+          ...commitJob(d, rev, w, (id) => {
+            entered(d, w, id);
+          }),
+          refused: deny,
+        }));
+      }),
+      refused: deny,
+    });
+  });
+}
+/** 入った後。窓と同じ順の結果を右の面に出し、入れた商品を読み直す */
+function entered(d: Delivery, w: Win<Incoming>, id: number) {
+  const { list } = w;
   const n: string = both(
     list.map(({ who, to }) => [to.n, who.i.unit]),
     "点",
   );
   const t = new Date();
-  const got = receive(dv(), list);
-  S.result = got.done;
-  undo = got.undo;
+  S.result = kept(w, "入荷前", "入荷後").rows;
+  if (on("boxRest")) undo = receive(d, list);
+  else committed(d, id, list);
   last = `${t.getHours()}時${String(t.getMinutes()).padStart(2, "0")}分に${n}を入れました。`;
   S.back = null;
   hitsFor = null;
   edit = "";
+  missed = [];
   $("bq").value = "";
+  crumbs();
   paint();
+  turned = Date.now();
   focusIn("pane", "h2");
+  if (on("boxRest")) return; // 見本の在庫は、もう動かした
+  send(
+    stockJob(list, () => {
+      paint();
+      focusIn("pane", "h2");
+    }),
+  );
 }
+/** 途中の仕入れを消す */
 function remove() {
+  leave(() => {
+    const d = dv();
+    const gone = () => {
+      const k = removeDelivery(d);
+      if (S.kfrom === d) S.kfrom = null;
+      resetBox();
+      dayView.redraw();
+      brows();
+      paint();
+      S.bgone = [d, k];
+      first = "bundo";
+      goTo(NAV("boxes"), "nav");
+    };
+    // 「保存しない」で空に戻っていれば、消す物も、元に戻す物も無い
+    if (d.lines.length) send({ ...deleteJob(d, true, gone), refused: deny });
+    else goTo(NAV("boxes"), "nav");
+  });
+}
+/** 入れた仕入れを取り消し、同じ中身の、途中の仕入れを開く（UI-RCV-D6） */
+function cancel() {
   const d = dv();
-  const k = removeDelivery(d);
-  if (S.kfrom === d) S.kfrom = null;
-  resetBox();
-  brows();
-  paint();
-  goTo(NAV("boxes"), "nav");
-  S.bgone = [d, k];
-  boxlist();
-  $("bundo").focus();
+  if (on("boxRest")) {
+    openBox(unreceive(d));
+    return;
+  }
+  const to = copyOf(d);
+  send({
+    ...cancelJob(d, to, () => {
+      enter({ go: "boxes" }, "nav");
+      openBox(to);
+      const minus = to.lines.map((l) => l.i).filter((i) => have(i) < 0);
+      if (minus.length)
+        deny(minus.map((i) => `${i.name}の在庫が${neg(have(i))}${i.unit}です。`).join(""));
+    }),
+    refused: deny,
+  });
 }
 
 function Now() {
@@ -957,25 +1261,61 @@ function Now() {
     </>
   );
 }
+/** 届いた日を選んだ。先の日と、1 年より前の日は受けない（UI-RCV-D4） */
+function pickDay(e: ReactInputEvent<HTMLInputElement>) {
+  const { value: v } = e.currentTarget;
+  dayBad = !dayOk(v);
+  if (!dayBad) {
+    saveDelivery(dv(), { date: v, day: dayName(v, now()) });
+    keep();
+    crumbs();
+  }
+  footView.patch(); // 打ちかけの欄は作り直さない
+}
 function Head() {
   const n = footView.useKey();
+  const day = dayView.useKey();
   const d = dv();
+  const put = d.lines.filter((l) => l.put).length;
   return (
     <>
       <header className="hrow">
         <p className="now" id="now" role="status">
           <Now key={n} />
         </p>
+        <label id="bdate" hidden={!!d.old || put > 0}>
+          届いた日
+          <input
+            type="date"
+            id="bday"
+            min={oldest()}
+            max={now()}
+            defaultValue={dateOf(d)}
+            onInput={pickDay}
+            key={day}
+          />
+          {(dayBad || blockOf(d)?.to === "bday") && <Err>{BAD_DAY}</Err>}
+        </label>
         <button
           type="button"
           id="bdel"
           className="tlink2 drop"
-          hidden={!d.lines.length || d.lines.some((l) => l.put)}
-          onClick={remove}
+          // 1 年より前の仕入れは、取り消しても、その日では入れ直せない
+          hidden={
+            !d.lines.length || (put > 0 && (!!result() || !!d.rec?.gone || dateOf(d) < oldest()))
+          }
+          onClick={(e) => {
+            if (soon(e, turned)) return;
+            if (put) cancel();
+            else remove();
+          }}
         >
-          この仕入れを消す
+          {put ? "この仕入れを取り消す" : "この仕入れを消す"}
         </button>
       </header>
+      <p id="bmiss" className="ng" role="status" hidden={!missed.length}>
+        足せなかった番号: {missed.join("、")}
+      </p>
       <div className="find" id="bfind" hidden={!!d.old}>
         <SearchBox
           id="bq"
@@ -985,15 +1325,17 @@ function Head() {
           onInput={find}
           onKeyDown={findKey}
         />
-        <Add
-          id="bnew"
-          when={(at) => at.go === "box" && !at.d?.old}
-          onClick={() => {
-            kadd(S.dv);
-          }}
-        >
-          ＋ 新しい商品
-        </Add>
+        {on("regist") && (
+          <Add
+            id="bnew"
+            when={(at) => at.go === "box" && !at.d?.old}
+            onClick={() => {
+              kadd(S.dv);
+            }}
+          >
+            ＋ 新しい商品
+          </Add>
+        )}
       </div>
     </>
   );
@@ -1004,10 +1346,20 @@ function Foot() {
   const move = moves(d);
   const count = move.reduce((n, l) => n + pending(l), 0);
   const finished = ended(d);
+  const no = blockOf(d);
+  const stop = no?.why ?? "";
   return (
     <footer>
       <p id="will">
-        {move.length ? (
+        {stop ? (
+          stop
+        ) : d.rec ? (
+          d.rec.yen === undefined ? (
+            last
+          ) : (
+            `仕入れの金額 ${yen(d.rec.yen)}`
+          )
+        ) : move.length ? (
           <>
             <b>
               {count > 0 ? "＋" : ""}
@@ -1030,7 +1382,20 @@ function Foot() {
           ""
         )}
       </p>
-      <button id="go" hidden={!move.length} onClick={put}>
+      {!on("boxRest") && (
+        <button type="button" id="bagain" hidden={!d.blind} onClick={reread}>
+          もう一度読む
+        </button>
+      )}
+      <button
+        id="go"
+        hidden={!move.length && !stop}
+        disabled={!!no}
+        onClick={(e) => {
+          e.preventDefault();
+          put();
+        }}
+      >
         在庫に入れる
       </button>
       <button id="bye" data-go="boxes" hidden={!finished}>
@@ -1082,12 +1447,67 @@ export function boxlist() {
 }
 /** この画面へ移ってきたとき */
 export const arrive: (t: HTMLElement) => void = () => {
-  S.bgone = null;
+  boxesBack(first);
+  first = "bnewbox";
+};
+/** 入るたびに読み直す。まとめた後の、古い相手と版を持たない（UI-RCV-D1）。to は、描いた後に焦点を置く所 */
+export function boxesBack(to?: string) {
+  read = false;
   boxlist();
-  $("bnewbox").focus();
+  if (on("boxRest")) {
+    if (to) $(to).focus();
+    return;
+  }
+  send({
+    read: true,
+    what: "仕入れ",
+    ask: askBoxes,
+    done: (v) => {
+      deliveries.splice(0, deliveries.length, ...v);
+      read = true;
+      boxlist();
+      if (to) $(to).focus();
+    },
+  });
+}
+/** 一覧の行を押した。店の版は、その 1 件を読み直して開く */
+function openRow(d: Delivery) {
+  if (on("boxRest")) openBox(d);
+  else if (d.rec)
+    send({
+      read: true,
+      what: d.house,
+      ask: () => askRecord(d),
+      done: (to) => {
+        openBox(to);
+      },
+    });
+  else if (!d.bad) reopen(d);
+}
+/** 途中の 1 件を読んで開く。今在る物の中身を替える。物を 2 つにすると、道筋に残った古いほうを開いて直せる。
+ *  名が替わった行は、今の名に替えて積む */
+const reopen = (d: Delivery, again = false) => {
+  send({
+    read: true,
+    what: d.house,
+    ask: () => askDraft(d.id),
+    done: ({ d: to, renamed }) => {
+      saveDelivery(d, to);
+      openBox(d, again);
+      if (renamed) keep();
+    },
+  });
+};
+/** 読んだ番号の相手を、もう一度確かめる */
+const reread = () => {
+  leave(() => {
+    reopen(dv(), true);
+  });
 };
 function Dword({ d }: { d: Delivery }) {
   const w = waits(d);
+  if (d.bad) return <span className="ng">開けません</span>;
+  if (d.rec?.gone) return "取り消し済み";
   if (ended(d)) return "済み";
   if (!w.length) return "入れていない";
   return (
@@ -1106,13 +1526,15 @@ const Part = ({ t, v }: { t: string; v: Delivery[] }) =>
       {v.map((d) => (
         <tr data-d={deliveries.indexOf(d)} className="end" key={deliveries.indexOf(d)}>
           <td>
-            <button className="pick" style={{ fontWeight: 700 }}>
-              {d.house}
-            </button>
+            {!d.bad && (
+              <button className="pick" style={{ fontWeight: 700 }}>
+                {d.house}
+              </button>
+            )}
           </td>
           <td>{d.day}</td>
-          <td className="num">{d.lines.length}</td>
-          <td className="num">{points(d)}</td>
+          <td className="num">{d.bad ? "" : (d.rec?.lines ?? d.lines.length)}</td>
+          <td className="num">{d.bad ? "" : points(d)}</td>
           <td className={waits(d).length ? "word" : "word quiet"}>
             <Dword d={d} />
           </td>
@@ -1122,8 +1544,8 @@ const Part = ({ t, v }: { t: string; v: Delivery[] }) =>
   );
 export const Boxes = memo(function Boxes() {
   const n = listView.useKey();
-  // 開くまでは空（下絵は boxlist() を呼ぶまで描かない）
-  const v = n ? deliveries : [];
+  // 開くまでと、今回の読取りが済むまでは空。前に読んだ、古い一覧を使わせない
+  const v = n && (read || on("boxRest")) ? deliveries : [];
   const now = v.filter((d) => !ended(d));
   const gone = S.bgone;
   return (
@@ -1135,9 +1557,11 @@ export const Boxes = memo(function Boxes() {
               ? ""
               : gone
                 ? `${gone[0].house} ${gone[0].day}の仕入れを消しました。`
-                : now.length
-                  ? `途中の仕入れが${now.length}つあります。`
-                  : "途中の仕入れはありません。"}
+                : !read && !on("boxRest")
+                  ? ""
+                  : now.length
+                    ? `途中の仕入れが${now.length}つあります。`
+                    : "途中の仕入れはありません。"}
           </p>
           <button
             type="button"
@@ -1147,11 +1571,15 @@ export const Boxes = memo(function Boxes() {
             onClick={() => {
               if (!S.bgone) return;
               const [d, k] = S.bgone;
-              S.bgone = null;
-              restoreDelivery(d, k);
-              boxlist();
-              summary();
-              $("bnewbox").focus();
+              const back = () => {
+                S.bgone = null;
+                summary();
+                boxesBack("bnewbox");
+              };
+              if (on("boxRest")) {
+                restoreDelivery(d, k);
+                back();
+              } else send(deleteJob(d, false, back));
             }}
           >
             元に戻す
@@ -1183,13 +1611,13 @@ export const Boxes = memo(function Boxes() {
               id="blist"
               onClick={(e) => {
                 const k = (e.target as HTMLElement).closest("tr")?.dataset.d;
-                if (k) openBox(deliveries[+k]);
+                if (k) openRow(deliveries[+k]);
               }}
             >
               <Fragment key={n}>
                 <Part t="途中" v={now} />
                 <Part t="済み" v={v.filter(ended)} />
-                {n > 0 && !v.length && (
+                {n > 0 && !v.length && (read || on("boxRest")) && (
                   <tr>
                     <td colSpan={5} style={{ cursor: "auto" }}>
                       まだ仕入れはありません。
@@ -1206,7 +1634,7 @@ export const Boxes = memo(function Boxes() {
 });
 
 // ---- 相手を選ぶ窓
-const Pick = ({ names }: { names: string[] }) => {
+const Pick = ({ names, direct }: { names: string[]; direct?: "1" }) => {
   const used = (n: string) => {
     const k = deliveries.findIndex((d) => d.house === n);
     return k < 0 ? 999 : k;
@@ -1214,7 +1642,7 @@ const Pick = ({ names }: { names: string[] }) => {
   return [...names]
     .sort((a, b) => used(a) - used(b))
     .map((n) => (
-      <button type="button" className="pick2" data-house={n} key={n}>
+      <button type="button" className="pick2" data-house={n} data-direct={direct} key={n}>
         {n}
       </button>
     ));
@@ -1225,7 +1653,7 @@ export function newBox() {
   focusIn("dlist", "button");
 }
 function dlgClick(e: MouseEvent) {
-  const { house, new: add } = (e.target as HTMLElement).dataset;
+  const { house, direct, new: add } = (e.target as HTMLElement).dataset;
   if (add) {
     dlgopen("dlg", false);
     goTo(NAV("vendor"), "in");
@@ -1235,7 +1663,7 @@ function dlgClick(e: MouseEvent) {
   }
   if (!house) return;
   dlgopen("dlg", false);
-  openBox({ house, day: "12月22日", lines: [] });
+  openBox(newDelivery(house, !!direct));
 }
 export const Dlg = memo(function Dlg() {
   const n = dlgView.useKey();
@@ -1258,7 +1686,7 @@ export const Dlg = memo(function Dlg() {
                 {direct.length > 0 && (
                   <>
                     <p>{DIRECT}</p>
-                    <Pick names={direct} />
+                    <Pick names={direct} direct="1" />
                   </>
                 )}
               </>

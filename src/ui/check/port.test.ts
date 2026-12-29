@@ -43,9 +43,15 @@ const windows = [
 ].map((name, scene): [string, number] => [name, scene]);
 
 /** after.mjs の場面の順 */
-const after = ["二度押し", "まとめて登録", "全部の値札", "在庫なし", "レジ", "仕入れへ戻る"].map(
-  (name, scene): [string, number] => [name, scene],
-);
+const after = [
+  "二度押し",
+  "まとめて登録",
+  "全部の値札",
+  "在庫なし",
+  "レジ",
+  "仕入れへ戻る",
+  "仕入れの数・番号・原価・日・取り消し",
+].map((name, scene): [string, number] => [name, scene]);
 
 /** shell.mjs の場面の順 */
 const shells = [
@@ -111,7 +117,7 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   main[inert]:has(.busy) { opacity: 1; }
   /* 時刻が読めないときの長い言葉は、狭い枠で「とりません」が切れないように縮める */
   #utime:has([value=""]) { font-size: min(20px, 6cqi); }
-  #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
+  #udlg, #bdlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop, #bdlg::backdrop { background: #0006; } #udlg h2, #bdlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go, #bdlg .go { margin-top: 20px; } #bdlg .link { margin-left: 20px; font-size: 18px; }
 `;
   // 書体の番地だけは、置いてある所からの道が違う。書き替えるのはアプリの側だけで、下絵は書いてあるまま比べる
   const drawn = String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]));
@@ -185,7 +191,11 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
   expect(uses(call).sort()).toEqual(
-    ["backup", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+    // main.tsx は、窓の × を受ける所だけ
+    [
+      "main.tsx",
+      ...["backup", "box", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+    ],
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });

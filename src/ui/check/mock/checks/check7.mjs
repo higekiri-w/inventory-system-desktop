@@ -11,6 +11,6 @@ put(5);assert.equal(W(),"");ent();assert.equal(W(),"");assert.equal(app(),"5"); 
 put(3);ent();put(6);ent();assert.equal(W(),"1玉多かった");                                    // 何度直しても、最初の5と比べる
 put("");assert.equal(W(),"1玉多かった");$("tq").focus();assert.equal(I().value,"6");          // 消しただけなら保存済みの数に戻る
 nav("仕入れ");nav("棚卸し");$("tall").click();assert.equal(W(),"1玉多かった");
-$("go").click();yes($,2);nav("棚卸し");$("tall").click();assert.equal(app(),"5");assert.equal(W(),"1玉多かった"); put(9);assert.equal(app(),"8");ent();assert.equal(W(),"1玉多かった"); // 数えた後に3玉入荷しても差は変わらない
+nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("go").click();yes($,2);nav("棚卸し");$("tall").click();assert.equal(app(),"5");assert.equal(W(),"1玉多かった"); put(9);assert.equal(app(),"8");ent();assert.equal(W(),"1玉多かった"); // 数えた後に3玉入荷しても差は変わらない
 
 console.log("OK");process.exit(0)

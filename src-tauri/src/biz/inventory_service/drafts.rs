@@ -124,9 +124,11 @@ fn begin(conn: &mut DbConnection) -> Result<Transaction<'_>, BizError> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(DbError::from)?)
 }
+fn find(conn: &DbConnection, id: &str) -> Result<repo::Saved, BizError> {
+    repo::load(conn, id)?.ok_or_else(|| BizError::NotFound("入庫の下書きが見つかりません".into()))
+}
 fn load(conn: &DbConnection, id: &str) -> Result<repo::Saved, BizError> {
-    let row = repo::load(conn, id)?
-        .ok_or_else(|| BizError::NotFound("入庫の下書きが見つかりません".into()))?;
+    let row = find(conn, id)?;
     if row.format != 1 {
         return Err(error("この下書きの形式に対応したアプリで開いてください"));
     }
@@ -210,10 +212,15 @@ pub(crate) fn list_receiving_drafts(
     repo::list_ids(conn, state, offset, limit)?
         .into_iter()
         .map(|id| {
-            let d = load(conn, &id)?;
-            let input: DraftInput = decode(&d.payload)?;
-            let names = input
-                .rows
+            let d = find(conn, &id)?;
+            // 読めない 1 件のために、一覧の全部を失わない。誤りは get_receiving_draft が返す
+            let input = (d.format == 1)
+                .then(|| decode::<DraftInput>(&d.payload).ok())
+                .flatten();
+            let (receiving_date, wholesaler_id, rows) = input
+                .map(|i| (i.receiving_date, i.wholesaler_id, i.rows))
+                .unwrap_or_default();
+            let names = rows
                 .iter()
                 .take(3)
                 .map(|l| format!("{} {}", l.product_name, l.quantity))
@@ -223,10 +230,10 @@ pub(crate) fn list_receiving_drafts(
                 revision: d.revision,
                 state: d.state,
                 updated_at: d.updated_at,
-                receiving_date: input.receiving_date,
-                wholesaler_id: input.wholesaler_id,
+                receiving_date,
+                wholesaler_id,
                 names,
-                count: input.rows.len(),
+                count: rows.len(),
             })
         })
         .collect()

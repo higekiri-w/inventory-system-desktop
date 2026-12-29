@@ -1199,6 +1199,9 @@ export type ReceivingRecordDetailItem = {
 	cost_price_centi: number,
 	// 行の金額（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
 	line_cost_centi: string,
+	// 入れた時の在庫の前と後。取り消した記録でも出す。動きが無ければ None
+	stock_before: number | null,
+	stock_after: number | null,
 };
 
 // 入庫記録一覧表示用（supplier_name JOIN済み）
@@ -1213,6 +1216,12 @@ export type ReceivingRecordWithSupplier = {
 	created_at: string,
 	// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
 	canceled_at: string | null,
+	// 明細の数。取り消した記録も、明細のまま数える（下の 2 つも同じ）
+	item_count: number,
+	// 個数の商品の、数の和
+	piece_total: number,
+	// m の商品の、長さの和（cm）
+	length_total_cm: number,
 };
 
 // 記録の取消の結果（31 §12.6c）

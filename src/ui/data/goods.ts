@@ -12,7 +12,7 @@ import type { Item, Move } from "./types";
 
 export { MAX_SELLING_PRICE } from "../../lib/bindings";
 
-const UNIT: Record<ProductStockUnit, string> = {
+export const UNIT: Record<ProductStockUnit, string> = {
   pcs: "個",
   sheet: "枚",
   hon: "本",
@@ -148,22 +148,25 @@ export const mates = (i: Item) =>
 
 // ---- 1 商品を直す要求（52）。裏側へはキーを送る
 // 見本の商品は、初めて送る時にキーが付く
-const key = (i: Item) => (i.key ??= crypto.randomUUID());
-/** その商品を読む。画面では計算しない（UI-WRITE-D7）。読めなければ、窓を読み直して、初めの読取りからやり直す */
-export const askNow = (i: Item): Promise<Reply<Partial<Item>>> => {
-  const again = () => {
-    window.location.reload();
-    return new Promise<never>(() => undefined);
-  };
-  return commands.getProduct(key(i)).then((p) => {
-    if (p.status === "error") return again();
+export const key = (i: Item) => (i.key ??= crypto.randomUUID());
+/** その商品の、今の在庫・売価・廃番 */
+export const askItem = (i: Item): Promise<Reply<Partial<Item>>> =>
+  commands.getProduct(key(i)).then((p) => {
+    if (p.status === "error") return p;
     const { base, range, price, gone } = toItem(p.data);
     // レジとつなぐまで、売価の違いは無いものとする
     return {
       status: "ok",
       data: { base, range, price, gone, ...(on("link") ? {} : { reg: price }) },
     };
-  }, again);
+  });
+/** 書けた後に、その商品を読む。画面では計算しない（UI-WRITE-D7）。読めなければ、窓を読み直して、初めの読取りからやり直す */
+export const askNow = (i: Item): Promise<Reply<Partial<Item>>> => {
+  const again = () => {
+    window.location.reload();
+    return new Promise<never>(() => undefined);
+  };
+  return askItem(i).then((p) => (p.status === "error" ? again() : p), again);
 };
 export interface Wrote<T> {
   v: T;
