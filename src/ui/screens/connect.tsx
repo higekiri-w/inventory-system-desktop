@@ -1,4 +1,5 @@
 // 設定の「レジとのつながり」の右の面。今の状態を確かめ、Square の鍵を受け取ってつなぐ（58）
+import type { MouseEvent } from "react";
 import { all } from "../data/goods";
 import {
   askJoin,
@@ -12,7 +13,7 @@ import { unsent } from "../data/price";
 import { bills } from "../data/sales";
 import { held, send } from "../data/send";
 import { Btn, Err, H2, Notice, Slim, view } from "../parts";
-import { $, focusIn } from "../shared";
+import { $, focusIn, soon } from "../shared";
 import { S, on } from "../state";
 import { summary } from "./home";
 import { lrest, makeLinks } from "./link";
@@ -127,9 +128,8 @@ function join(shop?: RegisterShop) {
     refused: () => undefined,
   });
 }
-export function pressLink(act: string, id: string | undefined, detail: number): void {
-  // detail が 0 なのは、キーボードと検査
-  if (detail && Date.now() - turned < 500) return;
+export function pressLink(act: string, id: string | undefined, e: MouseEvent): void {
+  if (soon(e, turned)) return;
   if (act === "linkkey") join();
   if (act === "linkyes") join(shops.find((s) => s.id === id));
   if (act === "linktry") {

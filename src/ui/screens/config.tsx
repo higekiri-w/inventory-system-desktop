@@ -567,7 +567,7 @@ function Detail() {
         const d = dataOf(e);
         if (!d?.act) return;
         // 鍵の欄を持つ面は、描き直さない（貼った鍵が消える）
-        if (d.act.startsWith("link")) pressLink(d.act, d.name, e.detail);
+        if (d.act.startsWith("link")) pressLink(d.act, d.name, e);
         else press(d.act, d);
       }}
     >

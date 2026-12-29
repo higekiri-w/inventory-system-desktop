@@ -13,7 +13,12 @@ let last;
 /** 新しく開いた画面と、名で押す・打つ道具。scene は見本の場面、edit は見本の書き換え、store は localStorage の代わり */
 export async function open(scene = "", edit = (js) => js, width = 1024, store) {
   await last?.happyDOM.close();
-  const w = new Window({ url: `http://localhost/${scene}`, width });
+  // 画面の中の例外は、そのまま投げる
+  const w = new Window({
+    url: `http://localhost/${scene}`,
+    width,
+    settings: { errorCapture: "disabled" },
+  });
   last = w;
   if (store) Object.defineProperty(w, "localStorage", { value: store });
   w.document.write(html.replace(script[0], ""));

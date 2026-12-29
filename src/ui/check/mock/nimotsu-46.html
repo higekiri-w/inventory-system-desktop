@@ -1856,7 +1856,7 @@ $("cpane").addEventListener("input", e => {
 });
 $("cpane").addEventListener("click", e => {
   const act = e.target.dataset.act, P = $("cpane"); if (!act) return;
-  if (act.startsWith("link")) { if (!e.detail || Date.now() - jturned >= 500) jpress(act); return; }
+  if (act.startsWith("link")) { if (!soon(e, jturned)) jpress(act); return; }
   if (act === "cset") {
     const r = P.querySelector("[data-rate]"), f = P.querySelector("[data-from]"), v = r.value.normalize("NFKC").trim();
     err(r, ""); err(f, "");
