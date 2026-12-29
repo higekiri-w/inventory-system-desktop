@@ -272,7 +272,7 @@ export const Err = ({ children }: { children: ReactNode }) => (
     <span className="ng">{children}</span>
   </p>
 );
-/** 店の人がすることの在る知らせ。初めの文を赤い太字にし、その場で直すボタン act は中に置く（UI_TECH_STACK） */
+/** 店の人がすることの在る知らせ。起きたことの 1 文 first を赤い太字の 1 行目にし、することは次の行に出す。その場で直すボタン act は中に置く（UI_TECH_STACK） */
 export const Notice = ({
   first,
   act,

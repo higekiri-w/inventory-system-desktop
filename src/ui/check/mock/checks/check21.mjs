@@ -46,9 +46,9 @@ function start(){
   nav("在庫の履歴");$("wpaper").click();has(T("ppaper"),/仕入れと廃棄　2026年12月/);has(T("ppaper"),/廃棄・破損.*12月22日かぎ針 3号1本400円400円合計400円/);not(T("ppaper"),/コットン糸 赤/);assert.ok($("pnext").disabled);$("pprev").click();has(T("ppaper"),/2026年11月.*11月28日さくら手芸.*この月はありません/);assert.ok($("pprev").disabled);$("pback").click();eq($("hist").hidden,false);
 }
 { // レジの売価: 値札を替えるまで送らず、つながらない間は待ち、つながると届く
-  const {$,T,nav,B,open,inp}=start(), price=(n,v)=>{open(n);B("gpane","売価を変える");inp($("gpane").querySelector("[data-job]"),v);$("ggo").click()}, link=()=>{nav("設定");B("clist","レジとのつながり")};
+  const {$,T,nav,B,open,inp}=start(), price=(n,v)=>{open(n);B("gpane","売価を変える");inp($("gpane").querySelector("[data-job]"),v);$("ggo").click()}, link=()=>{nav("設定");B("clist","レジとの接続")};
   price("かぎ針 3号",700);has(T("gpane"),/売価700円レジの売価650円のまま/);B("gpane","替えた");has(T("gpane"),/売価700円レジの売価700円/);has(T("gwill"),/レジも700円に変わりました/);
-  link();B("cpane","見本：つながらない");price("かぎ針 3号",720);B("gpane","替えた");has(T("gpane"),/売価720円レジの売価700円のまま/);has([...$("list").children].find(r=>r.dataset.name==="かぎ針 3号").textContent,/レジにまだ/);nav("ホーム");has(T("hlink"),/1商品の新しい売価が、レジに届いていません/);link();has(T("cpane"),/届いていない売価1商品/);B("cpane","見本：つながった");open("かぎ針 3号");has(T("gpane"),/レジの売価720円/);
+  link();B("cpane","見本：接続できない");price("かぎ針 3号",720);B("gpane","替えた");has(T("gpane"),/売価720円レジの売価700円のまま/);has([...$("list").children].find(r=>r.dataset.name==="かぎ針 3号").textContent,/レジにまだ/);nav("ホーム");has(T("hlink"),/1商品の新しい売価が、レジに届いていません/);link();has(T("cpane"),/届いていない売価1商品/);B("cpane","見本：接続できた");open("かぎ針 3号");has(T("gpane"),/レジの売価720円/);
   // 在庫がなくて値札もない商品は、そのまま届く。仕入れの途中で替える値段は、値札を替えるまで届かない
   price("ファスナー 30cm 紺",200);has(T("gpane"),/売価200円レジの売価200円/);not(T("gpane"),/値札を/);nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[3].querySelector("td").click();B("pane","売価を変える");inp($("pane").querySelector("[data-price]"),160);open("ファスナー 20cm 紺");has(T("gpane"),/売価150円レジの売価150円/);nav("仕入れ");$("blist").querySelector("[data-d] td").click();$("rows").children[3].querySelector("td").click();B("pane","値札を貼った");has(T("pane"),/値札とレジを160円にしました/);open("ファスナー 20cm 紺");has(T("gpane"),/レジの売価160円/);
   // 食い違い: どちらかを選ぶまで動かない

@@ -31,6 +31,7 @@ import {
 } from "../parts";
 import { $, digits, focusIn, have, plain } from "../shared";
 import { S, SCENE, on } from "../state";
+import { CONFIG, LINK } from "../words";
 import { Connect, blank, linkText, linkView, pressLink, probe, toLink } from "./connect";
 import { summary } from "./home";
 import { deptOptions } from "./regist";
@@ -126,7 +127,7 @@ const CONF: { id: string; sec: string; t: string; now: () => string; icon: React
   {
     id: "reg",
     sec: "レジ",
-    t: "レジとのつながり",
+    t: LINK.title,
     now: linkText,
     icon: <path d="M4 13h16v7H4zM7 13V5h10v8M10 9h4" />,
   },
@@ -423,7 +424,7 @@ function Body() {
     return (
       <>
         <H2>まだ使えません</H2>
-        <p>この設定は、作っている途中です。</p>
+        <p>{CONFIG.notReady}</p>
       </>
     );
   if (S.cpick === "size") return <Size />;

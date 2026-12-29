@@ -1,14 +1,15 @@
-// 設定とバックアップ、レジとのつながり
+// 設定とバックアップ、レジとの接続
 import { commands, type CmdError, type RegisterShop } from "../../lib/bindings";
+import { COMMON, LINK } from "../words";
 import type { Backup } from "./types";
 export type { RegisterLinkView, RegisterShop } from "../../lib/bindings";
 
-// レジとのつながり（58）。検査の見本はその場で返事をするので、await を使わず .then でつなぐ
+// レジとの接続（58）。検査の見本はその場で返事をするので、await を使わず .then でつなぐ
 type Asked<T> = Promise<{ status: "ok"; data: T } | { status: "error"; error: CmdError | string }>;
 type Told<T> = { v: T; no?: undefined } | { v?: undefined; no: string };
 /** 裏側が決めた文だけを通す。文字だけの返事と例外は、中に鍵が入りうるので出さない（UI-LINK-D1） */
-const told = <T>(asked: Asked<T>, next = "もう一度押してください"): Promise<Told<T>> => {
-  const lost = { no: `返事がありません。${next}` };
+const told = <T>(asked: Asked<T>, no = COMMON.noReply): Promise<Told<T>> => {
+  const lost = { no };
   return asked.then(
     (r) => {
       if (r.status === "ok") return { v: r.data };
@@ -19,7 +20,7 @@ const told = <T>(asked: Asked<T>, next = "もう一度押してください"): P
   );
 };
 /** 今の接続を、Square に 1 回確かめる */
-export const askNow = () => told(commands.checkRegisterLink(), "設定を開き直してください");
+export const askNow = () => told(commands.checkRegisterLink(), LINK.noReply);
 /** no 断られた訳 / shops 選べる店 / shop つないだ店 */
 export type Joined =
   | { no: string; shops?: undefined; shop?: undefined }

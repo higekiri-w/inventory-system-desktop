@@ -1,4 +1,4 @@
-// 設定の「レジとのつながり」の右の面。今の状態を確かめ、Square の鍵を受け取ってつなぐ（58）
+// 設定の「レジとの接続」の右の面。今の状態を確かめ、Square の鍵を受け取ってつなぐ（58）
 import type { MouseEvent } from "react";
 import { all } from "../data/goods";
 import {
@@ -15,6 +15,7 @@ import { held, send } from "../data/send";
 import { Btn, Err, H2, Notice, Slim, view } from "../parts";
 import { $, focusIn, soon } from "../shared";
 import { S, on } from "../state";
+import { COMMON, LINK } from "../words";
 import { summary } from "./home";
 import { lrest, makeLinks } from "./link";
 import { goTo } from "./shell";
@@ -23,9 +24,9 @@ import { goTo } from "./shell";
 let now: RegisterLinkView | null | undefined;
 /** 状態を読めなかった訳 */
 let bad = "";
-/** 「鍵を貼り直す」を押した */
+/** 「アクセストークンを変更」を押した */
 let again = false;
-/** 「もう一度つなぐ」を押して、返事を待っている */
+/** 「再接続」を押して、返事を待っている */
 let trying = false;
 /** つないだ直後だけ。left は、コピーに鍵が残ったかもしれない */
 let did: { left: boolean } | null = null;
@@ -45,12 +46,12 @@ export const linkView = view();
 
 // config.tsx の一覧が、読み込む時に受け取る。const だと、互いに読み込む順で、まだ無いことがある
 export function linkText(): string {
-  if (bad) return "つながっているか分かりません";
-  if (now === undefined) return "確かめています";
-  if (again) return "鍵を貼り直しています";
-  if (!now) return "まだつないでいません";
-  if (now.problem === "needs_reconnect") return "つなぎ直しが必要です";
-  return now.problem ? "つながりません" : "つながっています";
+  if (bad) return "接続状態を確認できません";
+  if (now === undefined) return COMMON.checking;
+  if (again) return "アクセストークンを変更中です";
+  if (!now) return "未接続";
+  if (now.problem === "needs_reconnect") return "再接続が必要です";
+  return now.problem ? "接続できません" : "接続済みです";
 }
 
 const box = () => document.querySelector<HTMLInputElement>("#cpane [data-key]");
@@ -99,7 +100,7 @@ function join(shop?: RegisterShop) {
   const key = box()?.value ?? "";
   const first = now === null;
   no = "";
-  busy = shop ? "つないでいます" : "確かめています";
+  busy = shop ? LINK.connecting : COMMON.checking;
   linkView.patch();
   send<Joined>({
     quiet: true,
@@ -157,12 +158,10 @@ const Shop = ({ seller, name }: { seller: string; name: string }) => (
 );
 const Form = () => (
   <>
-    <p style={{ marginTop: 14 }}>
-      {"手順書の「Square につなぐ」のとおりに、Squareで鍵を作り直してコピーし、下に貼ります。"}
-    </p>
+    <p style={{ marginTop: 14 }}>{LINK.guide}</p>
     <div className="ask">
       <label>
-        Squareの鍵
+        Squareのアクセストークン
         <input
           type="password"
           className={no ? "text bad" : "text"}
@@ -183,19 +182,19 @@ const Form = () => (
         <strong className="busy">{busy}</strong>
       ) : (
         <Btn act="linkkey" cls={shops.length ? "sub2" : "main"}>
-          {now ? "つなぎ直す" : "確かめる"}
+          {now ? "再接続する" : "確認"}
         </Btn>
       )}
       {shops.length > 0 && (
         <>
-          <h3 tabIndex={-1}>この店につなぎますか</h3>
-          <p>つなぐと、後から替えられません。違う店なら、鍵を貼り直してください。</p>
+          <h3 tabIndex={-1}>{LINK.askShop}</h3>
+          <p>{LINK.shopIsFinal}</p>
           {shops.map(({ id, seller, name }) => (
             <div key={id}>
               <Shop seller={seller} name={name} />
               {!busy && (
                 <Btn act="linkyes" cls="main" name={id}>
-                  この店につなぐ
+                  接続する
                 </Btn>
               )}
             </div>
@@ -249,37 +248,33 @@ function State({ x }: { x: RegisterLinkView | null }) {
   const ok = !!x && !old && !off;
   return (
     <>
-      {ok && !did && !again && <p className="lead">つながっています。</p>}
+      {ok && !did && !again && <p className="lead">{LINK.ok}</p>}
       {off && (
         <Notice
-          first="レジとつながりません。"
+          first={LINK.offline}
           act={
             trying ? (
-              <strong className="busy">確かめています</strong>
+              <strong className="busy">{COMMON.checking}</strong>
             ) : (
               <Btn act="linktry" cls="undo">
-                もう一度つなぐ
+                再接続
               </Btn>
             )
           }
         >
-          インターネットを確かめてください。つながると、この表示が変わります。
+          {COMMON.checkNet}
         </Notice>
       )}
-      {old && <Notice first="つなぎ直しが必要です。" />}
+      {old && <Notice first={LINK.reconnect} />}
       {x && <Shop seller={x.seller} name={x.shop} />}
-      {did?.left && (
-        <Notice first="コピーした鍵が残っています。">
-          メモ帳などで、別の文字をコピーしてください。
-        </Notice>
-      )}
-      {(old || off) && <p style={{ marginTop: 14 }}>商品や仕入れは、そのまま使えます。</p>}
+      {did?.left && <Notice first={LINK.keyLeft}>{LINK.copyOther}</Notice>}
+      {(old || off) && <p style={{ marginTop: 14 }}>{LINK.othersWork}</p>}
       {x && !again && on("sales") && <Received />}
       {!x || old || again ? <Form /> : <More off={off} />}
       {ok && !again && (
         <p className="bare">
           <Btn act="linkagain" cls="undo">
-            鍵を貼り直す
+            アクセストークンを変更
           </Btn>
         </p>
       )}
@@ -288,11 +283,11 @@ function State({ x }: { x: RegisterLinkView | null }) {
           list={
             ok
               ? [
-                  ["regoff", "つながらないとき"],
+                  ["regoff", "接続できないとき"],
                   ["regexp", "期限が切れたとき"],
-                  ["regnew", "初めてつなぐとき"],
+                  ["regnew", "初めて接続するとき"],
                 ]
-              : [["regon", "つながったとき"]]
+              : [["regon", "接続できたとき"]]
           }
         />
       )}
@@ -301,13 +296,14 @@ function State({ x }: { x: RegisterLinkView | null }) {
 }
 export function Connect() {
   linkView.useKey();
+  const [first, ...more] = bad.split(/(?<=。)/);
   return (
     <>
-      <H2>{did ? "つながりました" : now === null ? "Squareにつなぐ" : "レジとのつながり"}</H2>
+      <H2>{did ? LINK.done : now === null ? "Squareに接続" : LINK.title}</H2>
       {bad ? (
-        <Notice first={bad} />
+        <Notice first={first}>{more}</Notice>
       ) : now === undefined ? (
-        <p>確かめています。</p>
+        <p>{COMMON.checking}</p>
       ) : (
         <State x={now} />
       )}

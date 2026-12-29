@@ -463,8 +463,8 @@
   #goods .sheet { scroll-padding-top: 40px; }  /* 上へ動いたとき、選んだ行が見出しの下に隠れないようにする */
   /* 警告（UI_TECH_STACK）。その場で直すボタンは、文の下の行に、文の頭とそろえて置く */
   .nt { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 6px; } .nt p { flex: 1; min-width: 0; } .nt svg { flex: none; width: 26px; height: 26px; }
-  .nt.warn { border: 2px solid #b3261e; background: #fbeceb; } .nt.warn b { color: #b3261e; }
-  /* レジとのつながり */
+  .nt.warn { border: 2px solid #b3261e; background: #fbeceb; } .nt.warn b { color: #b3261e; } .nt b { display: block; } .nt p { word-break: auto-phrase; }
+  /* レジとの接続 */
   #cpane .nt { flex-wrap: wrap; margin: 10px 0; } #cpane .nt p { flex-basis: 200px; } #cpane .nt > :is(button, .busy) { margin: 0 0 4px 36px; }
   #cpane .busy { display: block; margin-top: 14px; } #cpane .nt > .busy { margin-top: 0; line-height: 40px; } #cpane h3 { margin-top: 18px; } #cpane .ask :is(label, .err) + button { margin-top: 12px; }
   /* ここから下だけが、下絵に足したもの */

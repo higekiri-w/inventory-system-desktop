@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// 設定の「レジとのつながり」。店の版の入口を、裏側の返事だけを作り物にして開く（58）
+// 設定の「レジとの接続」。店の版の入口を、裏側の返事だけを作り物にして開く（58）
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -130,9 +130,9 @@ async function open(first: unknown) {
   );
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   nav("設定");
-  expect(pane()).toBe("レジとのつながり確かめています。");
+  expect(pane()).toBe("レジとの接続確認中です");
   expect(took()).toEqual([NOW]);
-  expect(list()).toBe("確かめています");
+  expect(list()).toBe("確認中です");
   await ok(first);
 }
 beforeEach(() => {
@@ -159,55 +159,57 @@ afterEach(() => {
 
 it("REQ-905: 初めて: 確かめると店が出て、名を見て選んだ店につなぐ", async () => {
   await open(null);
-  expect(buttons()).toEqual(["確かめる"]);
-  expect(text($("clist"))).toBe("レジレジとのつながりまだつないでいません");
-  expect(pane()).toContain("手順書の「Square につなぐ」のとおりに");
+  expect(buttons()).toEqual(["確認"]);
+  expect(text($("clist"))).toBe("レジレジとの接続未接続");
+  expect(pane()).toContain("手順書の「Square に接続する」に沿って");
   expect(box()?.type).toBe("password");
   paste(KEY);
-  press("確かめる");
+  press("確認");
   expect(took()).toEqual([check()]);
-  expect(pane()).toContain("確かめています");
+  expect(pane()).toContain("確認中です");
   expect(boxLive()).toBe(false);
   nav("商品"); // 待つ間は、ほかへ移れない
   await ok({ connected_before: false, shops: [L1, L2] });
-  expect(document.activeElement?.textContent).toBe("この店につなぎますか");
-  expect(pane()).toContain("つなぐと、後から替えられません。違う店なら、鍵を貼り直してください。");
+  expect(document.activeElement?.textContent).toBe("この店舗に接続しますか");
+  expect(pane()).toContain(
+    "接続後は、店舗を変更できません。店舗が違う場合は、アクセストークンを貼り直してください。",
+  );
   expect(box()?.value).toBe(KEY);
-  expect(buttons()).toEqual(["確かめる", "この店につなぐ", "この店につなぐ"]);
+  expect(buttons()).toEqual(["確認", "接続する", "接続する"]);
   click(pick("別の事業者", "二号店"), 400); // 続け押し
   expect(took()).toEqual([]);
   click(pick("別の事業者", "二号店"));
   expect(took()).toEqual([join("L2")]);
-  expect(pane()).toContain("つないでいます");
+  expect(pane()).toContain("接続中です");
   expect(boxLive()).toBe(false);
   const old = box();
   await ok({ key_left_in_clipboard: false });
   expect(old?.value).toBe("");
-  expect(pane()).toBe("つながりました事業者別の事業者店舗二号店鍵を貼り直す");
-  expect(document.activeElement?.textContent).toBe("つながりました");
+  expect(pane()).toBe("接続しました事業者別の事業者店舗二号店アクセストークンを変更");
+  expect(document.activeElement?.textContent).toBe("接続しました");
   expect(box()).toBe(null);
-  expect(text($("clist"))).toContain("つながっています");
+  expect(text($("clist"))).toContain("接続済みです");
 }, 30_000);
 
 it("REQ-905: 別の鍵に替えたら、前の鍵の店は消える。断られたら欄の下に出し、同じ鍵でもう一度押せる", async () => {
   await open(null);
   paste(KEY);
-  press("確かめる");
+  press("確認");
   took();
   await ok({ connected_before: false, shops: [L1] });
   paste("synthetic-other");
-  expect(buttons()).toEqual(["確かめる"]);
+  expect(buttons()).toEqual(["確認"]);
   const again = () => {
     expect(box()?.value).toBe("synthetic-other");
     expect(document.activeElement === box()).toBe(true);
-    press("確かめる");
+    press("確認");
     expect(took()).toEqual([check("synthetic-other")]);
   };
-  const lost = "返事がありません。もう一度押してください";
+  const lost = "応答がありません。もう一度お試しください。";
   box()?.focus();
   again();
-  await no(err("internal", "Square につながりません。", "E-1"));
-  expect(alert()).toBe("Square につながりません。（E-1）");
+  await no(err("internal", "Squareに接続できません。", "E-1"));
+  expect(alert()).toBe("Squareに接続できません。（E-1）");
   again();
   await no("invalid args: synthetic-other"); // 文字だけの返事は、そのまま出さない
   expect(alert()).toBe(lost);
@@ -216,24 +218,24 @@ it("REQ-905: 別の鍵に替えたら、前の鍵の店は消える。断られ�
   expect(alert()).toBe(lost);
   // 店を選んだ後の、最後の要求の失敗も同じ
   for (const [why, said] of [
-    [err("internal", "Square につながりません。", "E-2"), "Square につながりません。（E-2）"],
+    [err("internal", "Squareに接続できません。", "E-2"), "Squareに接続できません。（E-2）"],
     [new Error("synthetic-other"), lost],
   ]) {
     again();
     await ok({ connected_before: false, shops: [L1] });
-    press("この店につなぐ");
+    press("接続する");
     expect(took()).toEqual([join("L1", "synthetic-other")]);
     await no(why);
     expect(alert()).toBe(said);
-    expect(buttons()).toEqual(["確かめる"]);
+    expect(buttons()).toEqual(["確認"]);
   }
 }, 30_000);
 
 it("REQ-905: 鍵が古い: 前と同じ店なら、聞かずにつなぐ。コピーに残れば言う。貼り直す間は、前の状態を言わない", async () => {
   await open(link("needs_reconnect"));
-  expect(warned()).toEqual(["つなぎ直しが必要です。"]);
-  expect(list()).toBe("つなぎ直しが必要です");
-  expect(buttons()).toEqual(["つなぎ直す"]);
+  expect(warned()).toEqual(["レジとの再接続が必要です。"]);
+  expect(list()).toBe("再接続が必要です");
+  expect(buttons()).toEqual(["再接続する"]);
   paste(KEY);
   box()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   expect(took()).toEqual([check()]);
@@ -241,43 +243,43 @@ it("REQ-905: 鍵が古い: 前と同じ店なら、聞かずにつなぐ。コ�
   expect(took()).toEqual([join("L1")]);
   expect(boxLive()).toBe(false);
   await ok({ key_left_in_clipboard: true });
-  expect(warned()).toEqual(["コピーした鍵が残っています。"]);
+  expect(warned()).toEqual(["アクセストークンがクリップボードに残っています。"]);
   nav("設定");
   expect(took()).toEqual([NOW]);
-  expect([pane(), list()]).toEqual(["レジとのつながり確かめています。", "確かめています"]); // 前の状態を言わない
+  expect([pane(), list()]).toEqual(["レジとの接続確認中です", "確認中です"]); // 前の状態を言わない
   await ok(link());
-  expect(pane()).toBe("レジとのつながりつながっています。事業者見本の事業者店舗本店鍵を貼り直す");
-  press("鍵を貼り直す");
+  expect(pane()).toBe("レジとの接続接続済みです。事業者見本の事業者店舗本店アクセストークンを変更");
+  press("アクセストークンを変更");
   expect(document.activeElement === box()).toBe(true);
   paste(KEY);
-  press("つなぎ直す", 400); // 続け押し
+  press("再接続する", 400); // 続け押し
   expect(took()).toEqual([]);
-  press("つなぎ直す");
+  press("再接続する");
   expect(took()).toEqual([check()]);
-  await no(err("internal", "Square につながりません。"));
-  expect(alert()).toBe("Square につながりません。");
+  await no(err("internal", "Squareに接続できません。"));
+  expect(alert()).toBe("Squareに接続できません。");
   expect(pane()).toContain("店舗本店");
-  expect(pane()).not.toContain("つながっています");
-  expect(list()).toBe("鍵を貼り直しています");
+  expect(pane()).not.toContain("接続済みです");
+  expect(list()).toBe("アクセストークンを変更中です");
 }, 30_000);
 
 it("REQ-905: つながらない間だけ 30 秒ごとに見て、戻ったら替わる", async () => {
   await open(link("unreachable"));
-  expect(warned()).toEqual(["レジとつながりません。"]);
-  expect(list()).toBe("つながりません");
-  expect(buttons()).toEqual(["もう一度つなぐ"]);
+  expect(warned()).toEqual(["レジに接続できません。"]);
+  expect(list()).toBe("接続できません");
+  expect(buttons()).toEqual(["再接続"]);
   vi.advanceTimersByTime(29_000);
   expect(took()).toEqual([]);
   vi.advanceTimersByTime(1_000);
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
-  press("もう一度つなぐ", 100); // 面が替わっていないので、返事の直後でも押せる
+  press("再接続", 100); // 面が替わっていないので、返事の直後でも押せる
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
   vi.advanceTimersByTime(30_000);
   expect(took()).toEqual([NOW]);
   await ok(link());
-  expect(pane()).toContain("つながっています。");
+  expect(pane()).toContain("接続済みです。");
   vi.advanceTimersByTime(90_000);
   expect(took()).toEqual([]);
   // ほかの画面と、ほかの決まりを出している間は見ない
@@ -299,32 +301,33 @@ it("REQ-905: つながらない間だけ 30 秒ごとに見て、戻ったら替
   vi.advanceTimersByTime(30_000);
   expect(took()).toEqual([NOW]);
   await no(new Error("synthetic"));
-  expect(pane()).toBe("レジとのつながり返事がありません。設定を開き直してください");
-  expect(list()).toBe("つながっているか分かりません");
+  expect(pane()).toBe("レジとの接続応答がありません。設定を開き直してください。");
+  expect(list()).toBe("接続状態を確認できません");
+  expect(warned()).toEqual(["応答がありません。"]); // することは、次の行に出す
   expect(warned()).toHaveLength(1);
   vi.advanceTimersByTime(90_000);
   expect(took()).toEqual([]);
 }, 30_000);
 
-it("REQ-905: 「もう一度つなぐ」は、30 秒を待たずに 1 回だけ確かめる。だめなら、同じ警告とボタンに戻る", async () => {
+it("REQ-905: 「再接続」は、30 秒を待たずに 1 回だけ確かめる。だめなら、同じ警告とボタンに戻る", async () => {
   await open(link("unreachable"));
   const off = pane();
   const tried = () => {
-    expect(warned()).toEqual(["レジとつながりません。"]);
-    expect(pane()).toBe(off.replace("もう一度つなぐ", "確かめています"));
+    expect(warned()).toEqual(["レジに接続できません。"]);
+    expect(pane()).toBe(off.replace("再接続", "確認中です"));
     expect(buttons()).toEqual([]);
-    expect(document.activeElement?.textContent).toBe("レジとのつながり");
+    expect(document.activeElement?.textContent).toBe("レジとの接続");
   };
   vi.advanceTimersByTime(20_000);
-  press("もう一度つなぐ");
+  press("再接続");
   expect(took()).toEqual([NOW]);
   tried();
   vi.advanceTimersByTime(29_000); // 待つ間に、前の 30 秒が来ても、もう 1 つ送らない
   expect(took()).toEqual([]);
   await ok(link("unreachable"));
   expect(pane()).toBe(off);
-  expect(document.activeElement?.textContent).toBe("レジとのつながり");
-  press("もう一度つなぐ", 400); // 続け押し
+  expect(document.activeElement?.textContent).toBe("レジとの接続");
+  press("再接続", 400); // 続け押し
   expect(took()).toEqual([]);
   // 30 秒は、いまの返事から数え直す
   vi.advanceTimersByTime(29_000);
@@ -332,19 +335,19 @@ it("REQ-905: 「もう一度つなぐ」は、30 秒を待たずに 1 回だけ�
   vi.advanceTimersByTime(1_000);
   expect(took()).toEqual([NOW]);
   // 30 秒の確かめが走っている間に押したら、その返事を待つ
-  expect(buttons()).toEqual(["もう一度つなぐ"]);
-  press("もう一度つなぐ");
+  expect(buttons()).toEqual(["再接続"]);
+  press("再接続");
   expect(took()).toEqual([]);
   tried();
   await ok(link("unreachable"));
   expect(pane()).toBe(off);
-  expect(text($("cpane").querySelector(".nt.warn button"))).toBe("もう一度つなぐ");
-  press("もう一度つなぐ");
+  expect(text($("cpane").querySelector(".nt.warn button"))).toBe("再接続");
+  press("再接続");
   expect(took()).toEqual([NOW]);
   await ok(link());
-  const fine = "レジとのつながりつながっています。事業者見本の事業者店舗本店鍵を貼り直す";
+  const fine = "レジとの接続接続済みです。事業者見本の事業者店舗本店アクセストークンを変更";
   expect(pane()).toBe(fine);
-  expect(list()).toBe("つながっています");
+  expect(list()).toBe("接続済みです");
   // 30 秒の確かめが自分で面を替えた直後の押しも、替わった中身のボタンに当てない
   nav("設定");
   expect(took()).toEqual([NOW]);
@@ -352,26 +355,26 @@ it("REQ-905: 「もう一度つなぐ」は、30 秒を待たずに 1 回だけ�
   vi.advanceTimersByTime(30_000);
   expect(took()).toEqual([NOW]);
   await ok(link());
-  press("鍵を貼り直す", 400);
+  press("アクセストークンを変更", 400);
   expect(pane()).toBe(fine);
   // 待つ間に離れて戻る。もう一度つないで鍵を断られ、新しい鍵を貼った後に、離れる前の返事が届く
   nav("設定");
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
-  press("もう一度つなぐ");
+  press("再接続");
   expect(took()).toEqual([NOW]);
   nav("商品");
   nav("設定");
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
-  press("もう一度つなぐ");
+  press("再接続");
   expect(took()).toEqual([NOW]);
   await ok(link("needs_reconnect"));
-  expect(buttons()).toEqual(["つなぎ直す"]);
+  expect(buttons()).toEqual(["再接続する"]);
   const late = () => {
-    expect(warned()).toEqual(["つなぎ直しが必要です。"]);
+    expect(warned()).toEqual(["レジとの再接続が必要です。"]);
     expect(box()?.value).toBe(KEY);
-    expect(buttons()).toEqual(["つなぎ直す"]);
+    expect(buttons()).toEqual(["再接続する"]);
   };
   paste(KEY);
   late();
@@ -386,14 +389,14 @@ it("REQ-905: 開き直す・離れる・探すで、欄と店を始めに戻し�
   await open(null);
   const shops = async () => {
     paste(KEY);
-    press("確かめる");
+    press("確認");
     expect(took()).toEqual([check()]);
     await ok({ connected_before: false, shops: [L1] });
-    expect(buttons()).toEqual(["確かめる", "この店につなぐ"]);
+    expect(buttons()).toEqual(["確認", "接続する"]);
     return box();
   };
   paste(KEY);
-  press("確かめる");
+  press("確認");
   took();
   await no(err("validation", "断られた訳"));
   menu();
@@ -406,13 +409,13 @@ it("REQ-905: 開き直す・離れる・探すで、欄と店を始めに戻し�
   expect(took()).toEqual([NOW]);
   await ok(null);
   expect(box()?.value).toBe("");
-  expect(buttons()).toEqual(["確かめる"]);
+  expect(buttons()).toEqual(["確認"]);
   old = await shops();
   $("cq").value = "レジ";
   $("cq").dispatchEvent(new Event("input", { bubbles: true }));
   expect(old?.value).toBe("");
   expect(box()?.value).toBe("");
-  expect(buttons()).toEqual(["確かめる"]);
+  expect(buttons()).toEqual(["確認"]);
   expect(took()).toEqual([]);
   paste(KEY);
   old = box();
@@ -425,13 +428,13 @@ it("REQ-905: 開き直す・離れる・探すで、欄と店を始めに戻し�
   expect(took()).toEqual([NOW]);
   await ok(link(), -1);
   await ok(link("needs_reconnect"), -2);
-  expect(pane()).toContain("つながっています。");
+  expect(pane()).toContain("接続済みです。");
   nav("設定");
   took();
   await no(err("internal", "DB の文", "E-2"));
-  expect(pane()).toBe("レジとのつながりDB の文（E-2）");
+  expect(pane()).toBe("レジとの接続DB の文（E-2）");
   nav("文字の大きさ");
   took();
   await ok(null);
-  expect(pane()).toBe("まだ使えませんこの設定は、作っている途中です。");
+  expect(pane()).toBe("まだ使えませんこの設定は準備中です。");
 }, 30_000);

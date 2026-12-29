@@ -469,8 +469,8 @@
   #goods .sheet { scroll-padding-top: 40px; }  /* 上へ動いたとき、選んだ行が見出しの下に隠れないようにする */
   /* 警告（UI_TECH_STACK）。その場で直すボタンは、文の下の行に、文の頭とそろえて置く */
   .nt { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 6px; } .nt p { flex: 1; min-width: 0; } .nt svg { flex: none; width: 26px; height: 26px; }
-  .nt.warn { border: 2px solid #b3261e; background: #fbeceb; } .nt.warn b { color: #b3261e; }
-  /* レジとのつながり */
+  .nt.warn { border: 2px solid #b3261e; background: #fbeceb; } .nt.warn b { color: #b3261e; } .nt b { display: block; } .nt p { word-break: auto-phrase; }
+  /* レジとの接続 */
   #cpane .nt { flex-wrap: wrap; margin: 10px 0; } #cpane .nt p { flex-basis: 200px; } #cpane .nt > :is(button, .busy) { margin: 0 0 4px 36px; }
   #cpane .busy { display: block; margin-top: 14px; } #cpane .nt > .busy { margin-top: 0; line-height: 40px; } #cpane h3 { margin-top: 18px; } #cpane .ask :is(label, .err) + button { margin-top: 12px; }
 </style>
@@ -1786,38 +1786,38 @@ const CONF = {
   size: { sec: "見た目", t: "文字の大きさ", s: () => `画面の字と数字の大きさです。今は「${SIZES.find(x => x[0] === document.body.dataset.size)[1]}」`, i: '<path d="M3 19 9 5l6 14M5 14h8M15 19l3-8 3 8M16 17h4"/>' },
   low: { sec: "商品", t: "在庫が少ないときの知らせ", s: () => `ホームに出すかを、部門ごとに決めます。今は${all().filter(isLow).length}商品が出ています`, i: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>' },
   dept: { sec: "商品", t: "部門", s: () => `売上と日報を分ける種類です。今は${DEPTS.length}部門`, i: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>' },
-  reg: { sec: "レジ", t: "レジとのつながり", s: () => linkText(), i: '<path d="M4 13h16v7H4zM7 13V5h10v8M10 9h4"/>' },
+  reg: { sec: "レジ", t: "レジとの接続", s: () => linkText(), i: '<path d="M4 13h16v7H4zM7 13V5h10v8M10 9h4"/>' },
   tax: { sec: "日報", t: "消費税の率", s: () => `今は${rateAt(TODAY)}%。${future().length ? `${jday(future()[0][0])}から${future()[0][1]}%になります` : "変わる日が決まったら、先に入れておけます"}`, i: '<path d="M6 18 18 6"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>' },
   demo: { sec: "見本", t: "見本の場面", s: () => "ふだん見ない場面を出します", i: '<path d="M4 5h16v11H4zM9 20h6M12 16v4"/>' },
 };
 const demos = (...v) => v.map(([a, t]) => btn(a, `見本：${t}`, "undo")).join("");
-// レジとのつながり。鍵は欄の中だけに在る。初めてなら、出てきた店を見て選び、つなぎ直しなら、前と同じ店へ聞かずにつなぐ
+// レジとの接続。鍵は欄の中だけに在る。初めてなら、出てきた店を見て選び、つなぎ直しなら、前と同じ店へ聞かずにつなぐ
 const warn = (t, more = "", act = "") => `<div class="nt warn"><svg viewBox="0 0 24 24" role="img" aria-label="警告"><circle cx="12" cy="12" r="11" fill="#b3261e"/><path d="M12 6v7M12 16.6v1" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg><p><b>${t}</b>${more}</p>${act}</div>`;
 const join = { again: false, found: false, did: "" }; let jturned = 0;  // again は鍵を貼り直している、found は店が出ている、did はつないだ直後（left はコピーに鍵が残った）
 const jopen = () => { Object.assign(join, { again: false, found: false, did: "" }); jturned = Date.now(); };
-const linkText = () => join.again ? "鍵を貼り直しています" : { on: "つながっています", off: "つながりません", expired: "つなぎ直しが必要です", new: "まだつないでいません" }[reg.state];
+const linkText = () => join.again ? "アクセストークンを変更中です" : { on: "接続済みです", off: "接続できません", expired: "再接続が必要です", new: "未接続" }[reg.state];
 const jshop = () => slim2([["事業者", "見本の手芸店"], ["店舗", "本店"]]);
-const jrest = () => btn("linkkey", reg.state === "new" ? "確かめる" : "つなぎ直す", join.found ? "sub2" : "main") + (join.found ? `<h3 tabindex="-1">この店につなぎますか</h3><p>つなぐと、後から替えられません。違う店なら、鍵を貼り直してください。</p><div>${jshop()}${btn("linkyes", "この店につなぐ", "main").replace("data-act", 'data-name="L1" data-act')}</div>` : "");
+const jrest = () => btn("linkkey", reg.state === "new" ? "確認" : "再接続する", join.found ? "sub2" : "main") + (join.found ? `<h3 tabindex="-1">この店舗に接続しますか</h3><p>接続後は、店舗を変更できません。店舗が違う場合は、アクセストークンを貼り直してください。</p><div>${jshop()}${btn("linkyes", "接続する", "main").replace("data-act", 'data-name="L1" data-act')}</div>` : "");
 const jbox = () => $("cpane").querySelector("[data-key]");
 const jblank = () => { join.found = false; if (jbox()) jbox().value = ""; };  // ほかの画面へ移るとき。前の画面は隠れるだけで残る
 const jdraw = () => { const l = jbox().closest("label"); while (l.nextSibling) l.nextSibling.remove(); l.parentElement.insertAdjacentHTML("beforeend", jrest()); };  // 欄は作り直さない。貼った字が残る
 function regPane() {
   const s = reg.state, on = s === "on", off = s === "off", old = s === "expired", said = `<p style="margin-top:14px">`;
   const wait = all().some(unsent) ? [["届いていない売価", `${all().filter(unsent).length}商品`]] : [], left = lrest();
-  return `<h2 tabindex="-1">${join.did ? "つながりました" : s === "new" ? "Squareにつなぐ" : "レジとのつながり"}</h2>`
-    + (on && !join.did && !join.again ? `<p class="lead">つながっています。</p>` : "")
-    + (off ? warn("レジとつながりません。", "インターネットを確かめてください。つながると、この表示が変わります。", btn("linktry", "もう一度つなぐ", "undo")) : old ? warn("つなぎ直しが必要です。") : "")
-    + (s === "new" ? "" : jshop()) + (join.did === "left" ? warn("コピーした鍵が残っています。", "メモ帳などで、別の文字をコピーしてください。") : "")
-    + (off || old ? `${said}商品や仕入れは、そのまま使えます。</p>` : "")
+  return `<h2 tabindex="-1">${join.did ? "接続しました" : s === "new" ? "Squareに接続" : "レジとの接続"}</h2>`
+    + (on && !join.did && !join.again ? `<p class="lead">接続済みです。</p>` : "")
+    + (off ? warn("レジに接続できません。", "インターネット接続を確認してください。", btn("linktry", "再接続", "undo")) : old ? warn("レジとの再接続が必要です。") : "")
+    + (s === "new" ? "" : jshop()) + (join.did === "left" ? warn("アクセストークンがクリップボードに残っています。", "メモ帳などで、別の文字をコピーしてください。") : "")
+    + (off || old ? `${said}商品や仕入れの画面は、引き続き利用できます。</p>` : "")
     + (s === "new" || join.again ? "" : slim2([["最後に受け取った", reg.at], ["今日の会計", `${bills.length}件`], ...wait]))
-    + (s === "new" || old || join.again ? `${said}手順書の「Square につなぐ」のとおりに、Squareで鍵を作り直してコピーし、下に貼ります。</p><div class="ask"><label>Squareの鍵<input type="password" class="text" data-key autocomplete="off"></label>${jrest()}</div>`
+    + (s === "new" || old || join.again ? `${said}手順書の「Square に接続する」に沿って、Squareでアクセストークンを再発行してコピーし、下の欄に貼り付けてください。</p><div class="ask"><label>Squareのアクセストークン<input type="password" class="text" data-key autocomplete="off"></label>${jrest()}</div>`
       : on || left ? `<div class="ask">${on ? btn("regtry", "今すぐ受け取る", "main") : ""}${left ? btn("reglinks", `レジの商品と合わせる（あと${left}）`, "sub2") : ""}</div>` : "")
-    + (on && !join.again ? `<p class="bare">${btn("linkagain", "鍵を貼り直す", "undo")}</p>` : "")
-    + `<div class="ask">${on ? demos(["regoff", "つながらないとき"], ["regexp", "期限が切れたとき"], ["regnew", "初めてつなぐとき"]) : demos(["regon", "つながったとき"])}</div>`;
+    + (on && !join.again ? `<p class="bare">${btn("linkagain", "アクセストークンを変更", "undo")}</p>` : "")
+    + `<div class="ask">${on ? demos(["regoff", "接続できないとき"], ["regexp", "期限が切れたとき"], ["regnew", "初めて接続するとき"]) : demos(["regon", "接続できたとき"])}</div>`;
 }
 function jsend(yes) {
   const first = reg.state === "new"; err(jbox(), ""); jturned = Date.now();
-  if (!yes && !jbox().value.trim()) { join.found = false; jdraw(); err(jbox(), "鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください"); return; }
+  if (!yes && !jbox().value.trim()) { join.found = false; jdraw(); err(jbox(), "アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。"); return; }
   if (!yes && first) { join.found = true; jdraw(); $("cpane").querySelector("h3").focus(); return; }
   reg.state = "on"; Object.assign(join, { again: false, did: first ? "new" : "left" }); if (first) { makeLinks(); summary(); }
   cpaint(); $("cpane").querySelector("h2").focus(); if (first && lrest()) goTo(LINKGO, "in");

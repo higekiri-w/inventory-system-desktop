@@ -83,24 +83,24 @@ impl From<LinkError> for CmdError {
         let refused = |message: &str| BizError::ValidationFailed(message.to_string()).into();
         match error {
             LinkError::KeyUnreadable => refused(
-                "鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください",
+                "アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。",
             ),
             LinkError::NeedsReconnect => refused(
-                "この鍵ではつながりません。Square の画面で「Production」の鍵をコピーしてください",
+                "このアクセストークンでは接続できません。Squareの画面で「Production」のアクセストークンをコピーしてください。",
             ),
             LinkError::AnotherShop => {
-                refused("前につないだ店舗を確認できません。Square で店と営業状態を確かめてください")
+                refused("前回接続した店舗を確認できません。Squareで店舗と営業状態を確認してください。")
             }
             // NotConnected は `open` だけが返し、ここの command からは来ない
             LinkError::NoShop | LinkError::NotConnected => {
-                refused("つなげる店が見つかりません。もう一度「確かめる」を押してください")
+                refused("接続できる店舗が見つかりません。もう一度「確認」を押してください。")
             }
             LinkError::Unreachable => CmdError::internal(
-                "Square につながりません。インターネットを確かめて、もう一度押してください",
+                "Squareに接続できません。インターネット接続を確認して、もう一度お試しください。",
                 "レジにつながらない",
             ),
             LinkError::KeyNotSaved(error) => {
-                CmdError::internal("鍵をこの PC に保存できませんでした", error)
+                CmdError::internal("アクセストークンをこのパソコンに保存できませんでした。もう一度お試しください。", error)
             }
             LinkError::Db(error) => BizError::from(error).into(),
         }
@@ -162,7 +162,7 @@ pub(super) async fn off_runtime<R: tauri::Runtime, T: Send + 'static>(
     .await
     .unwrap_or_else(|error| {
         Err(CmdError::internal(
-            "レジとの接続の処理を終えられませんでした。もう一度お試しください",
+            "レジとの接続処理を完了できませんでした。もう一度お試しください。",
             error,
         ))
     })
@@ -308,7 +308,10 @@ mod tests {
             "{log}"
         );
         assert_eq!(said.len(), 10);
-        assert!(said[2].contains("この鍵ではつながりません"), "{said:?}");
+        assert!(
+            said[2].contains("このアクセストークンでは接続できません"),
+            "{said:?}"
+        );
         assert!(said[8].contains("needs_reconnect"), "{said:?}");
         assert!(said[9].contains("データベースエラー"), "{said:?}");
         let files = files(pc.dir.path());
@@ -361,32 +364,32 @@ mod tests {
             (
                 LinkError::KeyUnreadable,
                 CmdErrorKind::Validation,
-                "鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください",
+                "アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。",
             ),
             (
                 LinkError::NeedsReconnect,
                 CmdErrorKind::Validation,
-                "この鍵ではつながりません。Square の画面で「Production」の鍵をコピーしてください",
+                "このアクセストークンでは接続できません。Squareの画面で「Production」のアクセストークンをコピーしてください。",
             ),
             (
                 LinkError::AnotherShop,
                 CmdErrorKind::Validation,
-                "前につないだ店舗を確認できません。Square で店と営業状態を確かめてください",
+                "前回接続した店舗を確認できません。Squareで店舗と営業状態を確認してください。",
             ),
             (
                 LinkError::NoShop,
                 CmdErrorKind::Validation,
-                "つなげる店が見つかりません。もう一度「確かめる」を押してください",
+                "接続できる店舗が見つかりません。もう一度「確認」を押してください。",
             ),
             (
                 LinkError::Unreachable,
                 CmdErrorKind::Internal,
-                "Square につながりません。インターネットを確かめて、もう一度押してください",
+                "Squareに接続できません。インターネット接続を確認して、もう一度お試しください。",
             ),
             (
                 LinkError::KeyNotSaved(std::io::Error::other("合成の失敗")),
                 CmdErrorKind::Internal,
-                "鍵をこの PC に保存できませんでした",
+                "アクセストークンをこのパソコンに保存できませんでした。もう一度お試しください。",
             ),
             (
                 LinkError::Db(DbError::QueryFailed("合成の失敗".into())),

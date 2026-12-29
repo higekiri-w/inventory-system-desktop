@@ -53,7 +53,7 @@ const back = (id: number) => {
   return reply();
 };
 export const commands = {
-  // レジとのつながり。鍵は、空でなければ何でも通る
+  // レジとの接続。鍵は、空でなければ何でも通る
   checkRegisterLink: () => {
     const problem = { off: "unreachable", expired: "needs_reconnect" }[reg.state] ?? null;
     return reply(
@@ -62,7 +62,8 @@ export const commands = {
     );
   },
   checkRegisterKey: ({ key }: { key: string }) => {
-    const message = "鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください";
+    const message =
+      "アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。";
     if (!key.trim())
       return at({ status: "error", error: { kind: "validation", message, error_id: null } });
     const shops = [{ id: "L1", seller: "見本の手芸店", name: "本店" }];

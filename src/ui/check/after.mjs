@@ -85,8 +85,7 @@ const conf = (item, act) => {
   press("clist", item);
   press("cpane", act);
 };
-const online = (on) =>
-  conf("レジとのつながり", on ? "見本：つながったとき" : "見本：つながらないとき");
+const online = (on) => conf("レジとの接続", on ? "見本：接続できたとき" : "見本：接続できないとき");
 const fail = () => {
   nav("バックアップ");
   press("upane", "見本：次の");
@@ -462,10 +461,10 @@ const SCENES = {
     assert.match(text("lpane"), /^合わせる商品はありません/);
     eq(text("lnow"), "");
     // 決める商品が残っていれば、次へ進む。行を選んでも、入り直しても外れる
-    conf("レジとのつながり", "見本：初めてつなぐ");
+    conf("レジとの接続", "見本：初めて接続する");
     put($("cpane").querySelector("[data-key]"), "見本の鍵");
-    press("cpane", "確かめる");
-    press("cpane", "この店につなぐ");
+    press("cpane", "確認");
+    press("cpane", "接続する");
     for (const out of [
       () => press("lpane", "次の商品へ"),
       () => click($("llist").querySelector("td")),
