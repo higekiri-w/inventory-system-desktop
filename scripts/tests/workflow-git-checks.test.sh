@@ -790,6 +790,10 @@ debt_repo new-rule
 printf 'export default [{ rules: { "debt/words": "error", "debt/state": "error" } }];\n' > "$repo/eslint.config.js"
 debt_list "${DEBT_BASE%\}},\"src/c.ts\":{\"debt/state\":{\"count\":9}}}"
 debt_passes "規則とその一覧を一緒に足す"
+debt_repo named-late
+printf 'export default [{ rules: { "debt/words": "error", "jsx-a11y/x": "error" } }];\n' > "$repo/eslint.config.js"
+debt_list "${DEBT_BASE/'"count":1'/'"count":2'}"
+debt_stops "起点の一覧に在る規則の名を設定に書いて増やす" "DEBT: jsx-a11y/x 1 → 2"
 debt_repo first no-list
 debt_list "$DEBT_BASE"
 debt_passes "起点に一覧が無い"

@@ -77,11 +77,19 @@ assert_value "$output" rust false
 assert_value "$output" frontend false
 assert_value "$output" unknown false
 
-for path in src/features/example/view.tsx public/favicon.ico index.html package.json package-lock.json .npmrc tsconfig.json vite.config.ts vitest.config.ts eslint.config.js eslint-suppressions.json prettier.config.js .prettierrc.json .prettierignore components.json tailwind.config.ts; do
+for path in src/features/example/view.tsx public/favicon.ico index.html package.json package-lock.json .npmrc tsconfig.json vite.config.ts vitest.config.ts eslint.config.js prettier.config.js .prettierrc.json .prettierignore components.json tailwind.config.ts; do
     output="$(classify_paths "$path")"
     assert_contract "$output"
     assert_value "$output" frontend true
     assert_value "$output" unknown false
+done
+
+# MG-D4 / D-254: 一覧だけの差分は frontend だけを選ぶ。
+output="$(classify_paths eslint-suppressions.json)"
+assert_contract "$output"
+assert_value "$output" frontend true
+for key in rust workflow unknown; do
+    assert_value "$output" "$key" false
 done
 
 # MG-D4 / UI-USW-D5 の 6: T10 が窓の権限ファイルを直接読む。

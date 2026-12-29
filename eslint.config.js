@@ -22,7 +22,7 @@ const ban = (message, selectors) => ({
 /** 画面に出る字のどこかに pattern が在る所 */
 const text = (pattern) => [
   `Literal[value=${pattern}]`,
-  `TemplateElement[value.raw=${pattern}]`,
+  `TemplateElement[value.cooked=${pattern}]`,
   `JSXText[value=${pattern}]`,
 ];
 const debt = {
@@ -110,7 +110,7 @@ export default tseslint.config(
         { forbid: [{ element: "button", message: "src/ui/parts.tsx の部品を使う（D-253）" }] },
       ],
       complexity: ["error", 15],
-      "max-lines-per-function": ["error", 50],
+      "max-lines-per-function": ["error", { max: 50, IIFEs: true }],
       "max-lines": ["error", 800],
       "max-depth": ["error", 3],
       "max-params": ["error", 4],

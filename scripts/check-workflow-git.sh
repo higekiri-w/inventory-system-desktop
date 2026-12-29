@@ -163,7 +163,7 @@ try:
         was, now = totals(base), totals(head)
         old, new = show(sys.argv[1], RULES) or '', show('HEAD', RULES) or ''
         for rule, count in sorted(now.items()):
-            added = rule not in old and rule in new  # a rule this change brings has no total to compare with
+            added = rule not in was and rule not in old and rule in new  # a rule this change brings has no total to compare with
             if count > was.get(rule, 0) and not added:
                 print(f'{rule} {was.get(rule, 0)} → {count}。一覧に足さず、code を直す')
 except Exception as error:
