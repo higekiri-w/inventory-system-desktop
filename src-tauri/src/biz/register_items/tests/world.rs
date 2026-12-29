@@ -8,7 +8,7 @@ use crate::biz::inventory_service::{
     cancel_inventory_record, create_disposal, create_receiving, ReferenceType,
 };
 use crate::biz::product_service::{
-    revise_product_price, toggle_discontinue, update_product, PriceRevisionInput,
+    get_product, revise_product_price, set_discontinued, update_product, PriceRevisionInput,
 };
 use crate::biz::stock_ledger::{recompute_stock, test_support::insert_count};
 use crate::db::product_repo::NewProduct;
@@ -1118,8 +1118,10 @@ impl World {
         );
     }
 
+    /// 廃番にする。廃番なら、やめる
     pub fn discontinue(&mut self, p: &str) {
-        toggle_discontinue(&mut self.conn, p).unwrap();
+        let gone = get_product(&self.conn, p).unwrap().product.is_discontinued;
+        set_discontinued(&mut self.conn, p, !gone).unwrap();
     }
 
     fn first_label(&mut self, p: &str) {

@@ -952,7 +952,7 @@ fn test_restore_missing_req901_previous_set_keeps_products_values_right_before_r
     let discontinued = create(named("控えの後の廃番"));
     let recheck = create(named("控えの後の要再確認"));
     // 合成: 負の在庫数と、要再確認の写し（在庫数 9、範囲 7〜12）
-    crate::biz::product_service::toggle_discontinue(&mut conn, &discontinued.0).unwrap();
+    crate::biz::product_service::set_discontinued(&mut conn, &discontinued.0, true).unwrap();
     conn.execute(
         "UPDATE products SET stock_quantity = -4 WHERE product_code = ?1",
         [&discontinued.0],

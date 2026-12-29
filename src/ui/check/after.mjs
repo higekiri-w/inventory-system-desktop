@@ -282,9 +282,49 @@ const SCENES = {
         .querySelector("td"),
     );
     assert.match(text("gpane"), /^コットン糸みどり糸/);
-    // 変えて元に戻した売価は、同じ額が並び、レジが変わったとは言わない
+    // 貼ってある額へ戻せば、替える値札が無い（37 の SPEC-RITEM-D3）
     sell("コットン糸 赤", 590);
+    assert.match(item("コットン糸 赤").closest("tr").textContent, /値札がまだ/);
     sell("コットン糸 赤", 600);
+    assert.doesNotMatch(item("コットン糸 赤").closest("tr").textContent, /値札がまだ/);
+    // 売価の上限は、設計書の 999,999円
+    goods("コットン糸 赤");
+    press("gpane", "売価を変える");
+    for (const [v, over] of [
+      [999999, false],
+      [1000000, true],
+    ]) {
+      put($("gpane").querySelector("[data-job]"), v);
+      eq([v, $("ggo").hidden, /数が大きすぎる/.test(text("gpane"))], [v, over, over]);
+    }
+    press("gpane", "やめる");
+    // 貼ってある額は、レジの額とは別に持つ。つながらない間に札を替えると、2 つは違う
+    online(false);
+    const waits = (name) => /値札がまだ/.test(item(name).closest("tr").textContent);
+    sell("コットン糸 赤", 610);
+    press("gpane", "替えた");
+    for (const [v, on] of [
+      [590, true],
+      [610, false],
+      [600, true],
+      [610, false],
+      [600, true],
+    ]) {
+      sell("コットン糸 赤", v);
+      eq([v, waits("コットン糸 赤")], [v, on]);
+    }
+    press("gpane", "替えた");
+    online(true);
+    // 在庫が 0 の商品に、替える値札は無い
+    sell("コットン糸 青", 540);
+    eq(waits("コットン糸 青"), false);
+    // 登録の内容で変えて元に戻した売価は、同じ額が並び、レジが変わったとは言わない
+    for (const v of [590, 600]) {
+      goods("コットン糸 赤");
+      press("gpane", "登録の内容を直す");
+      put($("rprice"), v);
+      click($("rgo"));
+    }
     tags();
     told("", ["コットン糸 赤 600円 600円 600円"]);
     // つながらないときも、決めた額が出る。レジにまだ無い商品も
@@ -445,6 +485,8 @@ const SCENES = {
     settle();
     told("レジには、つながると届きます。", [RED, ...six(false).slice(1, 5)], { left: 3 });
     // つながらず、値札がまだの商品も在る
+    goods("コットン糸 青"); // 在庫が無いと、替える値札も無い
+    work("在庫数を直す", 1);
     sell("コットン糸 青", 490);
     settle();
     const blue = "コットン糸 青 510円 490円 510円";

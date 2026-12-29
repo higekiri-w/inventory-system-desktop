@@ -15,18 +15,60 @@ export const rval = (id: string) => $(id).value.normalize("NFKC").trim();
 export const rtitle = () =>
   [rval("rname"), rval("rsize"), rval("rcolor")].filter(Boolean).join(" ");
 
-// 数: m の商品は 0.1 刻みの小数、ほかは整数。打っていなければ null
 export function R2(x: number) {
   return Math.round(x * 100) / 100;
 }
 export function digits(v: string) {
   return v.normalize("NFKC").replace(/[^0-9]/g, "");
 }
-export function amount(v: string, unit: string) {
-  if (unit !== "m") return digits(v) ? +digits(v) : null;
-  const t = v.normalize("NFKC").replace(/[^0-9.]/g, "");
-  return /^\d*\.?\d*$/.test(t) && /\d/.test(t) ? R2(+t) : null;
+/** 全角の数字と「．」「－」だけを半角にする。丸付きの数字などは替えない。別の数になるため */
+export const half = (v: string) =>
+  v.replace(/[０-９．－]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+/** 数の欄の字を読む（SPEC-UNIT-D3、UI-WRITE-D7）。n は画面の数、whole は裏側へ送る整数（m は cm）、why は受けない訳。空なら n だけが無い。max を渡せば、それを越える数と、読んだ番号とみなす 8 桁から上（頭が 0 でも）を断る */
+export function amount(v: string, unit?: string, max?: number) {
+  const t = half(v.trim());
+  const m = unit === "m";
+  const [, a, b = ""] = (m ? /^(\d+)(?:\.(\d{1,2}))?$/ : /^(\d+)$/).exec(t) ?? [];
+  if (!a)
+    return { n: null, whole: 0, why: t && (m ? "0.01mまでの数で打つ" : "0から9の数字だけで打つ") };
+  const whole = m ? +a * 100 + +b.padEnd(2, "0") : +a;
+  const n = m ? whole / 100 : whole;
+  const big = max !== undefined && (a.length >= 8 || n > max);
+  return { n, whole, why: big ? "数が大きすぎる" : "" };
 }
+/** 欄に書いてある単位（data-u）と上限（data-max）で読む。打ったときも、−＋ と矢印も、ここを通る */
+export const typedIn = ({ value, dataset: { u, max } }: HTMLInputElement) =>
+  amount(value, u, max === undefined ? undefined : +max);
+/** 打った数の欄。同じ字を打ち直しても、−＋ と矢印で動かしても、ここに入る。欄を作り直せば、また打っていない欄になる */
+export const touched = new WeakSet<HTMLInputElement>();
+/** 数の欄に入ってから、まだ打っても押してもいない */
+let entered = false;
+/** 数の欄に渡す。入ったら、中の数を全部選ぶ。選ばないと、8 の後ろに 12 を打って 812 になる（UI-WRITE-D7）。
+ *  code から入った時は、打ちかけなら選ばない。1 度目に押した時は、browser の動きを止めて、自分で焦点を置いて選ぶ。
+ *  止めないと、もう選んである字の上を押した時に、browser が click の後で外すため。もう 1 度押せば、字の間に入れる */
+export const pickAll = {
+  onFocus: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
+    entered = true;
+    if (!touched.has(box)) box.select();
+  },
+  onInput: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
+    entered = false;
+    touched.add(box);
+  },
+  onMouseDown: (e: {
+    currentTarget: HTMLInputElement;
+    button: number;
+    preventDefault: () => void;
+  }) => {
+    const box = e.currentTarget;
+    if (e.button) return; // 右の押し
+    box.focus(); // 外から入ったなら、onFocus が entered を立てる
+    if (!entered) return;
+    e.preventDefault();
+    box.select();
+    entered = false;
+  },
+};
 /** 店の在庫 */
 export function have(i: Item) {
   return R2(i.base);
@@ -49,6 +91,12 @@ export function plain(v: string) {
 }
 /** 名前の順。数は数として比べる。localeCompare に渡す形は、比べるたびに並べ方を作り直すので、20 倍ほど遅い */
 export const byText = new Intl.Collator("ja", { numeric: true }).compare;
+/** 変わった所を 1 回だけ青くする。動きを減らす設定では、残る印だけ */
+export const flash = (...v: (Element | null | undefined)[]) => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const e of v.flatMap((x) => (x ? [x, ...x.querySelectorAll("*")] : [])))
+    e.animate([{ offset: 0, backgroundColor: "#0067c0", color: "#fff" }], 900);
+};
 export function dlgopen(id: string, on: boolean) {
   const d = document.getElementById(id) as HTMLDialogElement;
   if (on) d.showModal();
@@ -65,6 +113,13 @@ export function afterShut(e: MouseEvent) {
   if (!shut || e.detail < 2) return;
   e.preventDefault();
   e.stopImmediatePropagation();
+}
+/** 右の面が at に替わってから 0.5 秒の押し。替わった中身のボタンに当たらないように捨てる（UI-WRITE-D1）。
+ *  −＋ と、ほかの画面へ移るボタンは document が受けるので、そこへも伝えない。detail が 0 なのは、キーボードと検査 */
+export function soon(e: Pick<MouseEvent, "detail" | "stopPropagation">, at: number) {
+  const hit = e.detail > 0 && Date.now() - at < 500;
+  if (hit) e.stopPropagation();
+  return hit;
 }
 /** 左の目次のボタン */
 export function NAV(go: string) {
@@ -85,6 +140,11 @@ export const sign = (n: number) => `${n > 0 ? "＋" : n < 0 ? "−" : ""}${Math.
 export const neg = (n: number) => `${n}`.replace("-", "−");
 /** 店内コード */
 export const inst = (no?: string) => !!no && no.startsWith("24");
+/** この PC の今日。裏側が「今日」を決めるのと同じ時計 */
+export const today = () => {
+  const t = new Date();
+  return ymd(t.getFullYear(), t.getMonth() + 1, t.getDate());
+};
 export const ymd = (y: number, m: number, d: number) =>
   `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 export const dname = (x: Pick<Day, "y" | "m" | "d">) =>

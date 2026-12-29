@@ -74,7 +74,7 @@ SPEC-STK-CNT-D1〜D9（[棚卸しの数の置き場と在庫の求め直しの A
 
 **廃番切替:**
 1. product_codeで既存商品を取得
-2. is_discontinuedを反転
+2. 渡された値が今と同じなら、何も書かずに終える。違えば is_discontinued に書く
 4. operation_logsに記録（operation_type='product_discontinue'）
 
 **商品 CSV で足す（30 §4.8・§4.8.1）:**

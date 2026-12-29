@@ -112,7 +112,7 @@ fn create_product(state: State<AppState>, req: ProductCreateRequest) -> Result<P
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 fn update_product(state: State<AppState>, product_code: String, req: ProductUpdateRequest) -> Result<ProductUpdateResult, CmdError>
 ```
@@ -125,16 +125,16 @@ fn update_product(state: State<AppState>, product_code: String, req: ProductUpda
 
 **処理ステップ**: create_productと同パターン。biz::product_service::update_product()を呼ぶ
 
-#### toggle_discontinue コマンド
+#### set_discontinued コマンド
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
-fn toggle_discontinue(state: State<AppState>, product_code: String) -> Result<bool, CmdError>
+fn set_discontinued(state: State<AppState>, product_code: String, discontinued: bool) -> Result<(), CmdError>
 ```
 
-**処理ステップ**: biz::product_service::toggle_discontinue()を呼ぶ
+**処理ステップ**: biz::product_service::set_discontinued()を呼ぶ
 
 #### search_products コマンド
 
@@ -256,9 +256,9 @@ fn merge_partners(
 fn undo_partner_merge(state: State<AppState>) -> Result<(), CmdError>
 ```
 
-`PartnerKind` は IO の enum を `biz::product_service` の re-export で受ける（D-083 の allow list に足した）。まとめは、同じ相手どうしなら `validation`、どちらかが無ければ `not_found`。取り消しは、直前のまとめだけを戻す。もう取り消した、まとめが無い、消した名前がもう使われている、のどれかなら `validation`。付け替え、トランザクション、操作ログの判断を CMD に持たない（[30](30-biz-product-service.md) §4.7.5）。
+`PartnerKind` は IO の enum を `biz::product_service` の re-export で受ける（D-083 の allow list に足した）。統合は、同じ相手どうしなら `validation`、どちらかが無ければ `not_found`。取り消しは、直前の統合だけを戻す。もう取り消した、統合が無い、消した名前がもう使われている、のどれかなら `validation`。付け替え、トランザクション、操作ログの判断を CMD に持たない（[30](30-biz-product-service.md) §4.7.5）。
 
-まとめと取り消しの後に、画面が持つ値をどう直すかは [52](52-ui-write.md) の UI-WRITE-D2・D4 が決める。
+統合と取り消しの後に、画面が持つ値をどう直すかは [52](52-ui-write.md) の UI-WRITE-D2・D4 が決める。
 
 取引先を書く 7 つの command と、読む `list_suppliers_with_usage`・`list_wholesalers` は、main thread で動かさない（同じ UI-WRITE-D5）。
 
@@ -335,7 +335,7 @@ struct PriceHistoryEntry {
 
 get_product はキーの完全一致、search_products は20 §2.3を使い、元JANと店内コード（無ければ null）を含める。
 
-**処理ステップ**: product_repo::find_by_product_code()を呼ぶ。None → CmdError { kind: CmdErrorKind::NotFound }。応答型 `ProductWithRelations`（[20-io](20-io-product-repo.md) の JOIN 結果）。
+**処理ステップ**: product_repo::find_by_product_code()を呼ぶ。None → CmdError { kind: CmdErrorKind::NotFound }。応答型 `ProductWithRelations`（[20-io](20-io-product-repo.md) の JOIN 結果）。商品を直した直後にも呼ぶので、`#[tauri::command(async)]` で定義する（[52](52-ui-write.md) の UI-WRITE-D5・D7）。
 
 #### preview_product_csv
 

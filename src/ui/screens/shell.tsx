@@ -9,7 +9,7 @@ import { bar, held, hold, lostPaint, lostView } from "../data/send";
 import type { Delivery } from "../data/types";
 import { closeMenu, fit, toggleMenu, watchFit } from "../fit";
 import { ICON, Svg, view } from "../parts";
-import { $, NAV, R2, afterShut, amount, clock, digits } from "../shared";
+import { $, NAV, afterShut, clock, typedIn } from "../shared";
 import { S, SCENE, on } from "../state";
 import { boot } from "./boot";
 import { bulkWin } from "./bulk";
@@ -367,11 +367,16 @@ export const regTry = (): void => {
   summary();
 };
 
-/** −＋ と上下の矢印で、数の欄を増減する。m の商品だけは 0.1 ずつ */
+/** −＋ と上下の矢印で、数の欄を増減する。m の商品だけは 0.1 ずつ。受けない字は、動かさない */
 function bump(box: HTMLInputElement, n: number) {
-  const v = box.dataset.u === "m" ? (amount(box.value, "m") ?? 0) + n / 10 : +digits(box.value) + n;
-  box.value = String(R2(Math.max(0, v)));
+  const m = box.dataset.u === "m";
+  const { whole, why } = typedIn(box);
+  const to = String(m ? Math.max(0, whole + n * 10) / 100 : Math.max(0, whole + n));
+  if (why || to === box.value) return; // 0 から減らしただけで input を送ると、打ったことになる
+  box.value = to;
   box.dispatchEvent(new window.Event("input", { bubbles: true }));
+  // 続けて打つ数が、後ろにつながらない。select は、browser によって焦点も移す
+  box.setSelectionRange(0, to.length);
 }
 /** どの画面にもある操作を受け始め、始めの画面を開く */
 export function init(all: Record<Go, Route>) {
@@ -389,6 +394,7 @@ export function init(all: Record<Go, Route>) {
   document.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement;
     if (!(e.key === "ArrowUp" || e.key === "ArrowDown") || !t.matches(".step input")) return;
+    if (e.isComposing) return; // 変換の候補を選んでいる
     e.preventDefault();
     bump(t as HTMLInputElement, e.key === "ArrowUp" ? 1 : -1);
   });

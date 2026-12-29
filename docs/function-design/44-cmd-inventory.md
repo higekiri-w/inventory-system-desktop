@@ -261,7 +261,7 @@ struct ReceivingRecordWithSupplier {
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)] // 画面が待つ間に窓を止めない（52 の UI-WRITE-D5）
 fn create_disposal(
     state: State<AppState>,
     req: DisposalCreateRequest,

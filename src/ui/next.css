@@ -287,6 +287,8 @@
   .step { border-radius: 6px; overflow: hidden; border: 1px solid #8a8a8a; } .pane .step input, .step input { border: 0 !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; border-radius: 0 !important; } .step button, .pane .ask .step button { border: 0; border-radius: 0; box-shadow: none; }
   .sbox input { padding-left: 44px !important; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") no-repeat 12px center / 22px !important; }
   .find input:focus, .sbox input:focus, .form input:focus, .form select:focus, td.arrived input:focus { border-color: var(--blue) !important; box-shadow: 0 0 0 2px #0067c04d; outline: 0 !important; }
+  /* −＋ の間の欄の輪は、欄の中に描く。外に描くと、枠と「＋」に隠れて、左の端の線だけが見える */
+  .step input:focus-visible { outline: 3px solid var(--blue) !important; outline-offset: -3px; box-shadow: none !important; }
   .seg button, #sales .seg button, #vendor .seg button { border: 1px solid var(--line); background: #fff; font-weight: 400; } .seg button:first-child, #sales .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child, #sales .seg button:last-child { border-radius: 0 6px 6px 0; } .seg button[aria-pressed="true"] { background: var(--ink) !important; border-color: var(--ink) !important; color: #fff; }
   /* 一覧 */
   thead th { background: #e9eff5 !important; font-size: 16px; padding: 7px 0 6px; } tbody th, td { height: 50px; } tbody th { padding-top: 10px; font-size: 18px; } tr.end td, tbody th { border-bottom-color: #c3cad2; }
@@ -369,6 +371,11 @@
     #sales, #sheet, #sheet .left, .desk { display: block; overflow: visible; padding: 0; background: none; } :is(#paper, #ppaper) { width: auto; min-height: 0; padding: 0; margin: 0; }
     tfoot { display: table-row-group; }  /* 合計は、紙ごとに繰り返さず最後にだけ出す */
   }
+  /* ---- 直した所に残す、前の値と「取り消す」。赤い字と枠の色は .drop。前の値が 1 行に入れば、行の高さは変わらない ---- */
+  .unb { min-height: 24px; padding: 0 4px; font: inherit; font-size: 16px; font-weight: 400; background: #fff; border: 1px solid; border-radius: 6px; white-space: nowrap; }
+  .ex { display: block; font-size: 16px; line-height: 16px; color: var(--sub); font-weight: 400; white-space: normal; overflow-wrap: anywhere; } td.now1 { font-weight: 700; line-height: 1.2; white-space: nowrap; }
+  tr.did .word { line-height: 1.2; } .un { display: block; height: 24px; margin-left: -10px; color: var(--ink); font-size: 16px; font-weight: 700; }
+  .un1 { display: flex; align-items: center; gap: 14px; min-height: 40px; font-weight: 700; } .un1 .unb { min-height: 40px; padding: 0 14px; font-size: 18px; }
   /* ---- 確認の窓。一覧だけが動き、合計とボタンはいつも見える ---- */
   #cdlg { width: min(1040px, 94vw); max-height: 90vh; padding: 22px 28px 18px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #cdlg[open] { display: flex; flex-direction: column; } #cdlg::backdrop { background: #0006; }
   #cdlg h2 { font-size: 24px; } .chead { display: flex; align-items: baseline; gap: 20px; } #cfrom { color: var(--sub); }

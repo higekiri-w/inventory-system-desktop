@@ -18,12 +18,8 @@ export const commands = {
 	updateProduct: (productCode: string, req: ProductUpdateRequest_Deserialize) => typedError<ProductUpdateResult, CmdError>(__TAURI_INVOKE("update_product", { productCode, req })),
 	// 商品価格を改定する。
 	reviseProductPrice: (input: PriceRevisionInput) => typedError<PriceRevisionResult, CmdError>(__TAURI_INVOKE("revise_product_price", { input })),
-	/**
-	 *  廃番状態を切り替える
-	 *
-	 *  戻り値は is_discontinued の新しい値。
-	 */
-	toggleDiscontinue: (productCode: string) => typedError<boolean, CmdError>(__TAURI_INVOKE("toggle_discontinue", { productCode })),
+	// 商品を廃番にするか、廃番をやめる
+	setDiscontinued: (productCode: string, discontinued: boolean) => typedError<null, CmdError>(__TAURI_INVOKE("set_discontinued", { productCode, discontinued })),
 	// 商品を検索する（ページング対応）
 	searchProducts: (query: ProductSearchQuery) => typedError<PaginatedResult<ProductWithRelations>, CmdError>(__TAURI_INVOKE("search_products", { query })),
 	// 部門選択候補を全件取得する
@@ -34,9 +30,9 @@ export const commands = {
 	createSupplier: (name: string, defaultWholesalerId: number | null) => typedError<Supplier, CmdError>(__TAURI_INVOKE("create_supplier", { name, defaultWholesalerId })),
 	// 取引先名を変更する。
 	renameSupplier: (supplierId: number, name: string) => typedError<Supplier, CmdError>(__TAURI_INVOKE("rename_supplier", { supplierId, name })),
-	// メーカーか問屋の重複を残す側へまとめる。
+	// メーカーか問屋の重複を残す側へ統合する。
 	mergePartners: (kind: PartnerKind, sourceId: number, targetId: number) => typedError<null, CmdError>(__TAURI_INVOKE("merge_partners", { kind, sourceId, targetId })),
-	// 直前のまとめを取り消す。
+	// 直前の統合を取り消す。
 	undoPartnerMerge: () => typedError<null, CmdError>(__TAURI_INVOKE("undo_partner_merge")),
 	// メーカーのいつもの問屋を決める。null は直接。
 	setSupplierDefaultWholesaler: (supplierId: number, wholesalerId: number | null) => typedError<null, CmdError>(__TAURI_INVOKE("set_supplier_default_wholesaler", { supplierId, wholesalerId })),

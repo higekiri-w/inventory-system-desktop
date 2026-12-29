@@ -14,6 +14,8 @@ export interface Stop {
 }
 export type Answer = "yes" | "no";
 export interface Item {
+  /** 商品のキー。裏側へ送り返すだけで、画面に出さない */
+  key?: string;
   name: string;
   group: string;
   /** 大きさと色を続けたもの */
@@ -42,6 +44,8 @@ export interface Item {
   sale?: boolean;
   note?: string;
   tagWait?: boolean;
+  /** 「値札がまだ」の間、まだ貼ってある前の額。レジの額（reg）とは別 */
+  tag?: number | null;
   /** 知らせる数。"pace" は売れ方から、null は知らせない、無ければ部門の決まり */
   limit?: number | "pace" | null;
   /** ばらすと増える商品 */

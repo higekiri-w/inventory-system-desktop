@@ -185,7 +185,7 @@ pub fn set_receiving_item_year(
 }
 
 /// 今の数を保存する（棚卸しが無いときも使う。42、35「計数の保存」）。CMD は PC の今日を BIZ へ渡す
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn save_stock_count(
     state: State<AppState>,
@@ -199,7 +199,7 @@ pub fn save_stock_count(
 }
 
 /// 保存した数を 1 つ取り消す（42、35「計数の取り消し」）
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn cancel_stock_count(state: State<AppState>, count_id: i64) -> Result<(), CmdError> {
     let mut conn = state
@@ -239,6 +239,14 @@ pub fn list_recheck_products(state: State<AppState>) -> Result<Vec<CountRecovery
 // ---------------------------------------------------------------------------
 // テスト
 // ---------------------------------------------------------------------------
+
+#[test]
+fn test_stock_count_req205_runs_off_main_thread() {
+    crate::cmd::assert_commands_run_off_main_thread(
+        include_str!("stocktake_cmd.rs"),
+        &["save_stock_count", "cancel_stock_count"],
+    );
+}
 
 #[cfg(test)]
 mod tests {
