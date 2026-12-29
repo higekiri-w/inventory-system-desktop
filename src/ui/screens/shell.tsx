@@ -317,11 +317,11 @@ function take() {
   if (ok) stuck = false;
   return ok;
 }
-/** 消える数を見せて選んでもらっている間の、窓を閉じる物と、その数 */
 /** 打ちかけを積み、列が空になってから go。決めるボタンが使う */
 export function leave(go: () => void): void {
   if (take()) send({ done: go });
 }
+/** 消える数を見せて選んでもらっている間の、窓を閉じる物と、その数 */
 let asking: { bye: () => void; n: number } | null = null;
 const byeView = view();
 /** 窓の ×。書き終えてから bye を呼ぶ。待つ間か、欄へ戻した後にもう一度押したら、選ぶ窓を出す */
@@ -478,12 +478,12 @@ export function init(all: Record<Go, Route>) {
     if (box) bump(box, Number(t.dataset.step));
     if (t.dataset.go) goTo(t, t.closest("nav") ? "nav" : "in");
   });
-  // 書く物が残っている間は、窓を読み直させない。× と同じに、書き終わりを待つ（UI-WRITE-D11 の 4）
+  // 窓を読み直すキー。× と同じに打ちかけを積み、書く物が残っている間は読み直させない（UI-WRITE-D11 の 4）
   document.addEventListener(
     "keydown",
     (e) => {
-      if (bar.left && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")))
-        e.preventDefault();
+      if (e.key !== "F5" && !(e.ctrlKey && e.key.toLowerCase() === "r")) return;
+      if (!take() || bar.left) e.preventDefault();
     },
     true,
   );

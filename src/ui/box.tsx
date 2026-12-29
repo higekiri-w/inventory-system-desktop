@@ -108,6 +108,7 @@ import {
   sign,
   soon,
   stock,
+  touched,
   yen,
   yenOr,
 } from "./shared";
@@ -146,6 +147,7 @@ let drawn: Line[] = []; // 出している行。ほかの画面で足した行�
 const paneView = view();
 const lineView = view();
 const footView = view();
+const dayView = view(); // 届いた日の欄。別の仕入れを開いた時と、書いてある日に戻す時だけ作り直す
 const listView = view();
 const dlgView = view();
 
@@ -499,10 +501,11 @@ function PaneBody() {
           )}
         </>
       );
+    const list = exact(noOf(q)) ? f : f.slice(0, 8); // 番号の全部が合う商品は、ほかに選ぶ所が無いので全部出す
     return (
       <>
         <H2>届いた商品を選ぶ</H2>
-        {f.slice(0, 8).map((i, k) => (
+        {list.map((i, k) => (
           <button type="button" className="pick2" data-act="addhit" data-k={k} key={k}>
             {i.name}
             <small>
@@ -511,9 +514,9 @@ function PaneBody() {
             </small>
           </button>
         ))}
-        {f.length > 8 && (
+        {f.length > list.length && (
           <p className="quiet" style={{ marginTop: 10 }}>
-            ほか{f.length - 8}商品
+            ほか{f.length - list.length}商品
           </p>
         )}
       </>
@@ -631,7 +634,8 @@ function paneKey(e: KeyboardEvent) {
 /** 原価の欄を閉じる。「やめる」のほかは、全部ここを通り、打った原価に決める。読めなければ、その欄へ戻して false（UI-RCV-D2） */
 function shutCost() {
   if (edit !== "cost") return true;
-  const { n, why: no } = readCost(paneBox("cost").value);
+  const box = paneBox("cost");
+  const { n, why: no } = readCost(box.value);
   if (no || n === null) {
     ng("cost", no || "数を打つ");
     return false;
@@ -639,12 +643,13 @@ function shutCost() {
   edit = "";
   const l = dv().lines[cur()];
   const i = l.i;
-  if (n === costOf(l)) return true;
-  if (on("boxRest")) {
+  if (!touched.has(box)) return true;
+  if (!on("boxRest")) saveLine(l, { cost: n });
+  else if (n !== i.cost) {
     const was = l.oldCost ?? i.cost;
     saveItem(i, { cost: n, ...(i.once?.l === l ? { once: null } : {}) });
     saveLine(l, { oldCost: was === n ? null : was, priceChoice: null, tagged: null });
-  } else saveLine(l, { cost: n });
+  }
   keep();
   return true;
 }
@@ -658,6 +663,7 @@ function keep() {
       if (d !== dv()) return;
       S.cur = Math.max(0, Math.min(cur(), d.lines.length - 1));
       edit = "";
+      dayView.redraw();
       brows();
       paint();
       turned = Date.now();
@@ -677,8 +683,9 @@ export function take() {
   else resume(qty(k));
   return false;
 }
-/** 断られた訳を題の下に出し、焦点を題へ移す */
+/** 断られた訳を題の下に出し、焦点を題へ移す。商品を選ぶ面が出ていれば、仕入れの面に戻す */
 function deny(text: string) {
+  hitsFor = null;
   paint();
   why = text;
   turned = Date.now();
@@ -938,7 +945,6 @@ export function brows() {
 export function paint(big: number | null = null) {
   tooMany = big;
   bad = null;
-  dayBad = false;
   why = "";
   lineView.patch();
   paneView.redraw();
@@ -962,14 +968,16 @@ const nextOf = () => {
   const w = dv().lines.findIndex((l) => open(l).length);
   return w < 0 ? Math.max(0, dv().lines.length - 1) : w;
 };
-export function openBox(d: Delivery) {
+/** again は、同じ仕入れの読み直し。足せなかった番号を残す */
+export function openBox(d: Delivery, again = false) {
   S.result = null;
   S.dv = d;
   S.cur = nextOf();
   hitsFor = null;
   edit = "";
-  missed = [];
+  if (!again) missed = [];
   dirty = dayBad = false;
+  dayView.redraw();
   $("bq").value = "";
   if (!d.old) last = "";
   enter({ go: "box", d }, "in");
@@ -1212,6 +1220,7 @@ function remove() {
       const k = removeDelivery(d);
       if (S.kfrom === d) S.kfrom = null;
       resetBox();
+      dayView.redraw();
       brows();
       paint();
       S.bgone = [d, k];
@@ -1266,6 +1275,7 @@ function pickDay(e: ReactInputEvent<HTMLInputElement>) {
 }
 function Head() {
   const n = footView.useKey();
+  const day = dayView.useKey();
   const d = dv();
   const put = d.lines.filter((l) => l.put).length;
   return (
@@ -1283,7 +1293,7 @@ function Head() {
             max={now()}
             defaultValue={dateOf(d)}
             onInput={pickDay}
-            key={n}
+            key={day}
           />
           {(dayBad || blockOf(d)?.to === "bday") && <Err>{BAD_DAY}</Err>}
         </label>
@@ -1476,14 +1486,14 @@ function openRow(d: Delivery) {
   else if (!d.bad) reopen(d);
 }
 /** 途中の 1 件を読んで開く。名が替わった行は、今の名に替えて積む */
-const reopen = (d: Delivery) => {
+const reopen = (d: Delivery, again = false) => {
   send({
     read: true,
     what: d.house,
     ask: () => askDraft(d.id),
     done: ({ d: to, renamed }) => {
       swapDelivery(d, to);
-      openBox(to);
+      openBox(to, again);
       if (renamed) keep();
     },
   });
@@ -1491,7 +1501,7 @@ const reopen = (d: Delivery) => {
 /** 読んだ番号の相手を、もう一度確かめる */
 const reread = () => {
   leave(() => {
-    reopen(dv());
+    reopen(dv(), true);
   });
 };
 function Dword({ d }: { d: Delivery }) {

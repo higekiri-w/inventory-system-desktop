@@ -345,7 +345,13 @@ export async function tour(
       -1,
       [
         ...[N("boxes"), "#blist tr:nth-child(2)", "[data-act=repick]", "#rows input ← 9998"],
-        ...["[data-act=costedit]", "[data-cost] ← 99999.99", "[data-act=costok]", "#lostgo"],
+        ...[
+          "[data-act=costedit]",
+          "[data-cost] ← 99999.99",
+          "[data-act=costok]",
+          "#lostgo",
+          "#lostgo",
+        ],
         ...[N("boxes"), "#blist tr:nth-child(3)", "#bagain"],
         ...[N("boxes"), "#blist tr:nth-child(6)", "#bdel"],
         ...["#go", "#cgo"],

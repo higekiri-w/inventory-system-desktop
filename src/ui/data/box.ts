@@ -487,9 +487,10 @@ export const cancelJob = (d: Delivery, to: Delivery, done: () => void): Job<numb
     ask: async () => {
       const r = await commands.cancelInventoryRecord("receiving_record", record);
       const v = await finish();
-      if (v.status === "error") return v;
-      if (v.data !== null) return { status: "ok", data: v.data };
-      return r.status === "error" ? r : { status: "error", error: "取り消しを確かめられない" };
+      if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
+      if (v.status === "ok" && r.status === "error") return r; // まだ取り消していない
+      // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる（UI-WRITE-D11 の 5）
+      throw new Error("取り消した後を確かめられない");
     },
     look: finish,
     done: (rev) => {
