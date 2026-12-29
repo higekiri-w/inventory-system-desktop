@@ -190,7 +190,7 @@ Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` �
      - old_cost_centi, new_cost_centiも同様
 5. **productsをUPDATE**
    - ProductUpdatesを構築してproduct_repo::update_product()を呼ぶ
-   - 売価が変わるときは、まだ貼ってある値札の額（`old_tag_price`）も決める。決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、§4.4.1 と同じ関数を通る
+   - 売価が変わるときは、`old_tag_price` も決める。値の意味と決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、§4.4.1 と同じ関数を通る
 6. **操作ログ記録**
    - operation_type = "product_update"
    - summary = "商品を更新しました: {変更前の商品名}"

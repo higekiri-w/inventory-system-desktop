@@ -533,8 +533,12 @@ pub(super) fn update_product_in(
     Ok(ProductUpdateResult { warnings: vec![] })
 }
 
-/// 売価を直した後に、まだ貼ってある前の値札の額（37 の D3）。替える値札が無ければ None。
-/// 売価を書く前に、売価が変わるときだけ呼ぶ
+/// `old_tag_price` に、額の代わりに入れる印（37 の D3）。今の売価は、0 円の商品に初めて付けた
+pub(super) const TAG_FIRST: i64 = -1;
+/// 初めて付けた売価を、一度 0 円へ戻した。棚に札が在るか分からない
+pub(super) const TAG_UNSURE: i64 = -2;
+
+/// 売価を直した後の `old_tag_price`（37 の D3 の表）。売価を書く前に、売価が変わるときだけ呼ぶ
 fn old_tag_after(
     conn: &DbConnection,
     product_code: &str,
@@ -542,9 +546,17 @@ fn old_tag_after(
 ) -> Result<Option<i64>, BizError> {
     let products = product_repo::list_register_products(conn, Some(product_code))?;
     let product = products.first().ok_or(DbError::NotFound)?;
-    let on_shelf = product.old_tag_price.unwrap_or(product.selling_price);
-    let waits = product.most_stock > 0 && on_shelf != 0 && on_shelf != new_selling;
-    Ok(waits.then_some(on_shelf))
+    Ok(match product.old_tag_price {
+        None if product.selling_price == 0 => Some(TAG_FIRST),
+        Some(TAG_FIRST) if new_selling == 0 => Some(TAG_UNSURE),
+        Some(TAG_UNSURE) => Some(TAG_UNSURE),
+        old => {
+            let real = old.filter(|old| *old != TAG_FIRST);
+            let on_shelf = real.unwrap_or(product.selling_price);
+            let waits = product.most_stock > 0 && on_shelf != new_selling;
+            waits.then_some(on_shelf)
+        }
+    })
 }
 
 /// 売価・原価だけを安全に改定し、未紐付けの場合だけ取引先を補完する。
