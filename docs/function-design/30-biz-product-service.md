@@ -190,7 +190,7 @@ Rustでは通常fieldを `Option<T>`、clear可能fieldを `Option<Option<T>>` �
      - old_cost_centi, new_cost_centiも同様
 5. **productsをUPDATE**
    - ProductUpdatesを構築してproduct_repo::update_product()を呼ぶ
-   - 売価が変わるときは、まだ貼ってある値札の額（`old_tag_price`）も決める。決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、§4.4.1 と同じ関数を通る
+   - 売価が変わるときは、`old_tag_price` も決める。値の意味と決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、§4.4.1 と同じ関数を通る
 6. **操作ログ記録**
    - operation_type = "product_update"
    - summary = "商品を更新しました: {変更前の商品名}"
@@ -321,7 +321,8 @@ fn create_supplier(
 
 1. `name` を trim し、空文字は `BizError::ValidationFailed` とする
 2. 渡された問屋が無ければ `BizError::NotFound` とする
-3. `product_repo::find_or_create_supplier` を呼ぶ。同じ名前があれば、いつもの問屋も含めて何も変えずに、その行を返す。いつもの問屋を書くのは、新しく作ったときだけ
+3. 同じ名前があれば、いつもの問屋も含めて何も変えずに、その行を返す
+4. 無ければ `product_repo::find_or_create_supplier` で、いつもの問屋と一緒に作り、操作ログ `supplier_create` を書く（§4.7.8）
 
 ### 4.7.3 list_price_history（SPEC-PRV-D9 / REQ-102）
 
@@ -382,7 +383,7 @@ fn undo_partner_merge(conn: &mut DbConnection) -> Result<(), BizError>
 
 **取り消し**:
 
-1. `system_repo::latest_partner_log` で、統合と取り消しを合わせていちばん新しい操作ログを 1 件読む。それが統合でなければ `BizError::ValidationFailed`。だから、2 度押しても、もっと前の統合は動かない
+1. `system_repo::latest_partner_log` で、統合と取り消しを合わせていちばん新しい操作ログを 1 件読む。それが統合でなければ `BizError::ValidationFailed`。だから、2 度押しても、もっと前の統合は動かない。ほかの種類の操作ログは見ない。統合の後にメーカーや問屋を足しても替えても、取り消すのは同じ統合だ
 2. 1 つのトランザクションの中で `product_repo::unmerge_partner` を呼ぶ。消えた行を、元の ID と全部の列で書き戻す。その名前がもう使われていれば `BizError::ValidationFailed` で、先に名前を直すよう促す
 3. 操作ログに残した一覧のうち、次に当たるものだけを戻す
    - 商品・入庫・いつもの問屋: 今も残した側を指しているもの
@@ -420,7 +421,7 @@ fn set_supplier_default_wholesaler(
 
 問屋ごとのメーカーの数は、画面がこの一覧から数える。
 
-`set_supplier_default_wholesaler` は、メーカーのいつもの問屋を 1 つか、直接（None）に決める。無い問屋と無いメーカーは `NotFound`。商品と、過去の入庫の問屋は変えない。1 つの文の書込みなので TX を開かず、操作ログも書かない。
+`set_supplier_default_wholesaler` は、メーカーのいつもの問屋を 1 つか、直接（None）に決める。無い問屋と無いメーカーは `NotFound`。商品と、過去の入庫の問屋は変えない。今と同じ問屋なら、何も書かずに成功する。替わるときは、操作ログ `supplier_wholesaler_update` も書く（§4.7.8）。
 
 ### 4.7.7 問屋の一覧・作成・変更（D-178 / REQ-108）
 
@@ -433,9 +434,26 @@ fn update_wholesaler(conn: &DbConnection, wholesaler_id: i64, name: &str, year_e
 1. 名前は trim し、空は `ValidationFailed`（「問屋名を入力してください」）。同じ名前の別の行があれば `ValidationFailed`（「同じ名前の問屋が既にあります」。SPEC-SUP-D3 と同じ検査。作成でも既存の行を返さない: 境の違う行を黙って返さないため）
 2. 年内の境は trim し、空と None は境なし（NULL）。値があれば `MM-DD` の形（2 桁の数字・`-`・2 桁の数字）と、閏年でない年の暦の日（01-01〜12-31）であることを検査する。`02-29` は年で有無が変わるので拒む。外れれば `ValidationFailed`（「年内の境は 12-20 のように月と日を 2 桁ずつで入力してください（2 月 29 日は使えません）」）
 3. `update_wholesaler` は不存在の ID を `NotFound`、名前も境も同じなら書かずに今の行を返す（同値 no-op）。変わるときは `product_repo::update_wholesaler` で `updated_at` と一緒に書く
-4. 1 つの文の書込みなので TX を開かない。操作ログは書かない（統合と違い、過去の記録が指す相手を付け替えない。境の変更が完了済みの評価額を変えないことは [35](35-biz-stocktake-service.md) の「完了」）
+4. 作ったときは操作ログ `wholesaler_create`、変わったときは `wholesaler_update` を書く（§4.7.8）。境の変更が完了済みの評価額を変えないことは [35](35-biz-stocktake-service.md) の「完了」
 
 問屋の削除は持たない。重複は統合する（§4.7.5。[master-tables](../db-design/master-tables.md) §3a）。
+
+### 4.7.8 足す・替えるときの操作ログ（SPEC-SUP-D9 / REQ-106・107・108）
+
+バックアップを戻す前の確かめは、「最後の記録」の時刻を、今と戻した後で並べる（[51](51-ui-restore.md) の UI-RST-D2）。その時刻は操作ログから読む（[71](71-mnt-backup.md) §71.12）。だから、取引先を足すか替えたときも操作ログを書く。書かないと、時刻が同じに見えるのに、その変更が消える。
+
+| `operation_type` | 書くとき | `summary` | `detail_json` の key |
+|---|---|---|---|
+| `supplier_create` | メーカーを新しく作った（§4.7.2） | 取引先を追加しました: 〈名〉 | `supplier_id` |
+| `supplier_wholesaler_update` | いつもの問屋が替わった（§4.7.6） | 取引先の問屋を変更しました: 〈メーカーの名〉 | `supplier_id`・`old_wholesaler_id`・`new_wholesaler_id`（直接は null） |
+| `wholesaler_create` | 問屋を作った（§4.7.7） | 問屋を追加しました: 〈名〉 | `wholesaler_id` |
+| `wholesaler_update` | 名前か年内の境が変わった（§4.7.7） | 問屋を変更しました: 〈新しい名〉 | `wholesaler_id`・`old_name`・`new_name`・`old_year_end_cutoff`・`new_year_end_cutoff`（境なしは null） |
+
+- 1 回の書込みに 1 行。書込みと操作ログは同じトランザクションに入れ、どちらかに失敗したら両方を戻す。改名と統合（§4.7.4・§4.7.5）と同じ形だ
+- 値が変わらないときと、断ったときは書かない。もう在る名前でメーカーを足したとき、同じ問屋をもう一度選んだとき、同じ名前と境で保存したときがこれに当たる。書くと、消える変更が無いのに「最後の記録」が進む
+- `wholesaler_update` は、名前だけを直したときも、境の前と後を両方残す。2 つは 1 回の保存で一緒に書くためだ
+- 種類の名に `partner_merge`・`partner_merge_undo` は使わない。取り消しが、いちばん新しい統合を探すときに見る名だからだ（§4.7.5）
+- 4 つの関数は `&DbConnection` を受けたまま、`unchecked_transaction` で始める。呼ぶのは DB を占有した CMD だけで、トランザクションの中からは呼ばない。中から書こうとするとエラーになり、何も書かれない
 
 ---
 

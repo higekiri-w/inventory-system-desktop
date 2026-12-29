@@ -418,7 +418,7 @@ fn test_draft_req201_lost_reply_returns_the_first_result_and_enters_once() {
     edit.revision = 2;
     assert!(save_receiving_draft(&mut db, edit).is_err());
     // 確定の後に境を直しても数え直しても、送った要求には聞き直さない
-    product_service::update_wholesaler(&db, house, "問屋 A", Some("11-30")).unwrap();
+    crate::db::product_repo::update_wholesaler(&db, house, "問屋 A", Some("11-30")).unwrap();
     crate::biz::stock_ledger::test_support::insert_count(&db, "R", 5, "2026-12-14", 0);
     let again = commit_receiving_draft(&mut db, sent.clone()).unwrap();
     assert!(again.receipt.idempotent_replay && !again.receipt.created);
@@ -1422,6 +1422,31 @@ fn test_partner_req107_req201_draft_commits_to_the_remaining_partner() {
             PartnerKind::Wholesaler => assert_eq!(partner, (1, 2)),
         }
     }
+}
+
+#[test]
+fn test_partner_req107_undo_skips_other_partner_logs() {
+    // REQ-107・108 / 30 §4.7.5: 統合の後に足す・替えるをしても、取り消すのはその統合。もっと前の統合は動かない
+    let (_dir, mut db) = partners();
+    merge_partners(&mut db, PartnerKind::Supplier, 4, 3).unwrap();
+    merge_partners(&mut db, PartnerKind::Supplier, 1, 2).unwrap();
+    let house = create_wholesaler(&db, "東", None).unwrap().id;
+    product_service::update_wholesaler(&db, house, "東店", Some("12-31")).unwrap();
+    create_supplier(&db, "戊".into(), Some(house)).unwrap();
+    set_supplier_default_wholesaler(&db, 3, Some(house)).unwrap();
+    undo_partner_merge(&mut db).unwrap();
+    let makers: Vec<_> = list_suppliers_with_usage(&db)
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.id, s.default_wholesaler_id))
+        .collect();
+    assert_eq!(makers.len(), 4);
+    assert!(makers.contains(&(1, Some(1))) && makers.contains(&(3, Some(house))));
+    set_supplier_default_wholesaler(&db, 3, None).unwrap();
+    assert!(matches!(
+        undo_partner_merge(&mut db),
+        Err(BizError::ValidationFailed(_))
+    ));
 }
 
 #[test]

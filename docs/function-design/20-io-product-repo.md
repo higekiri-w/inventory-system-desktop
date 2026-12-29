@@ -184,7 +184,7 @@ fn update_product(conn: &DbConnection, product_code: &str, updates: &ProductUpda
 - maker_code: Option\<Option\<String\>\>
 - stock_unit: Option\<ProductStockUnit\>（D-119。値の検査〈個数の単位どうし〉は BIZ-01-D8、repo は code の文字列で SET するだけ）
 - is_discontinued: Option\<bool\>
-- old_tag_price: Option\<Option\<i64\>\>（まだ貼ってある、前の売価の値札の額。決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、repo は渡された値を書くだけ）
+- old_tag_price: Option\<Option\<i64\>\>（値の意味と決め方は [37](37-biz-register-items.md) の SPEC-RITEM-D3 で、repo は渡された値を書くだけ）
 
 **処理ステップ**:
 1. Someのフィールドだけ SET句に含めるUPDATEを構築
