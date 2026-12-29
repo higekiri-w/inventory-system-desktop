@@ -187,7 +187,8 @@ export interface Happened {
   record: number | null;
   /** 何があったか */
   what: string;
-  /** 業務日。時刻は、その日に書いたときだけ */
+  /** 業務日（YYYY-MM-DD）。day は、これを見せる形。時刻は、その日に書いたときだけ */
+  date: string;
   day: string;
   at: string;
   /** 別の日に書いたとき */

@@ -113,12 +113,6 @@ export function plain(v: string) {
 }
 /** 名前の順。数は数として比べる。localeCompare に渡す形は、比べるたびに並べ方を作り直すので、20 倍ほど遅い */
 export const byText = new Intl.Collator("ja", { numeric: true }).compare;
-/** 変わった所を 1 回だけ青くする。動きを減らす設定では、残る印だけ */
-export const flash = (...v: (Element | null | undefined)[]) => {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  for (const e of v.flatMap((x) => (x ? [x, ...x.querySelectorAll("*")] : [])))
-    e.animate([{ offset: 0, backgroundColor: "#0067c0", color: "#fff" }], 900);
-};
 export function dlgopen(id: string, on: boolean) {
   const d = document.getElementById(id) as HTMLDialogElement;
   if (on) d.showModal();

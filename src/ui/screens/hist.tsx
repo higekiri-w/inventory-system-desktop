@@ -18,6 +18,7 @@ import {
   sameRow,
   since,
   toRow,
+  undoable,
   type Answer,
   type StockHistoryGroup,
 } from "../data/hist";
@@ -53,7 +54,7 @@ const KINDS = [
 ];
 /** 取り消せない記録の、直し方（UI-HIST-D6） */
 const FIX: Partial<Record<StockHistoryGroup, string>> = {
-  stocktaken: "終えた棚卸しの数なので、取り消せません。",
+  stocktaken: "確定した棚卸しの数のため、取り消せません。",
   registered: "登録したときの数は、取り消せません。",
 };
 /** 0 件のとき、期間を言う */
@@ -152,7 +153,7 @@ function got(a: Answer, by: string) {
   }
   const { total_count: n } = a;
   const v = a.items.map(toRow);
-  will = `${n.toLocaleString("ja-JP")}件${n > 200 ? "（新しい200件を出しています）" : ""}`;
+  will = `${n.toLocaleString("ja-JP")}件${n > 200 ? "（新しい200件を表示しています）" : ""}`;
   if (!face) {
     const was = S.wpick;
     // 同じ条件で消えていたら、ほかの記録を黙って見せない（UI-HIST-D5）
@@ -234,11 +235,11 @@ const Say = ({ t, act, children }: { t: string; act?: string; children?: string 
   </tr>
 );
 function None() {
-  if (state === "slow") return <Say t="読んでいます" />;
+  if (state === "slow") return <Say t="読み込み中です" />;
   if (state === "lost")
     return (
-      <Say t={`履歴を読めませんでした。${lostWhy}`} act="wagain">
-        もう一度読む
+      <Say t={`履歴を読み込めませんでした。${lostWhy}`} act="wagain">
+        もう一度試す
       </Say>
     );
   if (!only && !free && !hits($("wq").value).length) return <Say t={noHit("wq", "商品")} />;
@@ -291,12 +292,11 @@ function Rows() {
 // ---- 右の面
 const Fix = ({ e }: { e: Happened }) =>
   FIX[e.group] && (
-    <p>{`${FIX[e.group]}今の数が違えば、商品の「在庫数を直す」で打ってください。`}</p>
+    <p>{`${FIX[e.group]}在庫数が違うときは、商品の「在庫数を直す」で入力してください。`}</p>
   );
 /** この記録を取り消せる。ばらした記録は、見本だけ */
 const own = (e: Happened) =>
-  e.record !== null &&
-  (e.group === "disposed" || e.group === "adjusted" || (e.group === "transferred" && on("all")));
+  undoable(e) || (e.record !== null && e.group === "transferred" && on("all"));
 function One({ e }: { e: Happened }) {
   const { i, n } = e;
   const unit = (v: Qty) => `${v}${i.unit}`;
@@ -360,10 +360,10 @@ function After({ f }: { f: Face }) {
       <p className="label">店の在庫</p>
       {b === null ? (
         <>
-          <p>今の在庫を読めませんでした</p>
+          <p>今の在庫を読み込めませんでした</p>
           <div className="ask">
             <Btn act="wseen" cls="sub2">
-              もう一度読む
+              もう一度試す
             </Btn>
           </div>
         </>
@@ -374,7 +374,7 @@ function After({ f }: { f: Face }) {
             <small>{i.unit}</small>
           </p>
           {a === b && f.stay && <p>{f.stay}</p>}
-          {i.range && <p>棚の数を「在庫数を直す」で打ってください。</p>}
+          {i.range && <p>棚の数を「在庫数を直す」で入力してください。</p>}
         </>
       )}
       {lost && (
@@ -453,7 +453,7 @@ function cancel({ i, n, after, group, what, record }: Happened) {
   const f = {
     ...{ i, a: stock(i) },
     title: loss ? `${what}の${amount}を取り消しました` : `${what}記録（${amount}）を取り消しました`,
-    stay: `${loss ? "この後に数えてあるので、" : ""}在庫は変わりません。`,
+    stay: `${loss ? "この後に数えた記録があるため、" : ""}在庫は変わりません。`,
   };
   const job: Pick<Job<{ v: unknown; now: Partial<Item> | null }>, "ask" | "look"> = loss
     ? unlossJob(i, id)
@@ -462,7 +462,7 @@ function cancel({ i, n, after, group, what, record }: Happened) {
     ...job,
     what: i.name,
     done: ({ v, now }) => {
-      forget(loss, id);
+      forget(i, "stock");
       wrote({ ...f, lost: loss ? (v as Lost) : undefined }, now);
     },
     refused: (why) => {
@@ -483,7 +483,7 @@ function redo({ i, b, lost }: Face) {
   const box = $("wpane").querySelector<HTMLInputElement>("[data-redo]");
   if (!box || !lost) return;
   const { n, whole, why } = typedIn(box);
-  bad = why || (n ? "" : "数を打つ");
+  bad = why || (n ? "" : "数を入力してください");
   if (bad) {
     paneView.patch();
     box.focus();

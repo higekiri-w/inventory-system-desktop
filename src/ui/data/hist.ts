@@ -52,14 +52,17 @@ export function toRow(r: StockHistoryRow & { sample?: Partial<Happened> }): Happ
     i: itemOf(r.product_code, r.product_name, r.stock_unit),
     ...{ kind, group: r.group, record: recordOf(r), what: WHAT[r.group] },
     id: m?.id ?? count?.id ?? 0,
-    day: dayName(date, now()),
+    ...{ date, day: dayName(date, now()) },
     at: saved === date ? `${+time.slice(0, 2)}時${time.slice(3, 5)}分` : "",
-    late: saved && saved !== date ? `${dayName(saved, now())}に入れました` : "",
+    late: saved && saved !== date ? `${dayName(saved, now())}に入力しました` : "",
     n: m && n(m.quantity),
     after: n(m?.stock_after ?? count?.count_value ?? 0),
     ...r.sample,
   };
 }
+/** 記録の番号で取り消せる行。廃棄と、終えた棚卸しに使っていない数だけ（UI-HIST-D6） */
+export const undoable = (e: Happened) =>
+  e.record !== null && (e.group === "disposed" || e.group === "adjusted");
 export const sameRow = (a: Happened, b: Happened | null) => a.kind === b?.kind && a.id === b.id;
 
 /** 今日を入れた n 日の、初めの日 */

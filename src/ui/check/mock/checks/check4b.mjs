@@ -20,9 +20,6 @@ const box=()=>$("gpane").querySelector("[data-job]"),fold=()=>{$("nopen").click(
 act("count"); job(0); assert.equal($("ggo").hidden,false); job(3); assert.equal($("ggo").hidden,true); act("stop");
 // 絞り込みを開いている間は、見えない数を決めるボタンが無い。廃棄の 0 は、在庫より多いと言わない
 act("loss"); job(0); assert.match($("gpane").textContent,/数を打つ/); job(1); $("nopen").click(); assert.equal($("ggo").hidden,true); $("nclose").click(); assert.equal($("ggo").hidden,false); act("stop");
-// 打っていない欄は、取り消した後の在庫で開き直す。打ちかけなら残す。ばらす数や備考の途中で取り消しても、打った字は残る
-const undo=()=>$("list").querySelector("[data-un]").click(); for(const v of ["",7]){act("count");job(9);$("ggo").click();act("count");assert.equal(box().value,"9");if(v)job(v);undo();assert.equal(box().value,String(v||3));assert.equal($("ggo").hidden,!v);act("stop")}
-act("count"); job(9); $("ggo").click(); act("noteedit"); inp($("gpane").querySelector("[data-note]"),"夏物"); undo(); assert.equal($("gpane").querySelector("[data-note]").value,"夏物"); assert.equal(bigt(),"3玉"); act("noteno");
 // 売価を変えると、値札がホームに残り、替えると消える
 act("price"); job(520); assert.equal(bigt(),"今の売価500→新しい売価520円"); $("ggo").click(); console.log("下の帯:",$("gwill").textContent);
 nav("ホーム"); assert.match($("todo").textContent,/コットン糸 赤の値札520円に替える/); const n=$("todo").children.length; [...d.querySelectorAll("#todo button")].at(-1).click(); assert.equal(title(),"コットン糸 赤"); act("tagged"); nav("ホーム"); assert.equal($("todo").children.length,n-1);

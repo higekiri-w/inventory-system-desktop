@@ -370,13 +370,13 @@ it("REQ-303 / UI-HIST-D1・D4: 6 つの種類の行を、書いてある値の�
     seen.push(pane());
   }
   const JAN = "JAN4900000000017";
-  const fix = "今の数が違えば、商品の「在庫数を直す」で打ってください。";
+  const fix = "在庫数が違うときは、商品の「在庫数を直す」で入力してください。";
   expect(seen).toEqual([
     `ゴム212月28日 9時55分 数を直したその後の在庫12.5m今の在庫12.5mこの商品を見る${CANCEL}`,
     `糸112月28日 13時05分 廃棄・破損その後の在庫12玉今の在庫9玉増減−1玉${JAN}この商品を見る${CANCEL}`,
-    "ゴム212月20日 仕入れた12月22日に入れましたその後の在庫18m今の在庫12.5m増減＋5.5mこの仕入れを見るこの商品を見る",
+    "ゴム212月20日 仕入れた12月22日に入力しましたその後の在庫18m今の在庫12.5m増減＋5.5mこの仕入れを見るこの商品を見る",
     `糸112月5日 13時05分 ばらしたその後の在庫4玉今の在庫9玉増減−1玉${JAN}この商品を見る`,
-    `糸112月1日 9時55分 棚卸しで数えたその後の在庫5玉今の在庫9玉${JAN}終えた棚卸しの数なので、取り消せません。${fix}この商品を見る`,
+    `糸112月1日 9時55分 棚卸しで数えたその後の在庫5玉今の在庫9玉${JAN}確定した棚卸しの数のため、取り消せません。${fix}この商品を見る`,
     `糸12025年12月21日 13時05分 登録したときの数その後の在庫3玉今の在庫9玉増減＋3玉${JAN}登録したときの数は、取り消せません。${fix}この商品を見る`,
   ]);
   // 番号が同じ、数を直した記録に替わらない
@@ -514,10 +514,10 @@ it("REQ-303 / UI-HIST-D3: 遅れて来た返事は、今の条件の物だけを
   await later(499);
   expect(titles()).toHaveLength(4);
   await later(1);
-  expect([titles(), pane(), will()]).toEqual([["読んでいます"], "", ""]);
+  expect([titles(), pane(), will()]).toEqual([["読み込み中です"], "", ""]);
   await free(); // ゴムの返事は出さない
   expect([titles(), took()]).toEqual([
-    ["読んでいます"],
+    ["読み込み中です"],
     [query({ product_codes: ["K-1", "K-3"] })],
   ]);
   await free();
@@ -575,15 +575,15 @@ it("REQ-303 / UI-HIST-D3: 読む間・読めない・0 件を、別に見せる"
   next = [["list_stock_history", "broken"]];
   await find("ゴム");
   expect([list(), pane(), will()]).toEqual([
-    [["履歴を読めませんでした。裏側の文（E-1）もう一度読む"]],
+    [["履歴を読み込めませんでした。裏側の文（E-1）もう一度試す"]],
     "",
     "",
   ]);
   next = [["list_stock_history", "gone"]];
   await find("糸");
-  expect(list()).toEqual([["履歴を読めませんでした。もう一度読む"]]);
+  expect(list()).toEqual([["履歴を読み込めませんでした。もう一度試す"]]);
   took();
-  await press("wlist", "もう一度読む");
+  await press("wlist", "もう一度試す");
   expect(took()).toEqual([query({ product_codes: ["K-1", "K-3"] })]);
   expect([trs().length, will()]).toEqual([1, "1件"]);
   // 0 件は、期間を言う。行が増えない条件は勧めない
@@ -647,7 +647,7 @@ const keyless = (v: [string, unknown][]) => {
   });
   return { all, keys };
 };
-const RANGE = "棚の数を「在庫数を直す」で打ってください。";
+const RANGE = "棚の数を「在庫数を直す」で入力してください。";
 const BOX = "廃棄・破損数−＋入れ直す";
 
 it("REQ-208 / UI-HIST-D6: 廃棄を取り消すと、その 1 件だけが無くなり、入れ直せる", async () => {
@@ -670,8 +670,8 @@ it("REQ-208 / UI-HIST-D6: 廃棄を取り消すと、その 1 件だけが無く
   for (const [v, why] of [
     ["1.5", "0から9の数字だけで打つ"],
     ["4900000000017", "数が大きすぎる"],
-    ["", "数を打つ"],
-    ["0", "数を打つ"],
+    ["", "数を入力してください"],
+    ["0", "数を入力してください"],
   ]) {
     await type(redoBox(), v);
     await press("wpane", AGAIN);
@@ -708,7 +708,7 @@ it.each<[string, Partial<Disposal>, (typeof world)["stock"], object, string, str
     { date: "2026-12-20" },
     [9, 9],
     {},
-    `1玉を取り消しました糸1店の在庫9玉この後に数えてあるので、在庫は変わりません。${BOX}`,
+    `1玉を取り消しました糸1店の在庫9玉この後に数えた記録があるため、在庫は変わりません。${BOX}`,
     "1",
     "1玉を入れ直しました糸1店の在庫9玉",
   ],
@@ -717,7 +717,7 @@ it.each<[string, Partial<Disposal>, (typeof world)["stock"], object, string, str
     { date: "2026-11-30", cost: 20000, n: 2 },
     [0, 0],
     { stock_quantity: 0 },
-    `2玉を取り消しました糸1店の在庫0玉この後に数えてあるので、在庫は変わりません。${BOX}`,
+    `2玉を取り消しました糸1店の在庫0玉この後に数えた記録があるため、在庫は変わりません。${BOX}`,
     "2",
     "2玉を入れ直しました糸1店の在庫0玉",
   ],
@@ -790,7 +790,7 @@ it("REQ-208 / UI-HIST-D6: 数は取り消せて、ほかの種類には、取り
     await click($("ggo"));
   }
   const marks = () =>
-    [...$("list").querySelectorAll("tr")].map((r) => !!r.querySelector("[data-un]"));
+    [...$("list").querySelectorAll("tr")].map((r) => !!r.querySelector(".stock .ex"));
   expect(marks()).toEqual([false, true, true]);
   const mine = world.rows.find((r) => r.product_code === "K-1")?.item.count?.id ?? 0;
   world.rows.push(
@@ -906,19 +906,19 @@ it("REQ-208 / UI-HIST-D3・D6: 書けた後の一覧が遅れても、読めな�
   const now = [pane(), redoBox()?.value];
   expect(now).toEqual([`廃棄・破損の1玉を取り消しました糸1店の在庫前9→後10玉${BOX}`, "2"]);
   await later(500);
-  expect([list(), pane(), redoBox()?.value, lostBar()]).toEqual([[["読んでいます"]], ...now, ""]);
+  expect([list(), pane(), redoBox()?.value, lostBar()]).toEqual([[["読み込み中です"]], ...now, ""]);
   await free();
   hold = [];
   next = [["list_stock_history", "broken"]];
   await set("wspan", "7");
-  expect(list()[0][0]).toContain("履歴を読めませんでした。");
+  expect(list()[0][0]).toContain("履歴を読み込めませんでした。");
   expect([pane(), redoBox()?.value]).toEqual(now);
   took();
   await press("wpane", AGAIN);
   expect(keyless(took()).all[0]).toEqual(redo("K-1", 2));
   expect(pane()).toBe("廃棄・破損の2玉を入れ直しました糸1店の在庫前10→後8玉");
 });
-const UNREAD = "店の在庫今の在庫を読めませんでしたもう一度読む";
+const UNREAD = "店の在庫今の在庫を読み込めませんでしたもう一度試す";
 it.each<[string, How]>([
   ["失敗", "broken"],
   ["返事なし", "gone"],
@@ -932,7 +932,7 @@ it.each<[string, How]>([
     expect(reload).not.toHaveBeenCalled();
     await type(redoBox(), "4");
     took();
-    await press("wpane", "もう一度読む");
+    await press("wpane", "もう一度試す");
     expect(took()).toEqual([PRODUCT("K-1")]);
     expect([pane(), redoBox()?.value]).toEqual([
       `廃棄・破損の1玉を取り消しました糸1店の在庫前9→後10玉${BOX}`,
@@ -1030,7 +1030,7 @@ it("UI-WRITE-D7・UI-HIST-D6: 入れ直す数は、0 から減らしても動か
     await click(b);
     return redoBox()?.value;
   };
-  const none = () => pane().includes("数を打つ");
+  const none = () => pane().includes("数を入力してください");
   expect(await step(-1)).toBe("0");
   await press("wpane", AGAIN);
   // 数が動かなければ、断った訳も残る
@@ -1057,12 +1057,21 @@ it("REQ-208 / UI-WRITE-D1: 取り消した押しの 2 回目は、入れ直す�
   expect(redoBox()?.value).toBe("4");
 });
 
+/** 最近の動きの行。「取り消す」の在る行は、字の終わりに出る */
+const recent = () => {
+  const e = $("gpane").querySelector(".mv")?.nextElementSibling;
+  return e?.tagName === "P" ? text(e) : [...(e?.children ?? [])].map(text);
+};
+const UN = "取り消す";
+/** 最近の動きの k 行目の「取り消す」を押す */
+const undo = (k: number, after?: number) =>
+  click($("gpane").querySelectorAll(".mv + dl > div")[k].querySelector("[data-un]"), after);
 const said = () => text($("gwill"));
-/** 商品の画面で、糸1 を 1玉捨てる */
-async function lose() {
+/** 商品の画面で、糸1 を捨てる */
+async function lose(n = 1) {
   await goodsRow(1);
   await press("gpane", "廃棄・破損");
-  await type(job(), "1");
+  await type(job(), String(n));
   await click($("ggo"));
 }
 it("REQ-208 / UI-HIST-D6: 履歴で取り消して道筋で戻ると、商品の画面に、前の結果の文が残らない", async () => {
@@ -1074,41 +1083,12 @@ it("REQ-208 / UI-HIST-D6: 履歴で取り消して道筋で戻ると、商品の
   await click($("trail").querySelector("button"));
   expect([text($("gpane").querySelector(".big")), said()]).toEqual(["9玉", "3商品"]);
 });
-it.each([
-  ["届いた後", false],
-  ["届く前", true],
-])(
-  "REQ-303 / UI-HIST-D7: 数を打つ間に、一覧から今日の廃棄を取り消すと、出入りを読み直す。%s",
-  async (_, early) => {
-    await open();
-    await lose();
-    await press("gpane", "在庫数を直す", 1000);
-    const box = job();
-    hold = early ? ["list_stock_history"] : [];
-    if (early) {
-      await press("gpane", "やめる");
-      await free();
-      await press("gpane", "在庫数を直す");
-    } else expect(note()).toBe("今日、1玉捨てました。");
-    await type(job(), "12");
-    hold = ["list_stock_history"];
-    took();
-    await click($("list").querySelector("[data-un]"));
-    // 新しい返事が届くまで、前の文を出さず、決めさせない
-    expect([job()?.value, note(), ggo()]).toEqual(["12", "", false]);
-    await free();
-    await free();
-    expect([job()?.value, note(), ggo()]).toEqual(["12", "", true]);
-    expect(names()).toEqual([...["cancel_inventory_record", "get_product", "list_stock_history"]]);
-    if (!early) expect(job()).toBe(box);
-  },
-);
 it("REQ-303 / UI-HIST-D3: 履歴を離れたら、一覧も右の面も消える。入り直した直後に、取り消した行と前の在庫を見せない", async () => {
   await open();
   await lose();
   await press("gpane", "在庫の履歴を見る");
   await press("wpane", "この商品を見る");
-  await click($("list").querySelector("[data-un]"));
+  await undo(0);
   hold = ["list_stock_history"];
   await press("gpane", "在庫の履歴を見る");
   await later(450);
@@ -1131,23 +1111,23 @@ it("REQ-208 / UI-HIST-D6: 入れ直す面を残して離れ、戻った直後に
   await free();
   expect(pane()).toContain("糸3");
 });
-it("REQ-303 / UI-HIST-D3: 長く待つ間に条件を替えても、読んでいますと出す", async () => {
+it("REQ-303 / UI-HIST-D3: 長く待つ間に条件を替えても、読み込み中ですと出す", async () => {
   await openHist();
   hold = ["list_stock_history"];
   await find("糸1");
   await later(600);
-  expect(list()).toEqual([["読んでいます"]]);
+  expect(list()).toEqual([["読み込み中です"]]);
   await find("糸3");
   await later(600);
-  expect(list()).toEqual([["読んでいます"]]);
+  expect(list()).toEqual([["読み込み中です"]]);
   await free();
   await later(600);
-  expect(list()).toEqual([["読んでいます"]]);
+  expect(list()).toEqual([["読み込み中です"]]);
   hold = [];
   await free();
   expect(list()).toEqual([["この30日の記録はありません。すべての期間で見る"]]);
 });
-it("REQ-303 / UI-HIST-D7: 出入りを長く待つ間に数え直しを開き直しても、読んでいますと出す", async () => {
+it("REQ-303 / UI-HIST-D7: 出入りを長く待つ間に数え直しを開き直しても、読み込み中ですと出す", async () => {
   await open();
   await goodsRow(1);
   hold = ["list_stock_history"];
@@ -1156,7 +1136,7 @@ it("REQ-303 / UI-HIST-D7: 出入りを長く待つ間に数え直しを開き直
   await press("gpane", "やめる");
   await press("gpane", "在庫数を直す");
   await later(600);
-  expect([note(), ggo()]).toEqual(["今日の出入りを読んでいます", false]);
+  expect([note(), ggo()]).toEqual(["今日の出入りを読み込み中です", false]);
   await free();
   hold = [];
   await free();
@@ -1176,7 +1156,7 @@ it("REQ-303 / UI-HIST-D3・D7: 商品の画面を離れた後の返事は描か�
   hold = [];
   await nav("在庫の履歴");
   await free();
-  expect(recent()).toEqual([true, [], ""]);
+  expect(recent()).toEqual([]);
   // 打ちかけた数を残して、仕入れから道筋で戻る道は無いので、道筋の描き直しだけを呼ぶ
   await nav("商品");
   await goodsRow(1);
@@ -1229,14 +1209,6 @@ it("REQ-303 / UI-HIST-D5: 戻った時に、選んだ記録が無ければ、そ
   expect(document.activeElement).toBe($("wpane").querySelector("h2"));
 });
 
-const recent = () => {
-  const e = $("gpane").querySelector(".mv")?.nextElementSibling;
-  return [
-    e?.classList.contains("mv2"),
-    [...(e?.children ?? [])].map(text),
-    e?.tagName === "P" ? text(e) : "",
-  ];
-};
 it("REQ-303 / UI-HIST-D7: 最近の動きは、選んでいる商品の新しい 2 件", async () => {
   world.rows = [
     ct("adjusted", "K-1", 1, 9),
@@ -1256,11 +1228,13 @@ it("REQ-303 / UI-HIST-D7: 最近の動きは、選んでいる商品の新しい
   await arrow("ArrowDown");
   await arrow("ArrowUp");
   expect(took()).toEqual([RECENT("K-2")]);
-  expect(recent()).toEqual([true, [], ""]);
+  expect(recent()).toEqual([]);
   await free();
-  expect([took(), recent()]).toEqual([[RECENT("K-1")], [true, [], ""]]);
+  expect([took(), recent()]).toEqual([[RECENT("K-1")], []]);
   await free();
-  expect(recent()).toEqual([true, ["今日 数を直した9玉", "12月20日 仕入れた＋4"], ""]);
+  expect(recent()).toEqual([`今日 数を直した9玉${UN}`, "12月20日 仕入れた＋4"]);
+  // 面のいちばん下。ボタンの並びは、「廃番」のスイッチ、「在庫の履歴を見る」、行の「取り消す」
+  expect(buttons("gpane").slice(-3)).toEqual(["廃番", "在庫の履歴を見る", UN]);
   // 読んでいる間に廃棄を書く。書く前に読み始めた返事は出さない
   await goodsRow(1);
   hold = [];
@@ -1271,24 +1245,114 @@ it("REQ-303 / UI-HIST-D7: 最近の動きは、選んでいる商品の新しい
   await click($("ggo"));
   expect(names()).toEqual(["list_stock_history", "create_disposal", "get_product"]);
   await free();
-  expect([names(), recent()]).toEqual([["list_stock_history"], [true, [], ""]]);
+  expect([names(), recent()]).toEqual([["list_stock_history"], []]);
   await free();
-  expect(recent()[1]).toEqual(["今日 廃棄・破損−1", "今日 数を直した9玉"]);
+  expect(recent()).toEqual([`今日 廃棄・破損−1${UN}`, `今日 数を直した9玉${UN}`]);
   hold = [];
   // 履歴で取り消して戻る
   await press("gpane", "在庫の履歴を見る");
   await press("wpane", CANCEL);
   await click($("trail").querySelector("button"));
-  expect(recent()[1]).toEqual(["今日 数を直した9玉", "12月20日 仕入れた＋4"]);
+  expect(recent()).toEqual([`今日 数を直した9玉${UN}`, "12月20日 仕入れた＋4"]);
   await goodsRow(2);
-  expect(recent()).toEqual([true, ["2025年12月19日 廃棄・破損−2"], ""]);
+  expect(recent()).toEqual(["2025年12月19日 廃棄・破損−2"]);
   await goodsRow(0); // 動きが無い
-  expect(recent()).toEqual([true, [], ""]);
+  expect(recent()).toEqual([]);
   next = [["list_stock_history", "broken"]];
   await goodsRow(1);
-  expect(recent()).toEqual([true, [], "最近の動きを読めませんでした"]);
+  expect(recent()).toEqual("最近の動きを読み込めませんでした");
   expect(buttons("gpane")).toContain("売価を変える");
 });
+const DAY = 86_400_000;
+const CUT = (recordId: number) => [
+  "cancel_inventory_record",
+  { recordType: "disposal_record", recordId },
+];
+it("REQ-208 / UI-HIST-D7: 最近の動きの今日の廃棄と数だけを、その行から取り消せる", async () => {
+  await open();
+  await lose(1);
+  await lose(2);
+  const [two, one] = world.rows.map(refOf);
+  expect(recent()).toEqual([`今日 廃棄・破損−2${UN}`, `今日 廃棄・破損−1${UN}`]);
+  // 2 行目だけを取り消す。残った行と、売価などのほかの操作は、そのまま
+  took();
+  await undo(1);
+  expect(took()).toEqual([CUT(one ?? 0), PRODUCT("K-1"), RECENT("K-1")]);
+  expect(recent()).toEqual([`今日 廃棄・破損−2${UN}`]);
+  expect([text($("gpane").querySelector(".big")), said()]).toEqual([
+    "7玉",
+    "糸1は、7玉に戻りました。",
+  ]);
+  expect(document.activeElement).toBe($("gpane").querySelector("h2"));
+  // 断られたら、訳を出し、商品と動きを読み直す
+  next = [["cancel_inventory_record", "denied"]];
+  await undo(0);
+  expect(took()).toEqual([CUT(two ?? 0), PRODUCT("K-1"), RECENT("K-1")]);
+  const alert = () => text($("gpane").querySelector("[role=alert]"));
+  expect([alert(), recent(), said()]).toEqual(["断る訳", [`今日 廃棄・破損−2${UN}`], "3商品"]);
+  // 出したまま日が替わったら、送らずに読み直す
+  await undo(0, DAY);
+  expect(took()).toEqual([RECENT("K-1")]);
+  expect([alert(), recent()]).toEqual([
+    "日付が変わったため、取り消しませんでした。「在庫の履歴を見る」から取り消してください。",
+    ["12月28日 廃棄・破損−2"],
+  ]);
+  expect(document.activeElement).toBe($("gpane").querySelector("h2"));
+  expect(world.lost[two ?? 0].gone).toBeUndefined();
+});
+it("REQ-208 / UI-HIST-D7: 今日の廃棄と数を直した行のほかには、「取り消す」を出さない", async () => {
+  await open();
+  for (const [r, un] of [
+    [mv("disposed", "K-1", 1, -1, 8, { ref: 5 }), UN],
+    [ct("adjusted", "K-1", 2, 8), UN],
+    [mv("disposed", "K-1", 3, -1, 8, { ref: 5, date: "2026-12-27" }), ""],
+    // 書いたのは今日でも、業務日が前の日
+    [
+      mv("disposed", "K-1", 3, -1, 8, { ref: 5, date: "2026-12-27", saved: `${TODAY}T09:00:00` }),
+      "",
+    ],
+    [ct("adjusted", "K-1", 4, 8, { date: "2026-12-27" }), ""],
+    [mv("disposed", "K-1", 5, -1, 8), ""], // 元の記録が分からない
+    [mv("received", "K-1", 6, 1, 8, { ref: 71 }), ""],
+    [ct("stocktaken", "K-1", 7, 8), ""],
+    [mv("registered", "K-1", 8, 8, 8), ""],
+    [mv("transferred", "K-1", 9, -1, 8), ""],
+  ] as const) {
+    world.rows = [r];
+    await goodsRow(1);
+    expect([r.group, recent()]).toEqual([
+      r.group,
+      [expect.stringMatching(un ? /取り消す$/ : /[^す]$/)],
+    ]);
+  }
+});
+it.each([499, 500])(
+  "UI-HIST-D7 / UI-WRITE-D1: 1 行目を続けて押しても、上がってきた行は取り消さない。届いてから %i ミリ秒",
+  async (ms) => {
+    await open();
+    await lose(1);
+    await lose(2);
+    const [two, one] = world.rows.map(refOf);
+    hold = ["list_stock_history"];
+    took();
+    await undo(0);
+    expect(names()).toEqual(["cancel_inventory_record", "get_product", "list_stock_history"]);
+    expect(world.lost[two ?? 0].gone).toBe(true);
+    // 面の 0.5 秒が過ぎてから、残った行が届く
+    vi.setSystemTime(Date.now() + 600);
+    await free();
+    expect(recent()).toEqual([`今日 廃棄・破損−1${UN}`]);
+    await undo(0, ms);
+    if (ms === 499) {
+      expect([took(), world.lost[one ?? 0].gone]).toEqual([[], undefined]);
+      // 右の面のほかのボタンは、待たせない
+      await press("gpane", "売価を変える", 0);
+      expect(!!job()).toBe(true);
+    } else expect(took()[0]).toEqual(CUT(one ?? 0));
+    hold = [];
+    await free();
+  },
+);
 
 const ggo = () => !$("ggo").hidden;
 const job = () => $("gpane").querySelector<HTMLInputElement>("[data-job]");
@@ -1307,9 +1371,9 @@ it.each<[string, StockHistoryRow[], How | "many" | "", string]>([
     "今日、2玉届いて、1玉捨てました。",
   ],
   ["今日の動きが無い", [mv("received", "K-1", 4, 7, 8, { date: "2026-12-27" })], "", ""],
-  ["読めない", [], "broken", "今日の出入りを読めませんでした。"],
-  ["返事なし", [], "gone", "今日の出入りを読めませんでした。"],
-  ["201 件", [mv("received", "K-1", 3, 2, 10)], "many", "今日の出入りを読めませんでした。"],
+  ["読めない", [], "broken", "今日の出入りを読み込めませんでした。"],
+  ["返事なし", [], "gone", "今日の出入りを読み込めませんでした。"],
+  ["201 件", [mv("received", "K-1", 3, 2, 10)], "many", "今日の出入りを読み込めませんでした。"],
 ])("REQ-303 / UI-HIST-D7: 在庫数を直す間、今日の出入りを出す。%s", async (_, rows, how, says) => {
   world.rows = rows;
   await open();
@@ -1329,7 +1393,7 @@ it.each<[string, StockHistoryRow[], How | "many" | "", string]>([
   await click($("ggo"));
   expect([names(), job() === box, document.activeElement === box]).toEqual([[], true, true]);
   await later(500);
-  expect([note(), ggo()]).toEqual(["今日の出入りを読んでいます", false]);
+  expect([note(), ggo()]).toEqual(["今日の出入りを読み込み中です", false]);
   await type(box, "12");
   await free();
   expect([note(), ggo(), box?.value]).toEqual([says, true, "12"]);
@@ -1385,10 +1449,10 @@ it("REQ-303 / UI-READ-D4: キーを出さず、会計・ばらした・紙の所
 it("REQ-303 / UI-HIST-D1: 200 件を越えたら、全部の件数と、新しい 200 件だと言う", async () => {
   world.rows = Array.from({ length: 201 }, (_, k) => mv("disposed", "K-1", k, -1, 9));
   await openHist();
-  expect([trs().length, will()]).toEqual([200, "201件（新しい200件を出しています）"]);
+  expect([trs().length, will()]).toEqual([200, "201件（新しい200件を表示しています）"]);
   world.total = 3120;
   await find("糸");
-  expect([trs().length, will()]).toEqual([200, "3,120件（新しい200件を出しています）"]);
+  expect([trs().length, will()]).toEqual([200, "3,120件（新しい200件を表示しています）"]);
   world.rows = world.rows.slice(1);
   world.total = undefined;
   await find("糸1");
