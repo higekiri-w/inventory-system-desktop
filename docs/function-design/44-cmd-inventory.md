@@ -67,7 +67,7 @@ fn set_receiving_draft_deleted(state: State<AppState>, id: String, revision: i64
 fn commit_receiving_draft(state: State<AppState>, req: DraftCommit) -> Result<CommittedReceipt, CmdError>
 ```
 
-- `list_receiving_drafts`（view は active〈入力中〉・deleted・committed。最終更新の新しい順、同時刻はID順。ページは1から、1ページは既存の PAGINATION_MAX_PER_PAGE 件）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みでは、確定の応答と下書きの `record_id` の一致を確かめる。読込み不能を0件にしない。既存行の `auto_numbers` は自動選択した番号の集合。入力中の詳細の `review_row_ids` は、再確認する行の ID を返す。照合成功で変更がなければ空配列、候補の照合失敗は null とし、入力の表示を保ち確定を止めて再試行を案内する。
+- `list_receiving_drafts`（view は active〈入力中〉・deleted・committed。最終更新の新しい順、同時刻はID順。ページは1から、1ページは既存の PAGINATION_MAX_PER_PAGE 件）と `get_receiving_draft`（ID）は [保存状態](../db-design/transaction-tables.md) と版を返す。確定済みでは、確定の応答と下書きの `record_id` の一致を確かめる。読込み不能を0件にしない。一覧では、中身か形式の版を読めない 1 件も、ID・版・状態を返し、届いた日と品名は空、行数は 0 にする。1 件のために一覧の全部を失わないためで、誤りは `get_receiving_draft` が返し、上書きは今までどおり断る。既存行の `auto_numbers` は自動選択した番号の集合。入力中の詳細の `review_row_ids` は、再確認する行の ID を返す。照合成功で変更がなければ空配列、候補の照合失敗は null とし、入力の表示を保ち確定を止めて再試行を案内する。
 - `save_receiving_draft` はID・期待する版・入力を受けて保存後の版を返す。入力は、届いた日（既定は今日）・問屋・取引先・備考（3 つとも任意）、行ID、商品名、既存の商品キー・表示単位・自動追加の根拠（[31 §12.3](31-biz-inventory-service.md)）または新規商品欄・JAN確認状態、数量・実原価の文字列、通常原価を手で指定した印、編集中の追加行。操作の見た目や検索結果、再送用の確定番号は保存しない。削除・復帰は `set_receiving_draft_deleted` でID・期待する版・削除先か復帰先かを明示する。
 - `commit_receiving_draft` はID・保存した版・確定のキー・別品の確認集合・2 つの答え（`year_answer`・`count_answers`。31 §12.3）を受ける。未完成の入力や別の版の確定を拒否する。商品の登録は [40](40-cmd-product.md)、入庫結果は §23.4 と同じ。既存の `ReceivingItemInput.product_code` は必須のまま。誤りは対象行・欄・原因、競合は再読込み、再送の見分け方は [31](31-biz-inventory-service.md) に従う。
 - 一覧の要約は ID・版・状態・更新日時・届いた日・問屋ID（任意）・主な品名・行数。取得は入力と状態に加え、確定済みなら `CommittedReceipt`（入庫結果・登録した商品）を返す。保存と削除・復帰は更新後の版を返す。読取り、版の照合と遷移は BIZ-02 が担当し、IO が一覧・詳細の取得と条件付きの書込みを行う。
@@ -80,7 +80,7 @@ fn commit_receiving_draft(state: State<AppState>, req: DraftCommit) -> Result<Co
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn read_receiving_questions(
     state: State<AppState>,
     wholesaler_id: Option<i64>,
@@ -186,7 +186,7 @@ struct CostDiff {
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn list_receivings(
     state: State<AppState>,
     page: u32,
@@ -212,8 +212,13 @@ struct ReceivingRecordWithSupplier {
     note: Option<String>,
     created_at: String,
     canceled_at: Option<String>,   // 取消の日時。有効なら None（§23.7b、D-163）
+    item_count: i64,               // 明細の数
+    piece_total: i64,              // 個数の商品の、数の和
+    length_total_cm: i64,          // m の商品の、長さの和（cm）
 }
 ```
+
+**実行の thread**: `list_receivings`・`get_receiving_record`・`read_receiving_questions` は `#[tauri::command(async)]`（[52](52-ui-write.md) の UI-WRITE-D5）。
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得（`&conn`）
@@ -384,7 +389,7 @@ struct InventoryRecordSummary {
 
 **シグネチャ（Tauriコマンド）**:
 ```
-#[tauri::command]
+#[tauri::command(async)]
 fn get_receiving_record(
     state: State<AppState>,
     record_id: i64,
@@ -408,7 +413,7 @@ struct ReceivingRecordDetail {
 }
 ```
 
-明細の `stock_unit` は `ProductStockUnit`、行の金額は 1/100 円の十進の文字列 `line_cost_centi`、合計の `total_cost` は円の整数（D-113）。明細の原価は `cost_price_centi`（1/100 円。原価の lane、D-128）。[31](31-biz-inventory-service.md) の「単位と原価の精度の契約」と [共通規則](10-common-rules.md) SPEC-UNIT-D5・D6・D11。
+明細の `stock_before`・`stock_after` は、入れた時の在庫の前と後（[21](21-io-inventory-repo.md) §10.2）。明細の `stock_unit` は `ProductStockUnit`、行の金額は 1/100 円の十進の文字列 `line_cost_centi`、合計の `total_cost` は円の整数（D-113）。明細の原価は `cost_price_centi`（1/100 円。原価の lane、D-128）。[31](31-biz-inventory-service.md) の「単位と原価の精度の契約」と [共通規則](10-common-rules.md) SPEC-UNIT-D5・D6・D11。
 
 **処理ステップ**:
 1. state.db.lock() でDB接続を取得（`&conn`）

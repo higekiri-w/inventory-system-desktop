@@ -73,6 +73,9 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
       };
     if (cmd === "get_auto_backup_failure") return null;
     if (cmd === "get_effective_backup_dir") return "C:\\b";
+    if (cmd === "list_receiving_drafts") return [];
+    if (cmd === "list_receivings") return { items: [], total_count: 0, page: 1, per_page: 200 };
+    if (cmd === "save_receiving_draft") return 1;
     throw new Error(`呼ばないはずの command: ${cmd}`);
   });
   return { calls, asked, state };
@@ -83,8 +86,14 @@ const click = (e?: Element | null) => {
   if (!e) throw new Error("押す所が無い");
   e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 };
-const nav = (t: string) => {
+/** 入る時に読み直す画面は、読み終えるまで何も受けない */
+const ready = () =>
+  vi.waitFor(() => {
+    if (document.querySelector("main[inert]")) throw new Error("まだ読んでいる");
+  });
+const nav = async (t: string) => {
   click([...document.querySelectorAll("nav button")].find((b) => b.textContent === t));
+  await ready();
 };
 const find = (v: string) => {
   $("q").value = v;
@@ -189,7 +198,7 @@ it.each([
     await wait("nav");
     expect(state.waiting).toBe("開いています wait"); // もう一度読む間も、待つ印を付け直す
     expect(text($("gwill"))).toBe("201商品");
-    nav("取引先");
+    await nav("取引先");
     expect(rows("vlist")).toHaveLength(2);
   },
 );
@@ -627,8 +636,8 @@ it("REQ-103: 3,000 商品でも、描く行は 200 ずつで、終わりまで�
   expect(rows("list")).toHaveLength(200);
   key("ArrowUp");
   expect(cur()).toBe("糸 02997");
-  nav("取引先");
-  nav("商品");
+  await nav("取引先");
+  await nav("商品");
   expect(rows("list")).toHaveLength(200);
   key("ArrowDown");
   expect(cur()).toBe("糸 02998");
@@ -798,7 +807,7 @@ it("REQ-103: 1 商品も無い店でも開く", async () => {
 it("REQ-106・REQ-108: 取引先の一覧。問屋と締め日", async () => {
   back([product(1)]);
   await open();
-  nav("取引先");
+  await nav("取引先");
   expect(rows("vlist").map(text)).toEqual(["見本社問屋01", "空の社問屋なし0"]);
   click($("vh"));
   expect(rows("vlist").map(text)).toEqual([
@@ -815,7 +824,7 @@ it("REQ-106・REQ-108: 取引先の一覧。問屋と締め日", async () => {
 it("REQ-106・REQ-108: 取引先を探して無ければ、前の相手を右の面に残さない", async () => {
   back([product(1)]);
   await open();
-  nav("取引先");
+  await nav("取引先");
   const search = (v: string) => {
     $("vq").value = v;
     $("vq").dispatchEvent(new Event("input", { bubbles: true }));
@@ -833,13 +842,15 @@ it("REQ-106・REQ-108: 取引先を探して無ければ、前の相手を右の
 });
 
 it("D-200: つないでいない画面は「まだ使えません」で、つないだ画面のほかに、記録を変えるボタンが無い", async () => {
-  const { calls } = back([product(1), product(2)]);
+  const gone = product(3, { is_discontinued: true });
+  const { calls } = back([product(1), product(2), gone]);
   await open();
   const n = calls.length;
   const screens: Record<string, string> = {};
   const buttons = new Set<string>();
   for (const b of document.querySelectorAll("nav button")) {
     click(b);
+    await ready();
     const [m, ...rest] = shown();
     expect(rest).toEqual([]);
     if (m.id === "backup")
@@ -850,7 +861,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     for (const x of document.querySelectorAll("#bar button, main button"))
       if (seen(x)) buttons.add(text(x) || (x.getAttribute("aria-label") ?? ""));
   }
-  nav("商品");
+  await nav("商品");
   expect($("q").placeholder).toBe("名前、色、番号で探す"); // 備考は、まだ読まない
   click($("nopen"));
   const fields = [...$("npane").querySelectorAll("label")].filter(seen).map((x) => x.firstChild);
@@ -865,8 +876,11 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     "並び",
   ]);
   expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順", "問屋ごと"]);
-  // バックアップの画面は、開いたときに 5 つを読む。書く command は呼ばない
+  // 入る時に読むのは、仕入れ・取引先・バックアップだけ。書く command は呼ばない
   expect(calls.slice(n)).toEqual([
+    "list_receiving_drafts",
+    "list_receivings",
+    "list_suppliers_with_usage",
     "get_backup_screen_state",
     "get_auto_backup_failure",
     "get_effective_backup_dir",
@@ -874,7 +888,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     "list_medium_backups",
   ]);
   expect(screens).toMatchObject({ ホーム: "ホーム: まだ使えません", 売上: "売上: まだ使えません" });
-  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(8);
+  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(7);
   expect([...buttons].sort()).toEqual(
     [
       ...[
@@ -892,6 +906,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "問屋なし"],
       ...["ほかのメーカーをここへ統合する", "＋ 新しいメーカー"],
       ...["もっと前に戻す", "今すぐバックアップ"], // restore.test.ts
+      "＋ 新しい仕入れ", // receive.test.ts
       // 商品を直す 4 つ（edit.test.ts）
       ...["売価を変える", "在庫数を直す", "廃棄・破損", "廃番"],
     ].sort(),
@@ -900,9 +915,36 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
   click($("menub"));
   const menu = () => $("menub").getAttribute("aria-expanded");
   expect([menu(), document.activeElement?.textContent]).toEqual(["true", "商品"]);
-  nav("仕入れ");
+  await nav("棚卸し");
   expect(text(shown()[0])).toMatch(/^まだ使えません/);
   expect([menu(), document.activeElement?.id]).toEqual(["false", "menub"]);
+  // 仕入れの 1 件。伝票の数・商品の登録・廃番をやめて足すは、まだ出さない（UI-READ-D4）
+  const box = () =>
+    [...document.querySelectorAll("#trail button, #box button")]
+      .filter((x) => seen(x) && x.closest("[hidden]") === null)
+      .map((x) => text(x) || x.getAttribute("aria-label"));
+  await nav("仕入れ");
+  click($("bnewbox"));
+  click($("dlist").querySelector("button"));
+  expect(box()).toEqual(["仕入れ", "×"]);
+  const scan = async (no: string) => {
+    $("bq").value = no;
+    $("bq").dispatchEvent(new Event("input", { bubbles: true }));
+    $("bq").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await ready();
+  };
+  await scan(String(gone.jan_code));
+  expect([text($("pane").querySelector("h2")), box()]).toEqual(["廃番の商品です", ["仕入れ", "×"]]);
+  await scan("4999999999999");
+  expect([text($("pane").querySelector("h2")), box()]).toEqual([
+    "店にない商品です",
+    ["仕入れ", "×"],
+  ]);
+  await scan(String(product(1).jan_code));
+  expect(box()).toEqual([
+    ...["仕入れ", "この仕入れを消す", "×"],
+    ...["原価が違う", "この商品を消す", "在庫に入れる"],
+  ]);
 });
 
 it("D-200: 描く間の例外は、その画面だけで受ける", async () => {
@@ -911,8 +953,8 @@ it("D-200: 描く間の例外は、その画面だけで受ける", async () => 
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   await open();
   expect(text(shown()[0])).toBe("この画面を開けませんアプリを閉じて、開き直してください。");
-  nav("取引先");
+  await nav("取引先");
   expect(text(shown()[0])).toContain("空の社");
-  nav("商品");
+  await nav("商品");
   expect(text(shown()[0])).toContain("この画面を開けません");
 });

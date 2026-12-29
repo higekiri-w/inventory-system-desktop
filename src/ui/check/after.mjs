@@ -500,7 +500,7 @@ const SCENES = {
       { left: 3 },
     );
   },
-  /** 登録の途中で「もう一度保存」が通ったら、道筋で戻った所に、結果と取り消しが在る */
+  /** 取り消すと、入れる前の面に戻る。結果は、登録を始めるか、一覧から開き直したら外れる */
   back() {
     const back = () => {
       click([...$("trail").querySelectorAll("button")].at(-1));
@@ -511,36 +511,117 @@ const SCENES = {
       decide();
     };
     const gone = () => assert.doesNotMatch(text("pane"), /在庫に入れました/);
-    fail();
     receiving();
     const was = text("pane");
     put18();
-    gone();
-    put($("bq"), "店に無い糸");
-    press("pane", "＋ 新しい商品");
-    eq(face(), "bulk");
-    click($("lostdo"));
-    eq([face(), $("lost").hidden], ["bulk", true]);
-    eq(cell("name").value, "店に無い糸");
-    back();
     assert.match(
       text("pane"),
       /^在庫に入れました\d+時\d+分に18点を入れました。この仕入れを取り消す店の在庫入荷前入荷後コットン糸 赤13/,
     );
     press("pane", "この仕入れを取り消す");
     eq(text("pane"), was);
-    // 結果の後に、登録を始めるか、一覧から開き直したら外れる
     put18();
     assert.match(text("pane"), /^在庫に入れました/);
     click($("bnew"));
     back();
     gone();
+    put($("rows").children[3].querySelector("input"), 11); // もう 1 本届いた
     put18();
     assert.match(text("pane"), /^在庫に入れました/);
     press("trail", "仕入れ");
     row("blist", "12月22日");
     eq(face(), "box");
     gone();
+  },
+  /** 読めない数、番号で足す、届いた日、原価を閉じる、前の仕入れの取り消し、消した仕入れを戻す（UI-RCV-D2〜D6） */
+  receive() {
+    const qty = (k) => $("rows").children[k].querySelector("input");
+    const word = (k) => $("rows").children[k].querySelector(".word").textContent;
+    const scan = (no) => {
+      put($("bq"), no);
+      enter($("bq"));
+    };
+    const missed = () => ($("bmiss").hidden ? "" : text("bmiss"));
+    receiving();
+    // 読めない数は、打った字のまま残り、直すまで移れない
+    for (const [v, t] of [
+      ["1.5", "数を確かめる"],
+      ["2900000000007", "数が大きすぎる"],
+    ]) {
+      qty(1).focus();
+      put(qty(1), v);
+      $("bq").focus();
+      eq([qty(1).value, word(1)], [v, t]);
+      nav("商品");
+      eq(face(), "box");
+      assert.ok(d.activeElement === qty(1));
+    }
+    scan("2900000000002"); // 読めない数の行には足さない
+    eq([qty(1).value, missed()], ["2900000000007", "足せなかった番号: 2900000000002"]);
+    put(qty(1), "４");
+    $("bq").focus();
+    eq([qty(1).value, word(1)], ["4", "1玉多い"]);
+    scan("2900000000002");
+    eq([qty(1).value, missed()], ["5", ""]);
+    // 番号の一部では足さない。無い番号と廃番は、読み続けても残る
+    const n = $("rows").children.length;
+    for (const no of ["29000000000", "4999999999999", "2900000000014"]) scan(no);
+    eq($("rows").children.length, n);
+    eq(missed(), "足せなかった番号: 29000000000、4999999999999、2900000000014");
+    eq([$("bq").selectionStart, $("bq").selectionEnd], [0, 13]);
+    assert.match(text("pane"), /^廃番の商品です/);
+    // 丸付きの数字は、番号と読まない。空白とハイフンは外して読む
+    scan("②900000000002");
+    eq([$("rows").children.length, qty(1).value], [n, "5"]);
+    assert.match(text("pane"), /^店にない商品です②900000000002/);
+    scan("2900000000002-");
+    assert.match(text("pane"), /^店にない商品です2900000000002-/);
+    scan("29-0000000 0002");
+    eq(qty(1).value, "6");
+    // 行の名を押しても、欄を押しても、中の数を全部選ぶ
+    click($("rows").children[1].firstElementChild);
+    eq([d.activeElement === qty(1), qty(1).selectionStart, qty(1).selectionEnd], [true, 0, 1]);
+    put(qty(1), 5);
+    put(qty(2), 9999);
+    scan("2900000000003"); // これ以上は足せない
+    eq([qty(2).value, word(2)], ["9999", "数が大きすぎる"]);
+    put(qty(2), 3);
+    // 原価は、小数を受ける。別の行へ移っても決まり、読めなければ戻る
+    row("rows", "紺");
+    press("pane", "原価が違う");
+    const cost = () => $("pane").querySelector("[data-cost]");
+    put(cost(), "83.333");
+    row("rows", "白");
+    assert.ok(d.activeElement === cost());
+    assert.match(text("pane"), /0.01円までの数で打つ/);
+    put(cost(), "83.33");
+    row("rows", "白");
+    row("rows", "紺");
+    assert.match(text("pane"), /今回の原価83.33円/);
+    // 届いた日。先の日と、1 年より前の日は受けない
+    put($("bday"), "2026-12-23");
+    row("rows", "白"); // ほかの行を押しても、知らせと打った日は残る
+    assert.match(text("bdate"), /1年前から今日までの日を選ぶ/);
+    eq($("bday").value, "2026-12-23");
+    nav("商品");
+    eq(face(), "box");
+    put($("bday"), "2026-12-18");
+    eq([text("trail"), text("bdate")], ["仕入れみどり糸店 12月18日", "届いた日"]);
+    // 消した仕入れは、ほかの画面を見た後も戻せる
+    click($("bdel"));
+    nav("商品");
+    nav("仕入れ");
+    click($("bundo"));
+    row("blist", "12月18日");
+    eq($("rows").children.length, n);
+    // 前に入れた仕入れを取り消すと、在庫が戻り、同じ中身の、途中の仕入れになる
+    nav("仕入れ");
+    row("blist", "12月10日");
+    const stock = () => $("rows").children[0].children[3].textContent;
+    eq([$("bdate").hidden, qty(0).readOnly], [true, true]);
+    click($("bdel"));
+    eq([qty(0).value, qty(0).readOnly, stock()], ["3", false, "1"]);
+    eq([text("bdel"), $("go").hidden], ["この仕入れを消す", false]);
   },
 };
 SCENES[Object.keys(SCENES)[process.env.SEED]]();

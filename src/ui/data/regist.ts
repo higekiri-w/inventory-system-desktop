@@ -69,6 +69,16 @@ export const askHouseSave = (h: House, v: Partial<House>) => {
 export const askMerge = (from: Brand | House, to: Brand | House) =>
   commands.mergePartners("cut" in from ? "wholesaler" : "supplier", from.id, to.id);
 export const askUnmerge = () => commands.undoPartnerMerge();
+/** まとめる前に見せる、仕入れの件数を読み直す（UI-WRITE-D4） */
+export const askCounts = () =>
+  commands.listSuppliersWithUsage().then((r) => {
+    if (r.status === "ok")
+      for (const x of r.data) {
+        const b = brands.find((y) => y.id === x.id);
+        if (b) b.got = x.receiving_record_count;
+      }
+    return r;
+  });
 
 let count = 0;
 /** 見本の店内コードを 1 つ出す。取り込むファイルの商品は、行の番号で決まる */

@@ -19,7 +19,7 @@ nav("仕入れ");assert.ok(!$("bnewbox").hidden);$("bnewbox").click();B("dlg","�
 // 相手を選んだだけの仕入れは残らない。商品を足すと載り、在庫に入れる前なら消せて、戻せる
 const D=()=>[...$("blist").querySelectorAll("tr[data-d]")].map(r=>r.textContent),n0=D().length;assert.ok(!D()[0].startsWith("さくら手芸12月22日"));$("bnewbox").click();B("dlist","さくら手芸");assert.ok($("bdel").hidden);inp($("bq"),"2900000000009");key($("bq"),"Enter");nav("仕入れ");assert.equal(D().length,n0+1);assert.match(D()[0],/^さくら手芸12月22日11/);
 $("blist").querySelector("tr[data-d] td").click();$("bdel").click();assert.equal(up(),"boxes");assert.equal(D().length,n0);assert.equal($("bwill").textContent,"さくら手芸 12月22日の仕入れを消しました。");$("bundo").click();assert.equal(D().length,n0+1);assert.ok($("bundo").hidden);$("blist").querySelector("tr[data-d] td").click();$("rows").children[0].querySelector("td").click();B("pane","この商品を消す");nav("仕入れ");assert.equal(D().length,n0);
-[...$("blist").querySelectorAll("tr[data-d]")].find(r=>/12月19日/.test(r.textContent)).querySelector("td").click();assert.ok($("bdel").hidden);
+[...$("blist").querySelectorAll("tr[data-d]")].find(r=>/12月19日/.test(r.textContent)).querySelector("td").click();assert.equal($("bdel").textContent,"この仕入れを取り消す");
 nav("ホーム");$("todo").querySelector('[data-go="box"]').click();assert.match(T(),/^ホーム › /);
 // 売価の一括変更: 選ぶとリストに入る。色違いは1行で、分けられる
 nav("売価の一括変更");const R=()=>[...$("xlist").children].map(r=>r.textContent),P=k=>$("xlist").children[k].querySelector("[data-f=price]"),C=k=>$("xlist").children[k].querySelector("[data-f=cost]"),st=k=>$("xlist").children[k].querySelector(".word").textContent;

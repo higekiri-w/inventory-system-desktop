@@ -69,15 +69,17 @@ import {
   digits,
   flash,
   focusIn,
-  half,
+  noOf,
   have,
   inst,
+  into,
   plain,
   sign,
   soon,
   stock,
   yenOr,
   pickAll,
+  seek,
   touched,
   typedIn,
 } from "../shared";
@@ -252,28 +254,20 @@ const NARROW = {
 };
 const FIELDS = Object.keys(NARROW) as (keyof typeof NARROW)[];
 const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
-/** 打った字の全部が番号の形なら、その番号。plain を通すと、丸付きの数字も番号になるので、打った字のまま見る */
-const typedNo = () => /^\d+$/.exec(half($("q").value).replace(/[\s-]/g, ""))?.[0];
-const hasNo = (i: Item, no?: string) => !!no && (i.no === no || i.inst === no);
+const typedNo = () => noOf($("q").value);
+const hasNo = (i: Item, no: string) => !!no && (i.no === no || i.inst === no);
 const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
 const orderTo = (i: Item) =>
   houseOf(i.supplier) || (i.supplier ? `${i.supplier}（${DIRECT}）` : "仕入れ先なし");
 /** 在庫なし。範囲で出す商品は、多いほうも 0 のときだけ */
 const soldOut = (i: Item) => (i.range?.[1] ?? have(i)) <= 0;
 function found() {
-  const words = $("q")
-    .value.split(/\s+/)
-    .map((x) => ({ word: plain(x), part: half(x) }));
+  const has = seek($("q").value);
   const no = typedNo();
   return all()
     .filter(
       (i) =>
-        hasNo(i, no) ||
-        words.every(
-          ({ word, part }) =>
-            plain(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`).includes(word) ||
-            `${i.no} ${i.inst ?? ""}`.includes(part),
-        ),
+        hasNo(i, no) || has(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`, `${i.no} ${i.inst ?? ""}`),
     )
     .sort((a, b) => byText(a.group, b.group) || byText(a.size, b.size) || byText(a.color, b.color));
 }
@@ -498,11 +492,10 @@ export const choose = (i: Item, keep = false): void => {
 };
 /** 選んでいない印。S.pick の型には出していない */
 const none = undefined as unknown as Item;
-/** 打った番号と全部が同じ商品。絞り込みに関わらず、店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
-function same() {
-  const no = typedNo();
-  const hit = all().filter((i) => hasNo(i, no));
-  if (!hit.length && !/^(\d{8}|\d{13})$/.test(no ?? "")) return undefined;
+/** 番号 no と全部が同じ商品（UI-READ-D7 の 1）。初めは、探す欄に打った番号を、絞り込みに関わらず店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
+export function same(no = typedNo(), list = all()) {
+  const hit = list.filter((i) => hasNo(i, no));
+  if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined;
   const live = hit.filter((i) => !i.gone);
   return live.length ? live : hit;
 }
@@ -1071,7 +1064,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
     <Ask title={ask}>
       <div>
         {type === "price" ? (
-          // label で囲まない。囲むと、「円」を押した時に、mousedown の無い click だけが欄へ届き、pickAll が選べない
+          // label で囲まない。「円」は欄の名ではないので、押しても欄に入らない
           <span>
             <input
               className={cls}
@@ -1363,7 +1356,7 @@ function Body() {
 function err(box: HTMLInputElement, text: string) {
   errs[box.dataset.cut ?? ""] = text;
   paneView.patch();
-  if (text) box.focus();
+  if (text) box.focus(); // 打っている途中なら、もう居るので選び直さない
 }
 /** ばらす数を変えると、まだ直していない数は同じ割合で動く */
 function cutTyped(box: HTMLInputElement, s: Split) {
@@ -1405,7 +1398,8 @@ function paneKey(e: KeyboardEvent) {
   e.preventDefault();
   const empty = () =>
     [...$("gpane").querySelectorAll<HTMLInputElement>("[data-cut]")].find((b) => !b.value);
-  if (S.split) (splitOk(S.split) ? $("ggo") : (empty() ?? box)).focus();
+  if (S.split && splitOk(S.split)) $("ggo").focus();
+  else if (S.split) into(empty() ?? box);
   else if (noteEdit && !S.job) focusIn("gpane", "[data-act=noteok]");
   else if (lowEdit && !S.job) focusIn("gpane", "[data-act=lowone]");
   else if (ready()) $("ggo").focus();
@@ -1422,6 +1416,7 @@ function write<T>(
 ) {
   const a = TEXT[at](i);
   send<Wrote<T>>({
+    what: i.name,
     ask,
     done: ({ v, now }) => {
       saveItem(i, now);
@@ -1443,6 +1438,7 @@ function write<T>(
       }
       // もう取り消してあるときも断られる。今の値にすれば「取り消す」も消える
       send<Partial<Item>>({
+        read: true,
         ask: () => askNow(i),
         done: (now) => {
           saveItem(i, now);
@@ -1476,7 +1472,9 @@ function shownAgain(i: Item, at: At, why = "", mine = false) {
       S.pick === i ? $("gpane").querySelector(".big") : null,
     );
   }
-  focusIn("gpane", busy() ? "input" : "h2");
+  // 備考は数でないので、選ばずに戻す
+  if (!(busy() && into($("gpane").querySelector<HTMLInputElement>("input:not([data-note])"))))
+    focusIn("gpane", busy() ? "input" : "h2");
   turned = Date.now();
 }
 const setPrice = (i: Item, price: number) => {
@@ -1814,7 +1812,7 @@ function Foot() {
     </footer>
   );
 }
-/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「在庫なし」（96px）と「✓ 取り消す」（103px）が入り、残りが品名 */
+/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「仕入れの途中」（132px）が入り、残りが品名。状態の言葉の全部は widths.mjs が見る */
 const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
@@ -1854,7 +1852,7 @@ export const Goods = () => (
             <col className="g7 wide" />
             <col className="g3" style={room(140)} />
             <col className="g4" />
-            <col style={room(108)} />
+            <col style={room(132)} />
           </colgroup>
           <thead>
             <tr>
