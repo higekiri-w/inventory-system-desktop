@@ -1017,8 +1017,7 @@ mod tests {
         let again = count(&mut conn, "A", 3, "2026-12-27");
         assert!(create_receiving(&mut conn, good.clone()).is_err());
         let recounted = with_counts(vec![count_answer(again, true)]);
-        crate::biz::product_service::update_wholesaler(&conn, house, "問屋 A", Some("11-30"))
-            .unwrap();
+        crate::db::product_repo::update_wholesaler(&conn, house, "問屋 A", Some("11-30")).unwrap();
         assert!(create_receiving(&mut conn, recounted.clone()).is_err());
         assert_eq!(write_surface(&conn, &tables), before);
         let now = ReceivingCreateRequest {
