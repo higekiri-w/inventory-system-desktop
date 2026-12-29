@@ -481,25 +481,24 @@ export const cancelJob = (d: Delivery, to: Delivery, done: () => void): Job<numb
     );
     return read.status === "error" ? read : wrote;
   };
-  /** 取り消しの、断りか失敗の返事。後の読取りにもつまずいた間だけ持つ */
+  /** 取り消しの、断りか失敗の返事。まだ取り消していないと分かって、出すまで持つ */
   let no: Extract<Reply<never>, { status: "error" }> | null = null;
   return {
     to: id,
     what: `${whatOf(d)}の取り消し`,
     ask: async () => {
-      // look で、まだ取り消していないと分かった。もう返事は在るので、送り直さずに出す
-      if (no) {
-        const r = no;
-        no = null;
-        return r;
+      // もう返事が在るのは、look で、まだ取り消していないと分かった時。送り直さずに出す
+      if (!no) {
+        const r = await commands.cancelInventoryRecord("receiving_record", record);
+        if (r.status === "error") no = r; // 後の読取りが例外で終わっても残るように、先に持つ
+        const v = await finish();
+        if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
+        // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる（UI-WRITE-D11 の 5）
+        if (v.status === "error" || !no) throw new Error("取り消した後を確かめられない");
       }
-      const r = await commands.cancelInventoryRecord("receiving_record", record);
-      const v = await finish();
-      if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
-      if (v.status === "ok" && r.status === "error") return r; // まだ取り消していない
-      // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる（UI-WRITE-D11 の 5）
-      if (r.status === "error") no = r;
-      throw new Error("取り消した後を確かめられない");
+      const r = no;
+      no = null;
+      return r;
     },
     look: finish,
     done: (rev) => {

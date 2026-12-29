@@ -72,13 +72,13 @@ import {
   noOf,
   have,
   inst,
+  into,
   plain,
   sign,
   soon,
   stock,
   yenOr,
   pickAll,
-  resume,
   seek,
   touched,
   typedIn,
@@ -1356,7 +1356,7 @@ function Body() {
 function err(box: HTMLInputElement, text: string) {
   errs[box.dataset.cut ?? ""] = text;
   paneView.patch();
-  if (text) resume(box);
+  if (text) box.focus(); // 打っている途中なら、もう居るので選び直さない
 }
 /** ばらす数を変えると、まだ直していない数は同じ割合で動く */
 function cutTyped(box: HTMLInputElement, s: Split) {
@@ -1398,7 +1398,8 @@ function paneKey(e: KeyboardEvent) {
   e.preventDefault();
   const empty = () =>
     [...$("gpane").querySelectorAll<HTMLInputElement>("[data-cut]")].find((b) => !b.value);
-  if (S.split) (splitOk(S.split) ? $("ggo") : (empty() ?? box)).focus();
+  if (S.split && splitOk(S.split)) $("ggo").focus();
+  else if (S.split) into(empty() ?? box);
   else if (noteEdit && !S.job) focusIn("gpane", "[data-act=noteok]");
   else if (lowEdit && !S.job) focusIn("gpane", "[data-act=lowone]");
   else if (ready()) $("ggo").focus();
@@ -1471,8 +1472,9 @@ function shownAgain(i: Item, at: At, why = "", mine = false) {
       S.pick === i ? $("gpane").querySelector(".big") : null,
     );
   }
-  if (busy()) resume($("gpane").querySelector("input"));
-  else focusIn("gpane", "h2");
+  // 備考は数でないので、選ばずに戻す
+  if (!(busy() && into($("gpane").querySelector<HTMLInputElement>("input:not([data-note])"))))
+    focusIn("gpane", busy() ? "input" : "h2");
   turned = Date.now();
 }
 const setPrice = (i: Item, price: number) => {

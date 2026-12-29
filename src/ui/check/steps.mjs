@@ -1333,7 +1333,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   });
   assert.deepEqual([pane.querySelector("h2").textContent, box()?.value], [other, "800"]);
   act("stop");
-  // ほかの商品を取り消しても、同じ数を打ち直した欄は作り直さない。打っていない「ばらす数」は、選んで返す
+  // ほかの商品を取り消しても、同じ数を打ち直した欄は作り直さない。どの数も、選んで返す
   const choose = (name) => click($("list").querySelector(`[data-name="${name}"] td`));
   for (const [a, stop, typed] of [
     ["count", "stop", true],
@@ -1355,7 +1355,7 @@ function typeNew({ $, click, nav, row, put, w }) {
     click(un);
     assert.deepEqual(
       [pane.querySelector("input") === e, e.selectionStart, e.selectionEnd],
-      [true, typed ? 1 : 0, 1],
+      [true, 0, 1],
       a,
     );
     act(stop);

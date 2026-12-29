@@ -292,7 +292,7 @@ it("UI-WRITE-D8: 新しい 5 商品だけに残り、同じ商品は後の 1 つ
   await ok({ warnings: [] });
   expect(undos()).toEqual([1, 2, 3, 4]);
 });
-it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は戻らない。打っている途中の字は残る", async () => {
+it("UI-WRITE-D1・D7・D8: 取り消すを続けて押しても、ほかの商品は戻らない。打っている途中の字は残り、全部選ばれる", async () => {
   await open();
   for (const [k, key] of [
     [0, "K-1"],
@@ -316,14 +316,15 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、ほかの商品は�
   expect(took()).toEqual([]);
   expect([box()?.value, said(), undos()]).toEqual(["2", "−2m紐4", [1]]);
   expect(document.activeElement).toBe(box());
-  // 焦点が「取り消す」へ移ってから欄へ戻っても、続けて打てる
+  // 焦点が「取り消す」へ移ってから欄へ戻る。続けて打てば置き換わる
   rows()[1].querySelector<HTMLElement>("[data-un]")?.focus();
   back(1);
   took();
   set("K-2", { selling_price: 510 });
   await ok({ warnings: [] });
+  expect(box()?.value).toBe("2");
   type(box(), "5");
-  expect([box()?.value, undos()]).toEqual(["25", []]);
+  expect([box()?.value, undos()]).toEqual(["5", []]);
 });
 it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も取り消すも残る", async () => {
   await open();
@@ -1344,10 +1345,7 @@ it("UI-WRITE-D7・REQ-205: 開いた時と同じ数を打ち直しても、打�
 });
 it("UI-WRITE-D7・D8、REQ-205: 取り消しを 2 回はさんでも、打ちかけは残る。1 回目の前の在庫と同じ数でも消えない", async () => {
   await open();
-  for (const [v, n] of [
-    ["9", 90],
-    ["8", 80],
-  ] as const) {
+  for (const v of ["9", "8"]) {
     pick(1);
     job("売価を変える", "700");
     took();
@@ -1371,9 +1369,8 @@ it("UI-WRITE-D7・D8、REQ-205: 取り消しを 2 回はさんでも、打ちか
     set("K-2", { selling_price: 510 });
     await ok({ warnings: [] });
     expect([v, box()?.value]).toEqual([v, v]);
-    type(box(), "0");
     click($("ggo"));
-    expect(took()).toEqual([count("K-1", n)]);
+    expect(took()).toEqual([count("K-1", Number(v))]);
     await no(denied);
   }
 });
@@ -1551,18 +1548,20 @@ it("UI-WRITE-D7: 打った数の欄へ、題の字を押しても、Tab でも�
       e.focus();
     },
   };
-  for (const [way, go] of Object.entries(ways)) {
-    poke(e);
-    type(e, "7");
-    $("other").focus();
-    go();
-    expect([way, document.activeElement === e]).toEqual([way, true]);
-    type(e, "800");
-    expect([way, e.value]).toEqual([way, "800"]);
-    type(e, "5"); // 打っている途中は、選び直さない
-    expect([way, e.value]).toEqual([way, "8005"]);
-    $("other").focus();
-  }
+  for (const [way, go] of Object.entries(ways))
+    for (const v of ["", "7", "7x"]) {
+      e.focus();
+      e.value = v;
+      e.dispatchEvent(new Event("input", { bubbles: true }));
+      $("other").focus();
+      go();
+      expect([way, document.activeElement === e, e.value]).toEqual([way, true, v]);
+      type(e, "800");
+      expect([way, v, e.value]).toEqual([way, v, "800"]);
+      type(e, "5"); // 打っている途中は、選び直さない
+      expect([way, v, e.value]).toEqual([way, v, "8005"]);
+      $("other").focus();
+    }
   // 直に押した時は今までどおり。1 度目で全部選び、2 度目で字の間に入る
   poke(e, 1);
   expect([e.selectionStart, e.selectionEnd]).toEqual([0, 4]);
@@ -1579,4 +1578,96 @@ it("UI-WRITE-D7: 打っている途中に、ほかの窓へ移って戻っても
     e.dispatchEvent(new FocusEvent(t, { bubbles: t.startsWith("focus") && t.length > 5 }));
   type(e, "3");
   expect(e.value).toBe("123");
+});
+it.each(
+  (
+    [
+      ["売価を変える", "900"],
+      ["在庫数を直す", "7"],
+      ["廃棄・破損", "2"],
+    ] as const
+  ).flatMap(([what, n]) => ["", n, "7x"].map((v) => [what, v, v === n] as const)),
+)(
+  "UI-WRITE-D7・D8、REQ-205: 「%s」の欄に「%s」と打ってあれば、アプリが戻した時も全部選ぶ。ほかの窓から戻った時だけ、選び直さない",
+  async (what, v, good) => {
+    await open();
+    for (const [k, key] of [
+      [1, "K-2"],
+      [4, "K-5"],
+    ] as const) {
+      pick(k);
+      job("売価を変える", "800");
+      set(key, { selling_price: 800 });
+      await ok({ warnings: [] });
+    }
+    pick(0);
+    press(what);
+    const e = box() ?? $("q");
+    const undo = async (k: number, key: string) => {
+      back(k);
+      set(key, { selling_price: 500 });
+      await ok({ warnings: [] });
+    };
+    const ways: [way: string, go: () => unknown][] = [
+      [
+        "ほかの窓",
+        () => {
+          for (const t of ["blur", "focusout", "focus", "focusin"])
+            e.dispatchEvent(new FocusEvent(t, { bubbles: t.startsWith("focus") && t.length > 5 }));
+        },
+      ],
+      [
+        "Tab",
+        () => {
+          $("q").focus();
+          e.focus();
+        },
+      ],
+      [
+        "押す",
+        () => {
+          $("q").focus();
+          poke(e, 0);
+        },
+      ],
+      [
+        "取り消しの後",
+        () => {
+          rows()[1].querySelector<HTMLElement>("[data-un]")?.focus();
+          return undo(1, "K-2");
+        },
+      ],
+      ["取り消しの後（焦点は欄のまま）", () => undo(4, "K-5")],
+    ];
+    // 決められるのは、読める数の時だけ
+    if (good)
+      ways.push([
+        "断られた後",
+        async () => {
+          click($("ggo"));
+          await no(denied);
+        },
+      ]);
+    for (const [way, go] of ways) {
+      e.focus();
+      e.value = v;
+      e.dispatchEvent(new Event("input", { bubbles: true }));
+      e.setSelectionRange(v.length, v.length);
+      await go();
+      const all = way === "ほかの窓" ? v.length : 0;
+      expect([way, box() === document.activeElement, e.value]).toEqual([way, true, v]);
+      expect([way, e.selectionStart, e.selectionEnd]).toEqual([way, all, v.length]);
+    }
+    took();
+  },
+);
+it("UI-WRITE-D7: 読めない字を打って訳が出ても、打っている途中は選び直さない", async () => {
+  await open();
+  for (const what of ["売価を変える", "在庫数を直す", "廃棄・破損"]) {
+    pick(0);
+    press(what);
+    for (const v of ["7", "x", "1"]) type(box(), v);
+    expect([what, box()?.value, why()]).toEqual([what, "7x1", "0から9の数字だけで打つ"]);
+    press("やめる");
+  }
 });

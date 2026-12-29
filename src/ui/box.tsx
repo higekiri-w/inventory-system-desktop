@@ -102,7 +102,6 @@ import {
   noOf,
   pickAll,
   plain,
-  resume,
   seek,
   sign,
   soon,
@@ -602,7 +601,7 @@ const paneBox = (k: string) => {
 function ng(box: string, text: string) {
   bad = { box, text };
   paneView.patch();
-  resume(paneBox(box));
+  into(paneBox(box));
 }
 function paneInput(e: ReactInputEvent) {
   if (bad?.text) {
@@ -679,7 +678,7 @@ export function take() {
   const k = dv().lines.findIndex((l) => l.typed !== undefined);
   if (k < 0 && !dayBad) return true;
   if (k < 0) $("bday").focus();
-  else resume(qty(k));
+  else into(qty(k));
   return false;
 }
 /** 断られた訳を題の下に出し、焦点を題へ移す。商品を選ぶ面が出ていれば、仕入れの面に戻す */
@@ -897,10 +896,8 @@ function rowClick(e: MouseEvent) {
   const tr = at(e);
   const k = Number(tr.dataset.k);
   const box = tr.querySelector("input");
-  // 押したのが欄そのものなら pickAll に任せる。読めない字は、打ちかけのまま直せるようにする
-  if (!select(k) || box === document.activeElement) return;
-  if (dv().lines[k].typed === undefined) into(box);
-  else resume(box);
+  // 押したのが欄そのものなら pickAll に任せる
+  if (select(k) && box !== document.activeElement) into(box);
 }
 function rowInput(e: ReactInputEvent) {
   const k = Number(at(e).dataset.k);
@@ -941,13 +938,6 @@ const setQty = (k: number, v: number | null) => {
 export function brows() {
   drawn = [...dv().lines];
   rowsView.redraw();
-  // 読めない字は打ちかけ。作り直した欄でも、戻れば続きを打てる
-  drawn.forEach((l, k) => {
-    const box = qty(k);
-    if (l.typed === undefined || !box) return;
-    touched.add(box);
-    box.setSelectionRange(l.typed.length, l.typed.length);
-  });
 }
 /** 今の状態で描き直す。big は、もう 1 つ足すと数が大きすぎる行 */
 export function paint(big: number | null = null) {
@@ -1167,7 +1157,8 @@ function put() {
     const no = blockOf(d);
     if (no) {
       paint();
-      (typeof no.to === "number" ? qty(no.to) : $(no.to))?.focus();
+      if (typeof no.to === "number") into(qty(no.to));
+      else $(no.to).focus();
       return;
     }
     let rev = 0;
