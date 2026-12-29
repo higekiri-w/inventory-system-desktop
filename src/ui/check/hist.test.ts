@@ -837,21 +837,27 @@ it.each<[How, How]>([
     }
   },
 );
-it("REQ-208 / UI-HIST-D3・D6: 書けた後は、読み直すまで一覧を空にする。同じ所をもう一度押しても、入れ直す所は消えない", async () => {
+it("REQ-208 / UI-HIST-D3・D6: 書けた後は、一覧を残したまま読み直す。読み終えるまで行の押しを受けず、入れ直す所は消えない", async () => {
   await disposed({}, [10, 9]);
   hold = ["list_stock_history"];
   for (const [act, says] of [
     [CANCEL, `廃棄・破損の1玉を取り消しました糸1店の在庫前9→後10玉${BOX}`],
     [AGAIN, "廃棄・破損の1玉を入れ直しました糸1店の在庫前10→後9玉"],
   ]) {
-    const was = trs()[0].querySelector(".pick");
+    const [was, rows] = [list(), trs()];
     await press("wpane", act);
-    expect([act, trs().length]).toEqual([act, 0]);
-    await click(was, 120);
-    expect(pane()).toBe(says);
+    // 描いた行はそのまま。空にすると、送った所が上へ戻る
+    expect([act, list(), trs().every((r, k) => r === rows[k])]).toEqual([act, was, true]);
+    for (const k of rows.keys()) await pick(k, 120);
+    expect([pane(), list()]).toEqual([says, was]);
     await free();
     expect([act, pane(), trs().length]).toEqual([act, says, act === CANCEL ? 1 : 2]);
   }
+  // 条件を替えて待つ間の行は、同じ面が出ていても選べる
+  await set("wspan", "7");
+  await pick(1);
+  expect(pane()).toContain("その後の在庫");
+  await free();
 });
 it("REQ-208 / UI-HIST-D6: 入れ直しを断られたら、訳を題の下に出し、欄とボタンは残す。続けて押しても、次の鍵で送り直せる", async () => {
   await disposed({}, [10, 9]);

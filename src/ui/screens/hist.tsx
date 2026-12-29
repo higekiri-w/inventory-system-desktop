@@ -70,7 +70,7 @@ let lostWhy = "";
 let only: Item | null = null;
 /** 探す字も商品も無い。すべての期間は、裏側が断る */
 let free = true;
-/** 出している一覧の条件 */
+/** 出している一覧の条件。書いてから読み終えるまでは空 */
 let shownBy = "";
 /** 読み直す前に、焦点が在った行 */
 let held: Happened | null = null;
@@ -262,7 +262,7 @@ function listClick(ev: MouseEvent) {
     return;
   }
   const k = dataOf(ev, "tr")?.k;
-  if (k === undefined) return;
+  if (k === undefined || !shownBy) return;
   if (unread()) {
     window.location.reload();
     return;
@@ -434,7 +434,7 @@ function wrote(f: Omit<Face, "b">, now: Partial<Item> | null) {
   S.wpick = null;
   S.back = null;
   denied = bad = "";
-  rows = []; // 書く前の行を押すと、この面が消える（UI-HIST-D3）
+  shownBy = ""; // 出しているのは、書く前の一覧。読み終えるまで、行を選ばせない（UI-HIST-D3）
   paint();
   load();
   paneView.redraw();
