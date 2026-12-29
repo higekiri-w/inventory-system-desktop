@@ -1630,7 +1630,7 @@ const zero = async () => {
   return () => [...$("list").querySelectorAll("tr")].map((r) => text(r.querySelector(".pick")));
 };
 it.each([2, 0])(
-  "SPEC-STK-CNT-D5 / UI-WRITE-D8: 「在庫：0」で絞り込んだまま日が替わり、書けていた数を読み直しても、商品は一覧に残り、%i へ直せる",
+  "UI-HIST-D7・SPEC-STK-CNT-D5 / UI-WRITE-D8: 「在庫：0」で絞り込んだまま日が替わり、書けていた数を読み直しても、商品は一覧に残り、%i へ直せる",
   async (n) => {
     for (const k of ["K-1", "K-3"]) goodOf(k).stock_quantity = 0;
     await open();
@@ -1666,6 +1666,51 @@ it("UI-HIST-D7 / UI-WRITE-D8: もう取り消してあって断られ、読み�
   expect([alert(), text($("gpane").querySelector(".big"))]).toEqual(["断る訳", "1玉"]);
   expect([shown(), buttons("gpane").includes("在庫数を直す")]).toEqual([["糸1", "糸3"], true]);
 });
+it.each(
+  ["断られて読み直した数", "もう取り消してあった廃棄", "書けた数"].flatMap((way) => [
+    [way, "甲社", ["甲社（問屋なし） 1商品"]],
+    [way, "乙社", ["乙社（問屋なし） 0商品", "甲社（問屋なし） 1商品"]],
+  ]),
+)(
+  "UI-HIST-D7 / UI-WRITE-D8: 問屋ごとの見出しの件数に、絞り込みに合わなくなって残した商品を数えない（%s、%s の商品）",
+  async (way, house, heads) => {
+    const lost = way === "もう取り消してあった廃棄";
+    for (const k of ["K-1", "K-3"]) goodOf(k).stock_quantity = 0;
+    Object.assign(goodOf("K-1"), { supplier_name: house, stock_quantity: lost ? 1 : 0 });
+    await open();
+    if (lost) await lose(1);
+    const shown = await zero();
+    await set("gsort", "house");
+    const parts = () => [...$("list").querySelectorAll(".part")].map(text);
+    expect(parts()).toEqual(
+      house === "甲社"
+        ? ["甲社（問屋なし） 2商品"]
+        : ["乙社（問屋なし） 1商品", "甲社（問屋なし） 1商品"],
+    );
+    await press("list", "糸1");
+    if (lost) {
+      world.lost[refOf(world.rows[0]) ?? 0].gone = true;
+      world.rows = [];
+      goodOf("K-1").stock_quantity = 5;
+      await undo(0);
+    } else {
+      if (way !== "書けた数") next = [["save_stock_count", "wrote"]];
+      await recount(5);
+      if (way !== "書けた数") await click($("lostdo"), DAY);
+    }
+    // 下の帯は、書けた後だけ、直した結果の文
+    expect([alert(), said()]).toEqual(
+      { 断: [LATE, "1商品"], も: ["断る訳", "1商品"], 書: ["", expect.stringContaining("糸1")] }[
+        way[0]
+      ],
+    );
+    expect(parts()).toEqual(heads);
+    expect(shown().filter(Boolean).sort()).toEqual(["糸1", "糸3"]);
+    // 絞り直すと、残した商品も、その問屋の見出しも消える
+    await set("nstock", "zero");
+    expect([parts(), shown().filter(Boolean)]).toEqual([["甲社（問屋なし） 1商品"], ["糸3"]]);
+  },
+);
 it("REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 開いたまま日が替わり、替わった後に打った数は、出入りを読み直してから、今日の数として決められる", async () => {
   world.rows = [mv("disposed", "K-1", 2, -1, 9, { ref: 1 })];
   await open();

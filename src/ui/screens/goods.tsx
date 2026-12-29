@@ -366,6 +366,8 @@ export const setFind = (v: string): void => {
 
 // ---- 描く
 let rows: Item[] = [];
+/** 問屋ごとの見出しの件数。絞り込みに合わなくなって残した商品は数えない（UI-WRITE-D8） */
+const perHouse = new Map<string, number>();
 let folds: Item[][] | null = null; // 色違いをまとめた一覧
 let sort = "";
 let words: string[] = [];
@@ -386,6 +388,9 @@ function glist() {
   sort = $("gsort").value;
   words = typedWords();
   goneCount = rows.length ? 0 : hidden();
+  perHouse.clear();
+  if (sort === "house")
+    for (const i of shown()) perHouse.set(orderTo(i), (perHouse.get(orderTo(i)) ?? 0) + 1);
   folds = null;
   if (sort === "fold" && !$("q").value.trim()) {
     const g = new Map<string, Item[]>();
@@ -784,9 +789,7 @@ function Row({ i, k }: { i: Item; k: number }) {
     <>
       {byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) && (
         <tr className="part">
-          <td colSpan={6}>
-            {`${orderTo(i)}　${rows.filter((x) => orderTo(x) === orderTo(i)).length}商品`}
-          </td>
+          <td colSpan={6}>{`${orderTo(i)}　${perHouse.get(orderTo(i)) ?? 0}商品`}</td>
           <td className="wide" />
           <td className="wide" />
         </tr>

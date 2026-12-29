@@ -1387,6 +1387,20 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.equal(title(), "コットン糸 赤");
   assert.ok(has("price"));
   undo("price");
+  // 問屋ごとの見出しの件数には、残した行を数えない
+  change("gsort", "house");
+  put($("nmax"), 600);
+  const heads = () =>
+    [...$("list").querySelectorAll(".part")].map((r) => parseInt(r.textContent.split("　").at(-1)));
+  const sum = () => heads().reduce((a, b) => a + b, 0);
+  const [rows, houses] = [names(), heads().length];
+  assert.equal(sum(), rows.length);
+  act("price");
+  put(box(), 9000);
+  click($("ggo"));
+  assert.deepEqual([names(), heads().length, sum()], [rows, houses, rows.length - 1]);
+  undo("price");
+  change("gsort", "name");
   put($("nmax"), "");
   // 最近の動きの 1 行目を続けて押しても、上がってきた行は取り消さない
   for (const n of [5, 7]) {

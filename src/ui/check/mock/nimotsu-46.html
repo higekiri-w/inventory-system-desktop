@@ -1129,11 +1129,11 @@ function glist() {
     }).join("");
     return;
   }
-  const rows = rowsNow(), byHouse = sortBy() === "house";
+  const rows = rowsNow(), byHouse = sortBy() === "house", fits = shown();  // 見出しの件数には、残した商品を数えない
   const line = (i, k) => {
     const now1 = at => didOf(i, at) ? " now1" : "", old = at => { const r = didOf(i, at); return r ? `<span class="ex">${r.a}→</span>` : ""; }, flat = byHouse || sortBy() === "low";
     const first = flat || rows[k - 1]?.group !== i.group, size = flat ? 1 : rows.filter(x => x.group === i.group).length;
-    const head = byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) ? `<tr class="part"><td colspan="6">${esc(orderTo(i))}　${rows.filter(x => orderTo(x) === orderTo(i)).length}商品</td><td class="wide"></td><td class="wide"></td></tr>` : "";
+    const head = byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) ? `<tr class="part"><td colspan="6">${esc(orderTo(i))}　${fits.filter(x => orderTo(x) === orderTo(i)).length}商品</td><td class="wide"></td><td class="wide"></td></tr>` : "";
     return head + `<tr data-name="${i.name}" class="${flat || rows[k + 1]?.group !== i.group ? "end" : ""} ${!gdone && i === pick ? "cur" : ""}">
     ${first ? `<th scope="rowgroup" rowspan="${size}">${i.group}${byHouse && i.code ? `<small class="hit">${esc(i.code)}</small>` : ""}</th>` : ""}
     <td class="kind">${i.size || !i.color ? `<button class="pick">${i.size ? words1(i.size) : "—"}</button>` : ""}</td><td style="font-size:20px">${i.size || !i.color ? i.color : `<button class="pick">${i.color}</button>`}${noteHit(i)}</td><td class="wide">${esc(i.supplier)}</td><td class="wide jan" style="font-size:16px">${inst(i.no) ? "—" : i.no}</td><td class="num stock${now1("stock")}">${old("stock")}${have(i)}<small class="u">${i.unit}</small></td><td class="num${now1("price")}">${old("price")}${i.price}円</td>
