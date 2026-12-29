@@ -5,6 +5,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DraftCommit, DraftInput, DraftSave } from "../../lib/bindings";
+import * as mouse from "./mouse";
 
 type Unit = "ball" | "m" | "pcs";
 const item = (
@@ -275,16 +276,7 @@ const box = (name: string) => {
   if (!b) throw new Error(`数の欄が無い: ${name}`);
   return b;
 };
-/** 欄の中の at 字目を、マウスで押す。browser は、押した時と離した時に、選んだ範囲を外してカーソルを置く */
-const poke = async (e: HTMLInputElement, at = e.value.length) => {
-  const mouse = (t: string) => e.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1 }));
-  mouse("mousedown");
-  if (document.activeElement !== e) e.focus();
-  e.setSelectionRange(at, at);
-  mouse("mouseup");
-  e.setSelectionRange(at, at);
-  await click(e);
-};
+const poke = (e: HTMLInputElement, at?: number) => mouse.poke(e, click, at);
 /** 焦点の在る欄に打つ。選んである字は置き換わり、選んでいなければ、カーソルの所に入る */
 const type = async (v: string) => {
   const e = document.activeElement as HTMLInputElement;
@@ -928,6 +920,20 @@ it("REQ-201・UI-WRITE-D7: 届いた数と原価の欄は、移った時も、�
   expect(await type("250")).toBe("250");
   await poke(at() as HTMLInputElement, 1);
   expect(await type("3")).toBe("2350");
+});
+it("REQ-201・UI-WRITE-D7: 打ちかけの原価の横の「円」を押しても、続けて打った数が後ろにつながらない。ボタンは、欄の下の行に置く", async () => {
+  await newBox();
+  await scan(NO.red);
+  await press("#pane", "原価が違う");
+  expect(await type("7")).toBe("7");
+  await mouse.pokeText(document.querySelector("#pane .ask"), "円", click);
+  const cost = $("pane").querySelector<HTMLInputElement>("[data-cost]");
+  if (at() === cost) await type("800"); // 欄に焦点が無ければ、打った字はどこにも入らない
+  expect(cost?.value).toBe("7");
+  // 欄そのものを押せば、置き換わる
+  if (cost) await poke(cost);
+  expect(await type("800")).toBe("800");
+  expect(find("#pane", "決める")?.previousElementSibling?.tagName).toBe("DIV");
 });
 it("REQ-201・UI-RCV-D3: 番号の相手か数え方が替わった行は、選び直すまで入れられない。名だけが替わった行は、今の名で積む", async () => {
   const twin = {

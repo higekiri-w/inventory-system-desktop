@@ -294,6 +294,8 @@
   .step { border-radius: 6px; overflow: hidden; border: 1px solid #8a8a8a; } .pane .step input, .step input { border: 0 !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; border-radius: 0 !important; } .step button, .pane .ask .step button { border: 0; border-radius: 0; box-shadow: none; }
   .sbox input { padding-left: 44px !important; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") no-repeat 12px center / 22px !important; }
   .find input:focus, .sbox input:focus, .form input:focus, .form select:focus, td.arrived input:focus { border-color: var(--blue) !important; box-shadow: 0 0 0 2px #0067c04d; outline: 0 !important; }
+  /* −＋ の間の欄の輪は、欄の中に描く。外に描くと、枠と「＋」に隠れて、左の端の線だけが見える */
+  .step input:focus-visible { outline: 3px solid var(--blue) !important; outline-offset: -3px; box-shadow: none !important; }
   .seg button, #sales .seg button, #vendor .seg button { border: 1px solid var(--line); background: #fff; font-weight: 400; } .seg button:first-child, #sales .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child, #sales .seg button:last-child { border-radius: 0 6px 6px 0; } .seg button[aria-pressed="true"] { background: var(--ink) !important; border-color: var(--ink) !important; color: #fff; }
   /* 一覧 */
   thead th { background: #e9eff5 !important; font-size: 16px; padding: 7px 0 6px; } tbody th, td { height: 50px; } tbody th { padding-top: 10px; font-size: 18px; } tr.end td, tbody th { border-bottom-color: #c3cad2; }
@@ -830,11 +832,11 @@ const btn = (act, label, cls = "") => `<button type="button" data-act="${act}" c
 const undo = (act = "undo") => btn(act, "選び直す", "undo");
 const ask = (title, ...rest) => `<div class="ask"><strong>${mark(title)}</strong>${rest.join("")}</div>`;
 const told = (text, act) => `<div class="ask"><p>${text}</p>${act ?? ""}</div>`;
-const priceBox = l => `<label><input data-price inputmode="numeric" value="${priceOf(l) ?? ""}" aria-label="${l.i.name}の売価"> 円</label>`;
+const priceBox = l => `<div><span><input data-price inputmode="numeric" value="${priceOf(l) ?? ""}" aria-label="${l.i.name}の売価"> 円</span></div>`;
 function asks(l) {
   const i = l.i, u = i.unit, out = [], s = `${short(l)}${u}`, o = `${over(l)}${u}`;
   if (edit === "slip") return ask("伝票の数", `<div>${stepper(`<input data-slip data-u="${u}" inputmode="decimal" value="${l.slip ?? l.arrived ?? ""}" aria-label="伝票の数">`)}</div>`, btn("slipok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
-  if (edit === "cost") return ask("原価（税抜）", `<label><input data-cost inputmode="decimal" value="${i.cost}" aria-label="原価（税抜）"> 円</label>`, btn("costok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
+  if (edit === "cost") return ask("原価（税抜）", `<div><span><input data-cost inputmode="decimal" value="${i.cost}" aria-label="原価（税抜）"> 円</span></div>`, btn("costok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
   if (edit === "price") return ask("新しい売価", priceBox(l), btn("priceok", "決める", "main"));
   if (short(l)) out.push(
     l.settled ? told(`足りない${s}は、伝票を直しました。`, undo()) :
@@ -1063,7 +1065,7 @@ function gpane(keep = begun()) {  // keep なら、欄と訳を作り直さな�
   }
   const typed = keep && $("gpane").querySelector(".ask");
   $("gpane").innerHTML = `<h2 tabindex="-1">${headOf(i)}</h2>${i.supplier ? `<p class="quiet">${esc(i.supplier)}</p>` : ""}<p class="label">${(job?.type ?? still(i)?.at) === "price" ? "売価" : "店の在庫"}</p><p class="big ${(job?.type ?? still(i)?.at) === "price" ? "yen" : ""}">${big()}</p>${still(i) ? `<p class="un1"><span>${still(i).at === "gone" ? `✓ 廃番 ${still(i).a} → ${still(i).b}` : "✓"}</span>${unb(i)}</p>` : ""}`
-    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<label><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</label>` : `${job.type === "count" ? todayText(i) : ""}<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" && have(i) >= 0 ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
+    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<div><span><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</span></div>` : `${job.type === "count" ? todayText(i) : ""}<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" && have(i) >= 0 ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
       : noteEdit ? `<div class="ask"><strong style="font-size:20px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo drop")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["元の原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ...(i.supplier ? [["問屋", dealer(i.supplier)]] : []), [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.code ? [["品番", esc(i.code)]] : []), ...(i.note ? [["備考", esc(i.note)]] : [])])
       + (!listed() ? "" : (i.tagWait ? `<div class="ask"><strong>値札を <span style="margin-left:6px">${mark(`${i.price}円に替える`)}</span></strong>${btn("tagged", "替えた", "main")}</div>` : "")
       + (onceDue(i) ? ask("原価を戻しますか", btn("oncego", `元の${i.once.cost}円に戻す`, "main"), btn("oncekeep", `${i.cost}円のままにする`, "sub2")) : "")
@@ -1202,7 +1204,7 @@ let entered = false;  // 欄に入ってから、まだ打っても押しても�
 const isNum = b => b.matches?.("#gpane :is([data-job], [data-cut], [data-lown]), #rows input, #pane input, #wpane input");
 document.addEventListener("input", e => { const b = e.target; if (!isNum(b)) return; entered = false; touched.add(b); }, true);
 document.addEventListener("focusin", e => { const b = e.target; if (!isNum(b)) return; entered = true; if (!touched.has(b)) b.select(); });
-document.addEventListener("click", e => { const b = e.target; if (!isNum(b)) return; if (entered) b.select(); entered = false; }, true);
+document.addEventListener("mousedown", e => { const b = e.target; if (!isNum(b) || e.button) return; b.focus(); if (!entered) return; e.preventDefault(); b.select(); entered = false; }, true);
 $("gpane").addEventListener("click", e => {
   if (soon(e, turnedAt)) return;
   const { un, act } = e.target.dataset;
@@ -2548,7 +2550,7 @@ $("ugo").addEventListener("click", () => { if (rl) { rl = null; usaid = ""; upai
 
 // エラーは打った欄のすぐ下に出す。下の帯には、合計と結果だけを出す。
 function err(input, text) {
-  const at = input.closest(".form") ? input.closest(".step") ?? input : input.closest(".two") ?? input.closest(".step") ?? input.closest(".named") ?? input.closest("label") ?? input;
+  const at = input.closest(".form") ? input.closest(".step") ?? input : input.closest(".two") ?? input.closest(".step") ?? input.closest(".named") ?? input.closest("label, .ask div > span") ?? input;
   if (at.nextElementSibling?.className === "err") at.nextElementSibling.remove();
   input.classList.toggle("bad", !!text);
   if (text) { at.insertAdjacentHTML("afterend", `<p class="err" role="alert"><span class="ng">${text}</span></p>`); input.focus(); }

@@ -229,10 +229,22 @@ const one = (css) => {
   return e;
 };
 const go = (name) => click(one(`nav [data-go=${name}]`));
+/** −＋ の間の欄の輪は、欄の中に全部出る。外に出ると、枠と「＋」に隠れる */
+const ringed = new Set();
+const ring = () => {
+  for (const e of d.querySelectorAll("main:not([hidden]) .step input")) {
+    if (e.closest("[hidden]")) continue;
+    e.focus();
+    const { outlineWidth, outlineOffset, boxShadow } = x.w.getComputedStyle(e);
+    assert.deepEqual([outlineWidth, outlineOffset, boxShadow], ["3px", "-3px", "none"], nameOf(e));
+    ringed.add(nameOf(e));
+  }
+};
 /** 押すたびに見る */
 const see = (...all) => {
   for (const css of all) {
     click(one(css));
+    ring(); // look より先。happy-dom は、焦点が移っても、1 度計算した値を使い回す
     look();
   }
 };
@@ -263,6 +275,7 @@ click($("rnojan"));
 const sized = { rname: "新しい布", rsize: "900×600mm", rcolor: "赤" }; // 切れ目の無い長い大きさの、となりに色
 for (const [id, v] of Object.entries({ ...sized, rprice: 500, rcost: 200, rqty: 9999 }))
   put($(id), v);
+ring();
 $("rdept").value = $("rdept").options[1].value;
 click($("rgo"));
 go("goods");
@@ -325,5 +338,21 @@ for (const t of [
   "#slist の升 2", // 商品ごとの番号
 ])
   assert.ok(did.has(t), `計算していない所: ${t}`);
+// 商品（在庫数・廃棄、知らせる数、ばらす数）・仕入れ・売上・設定・登録・履歴
+assert.deepEqual(
+  [...ringed],
+  [
+    "#gpane [data-job][data-u][data-max]",
+    "#gpane [data-lown]",
+    "#gpane [data-cut=n][data-u][data-max]",
+    "#gpane [data-cut][data-u][data-max]",
+    "#pane [data-slip][data-u]",
+    "#spane [data-shelf]",
+    "#cpane [data-low]",
+    "#rqty",
+    "#wpane [data-redo][data-u][data-max]",
+  ],
+  "輪を見た欄",
+);
 console.log("OK", did.size);
 process.exit(0);
