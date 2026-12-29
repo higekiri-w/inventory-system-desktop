@@ -453,7 +453,7 @@ fn update_wholesaler(conn: &DbConnection, wholesaler_id: i64, name: &str, year_e
 - 値が変わらないときと、断ったときは書かない。もう在る名前でメーカーを足したとき、同じ問屋をもう一度選んだとき、同じ名前と境で保存したときがこれに当たる。書くと、消える変更が無いのに「最後の記録」が進む
 - `wholesaler_update` は、名前だけを直したときも、境の前と後を両方残す。2 つは 1 回の保存で一緒に書くためだ
 - 種類の名に `partner_merge`・`partner_merge_undo` は使わない。取り消しが、いちばん新しい統合を探すときに見る名だからだ（§4.7.5）
-- 4 つの関数は `&DbConnection` を受けたまま、`unchecked_transaction` で始める。呼ぶのは DB を占有した CMD だけで、トランザクションの中からは呼ばない。中から呼ぶとエラーになり、何も書かれない
+- 4 つの関数は `&DbConnection` を受けたまま、`unchecked_transaction` で始める。呼ぶのは DB を占有した CMD だけで、トランザクションの中からは呼ばない。中から書こうとするとエラーになり、何も書かれない
 
 ---
 

@@ -56,7 +56,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 ### 今の値の読み方
 
 - **メーカーを足す**: `find_or_create_supplier` の返事では、新しく作ったかが分からない。先に `list_suppliers` で同じ名前を探し、在ればそれを返す。
-- **問屋を結ぶ**: 今の問屋とメーカーの名は、`list_suppliers_with_usage` の行から読む。新しい IO の関数は足さない。画面を開くときと同じ読取りが、1 回の保存に 1 回増える（かかる時間は未実測）。
+- **問屋を結ぶ**: 今の問屋とメーカーの名は、`list_suppliers_with_usage` の行から読む。件数を数えずに今の問屋まで返す関数は在らず（`find_supplier_by_id` と `list_suppliers` は問屋を返さない）、新しい IO の関数は足さない。画面を開くときと同じ読取りが、1 回の保存に 1 回増える。計画の審査が合成の DB で同じ SQL を流すと、メーカー 100・商品 10,000・入庫 10,000 で 102 ms だった（Python の SQLite、5 回の中央値。店の PC では未実測）。問屋を結ぶのはまれなので、これで足りる。
 
 ### 在る試験の足場
 
@@ -72,7 +72,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 Rust の command は `src-tauri/` で流す。
 
 - AC1　`cargo slot test --lib test_partner` が全部 `ok`。T1〜T4 を含む。
-- AC2　Test Plan の誤り M1〜M16 を 1 つずつ製品の code に入れると、AC1 の command で名指しの試験が `FAILED` になり、戻すと `ok` になる。
+- AC2　Test Plan の誤り M1〜M19 を 1 つずつ製品の code に入れると、AC1 の command で名指しの試験が `FAILED` になり、戻すと `ok` になる。
 - AC3　`cargo slot test` が全部 `ok`。在る試験で変えたのは、上の足場の 2 行だけ。
 - AC4　`git diff --name-only <起点> HEAD -- src src-tauri` が、Scope の Rust の 4 file だけ。main を取り込んだら、起点をその main の SHA に替える。
 - AC5　`cargo slot fmt --check`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`cargo slot run --bin generate_traceability -- --check`、`bash scripts/check-command-drift.sh`、`bash scripts/doc-consistency-check.sh` が exit 0。
@@ -121,7 +121,7 @@ Rust の command は `src-tauri/` で流す。
 | 値が変わらなくても書く | 消える変更が無いのに時刻が進む。改名は、もう書かない形だ |
 | `last_operation_at` が、メーカーと問屋の表の日時も読む | いつもの問屋を替えても `suppliers.updated_at` は動かない。消える記録の種類を後で並べる lane でも、操作ログが要る |
 
-- **前提・制約と延期した design gap**: 操作ログの時刻は秒まで。変更とバックアップが同じ秒に重なると、時刻は同じに見える（今在る記録も同じ）。4 つのほかに操作ログを書かない保存は、非目的のとおり残る。
+- **前提・制約と延期した design gap**: 新しい操作ログの時刻が、バックアップに在る「最後の記録」の時刻以下なら、「最後の記録」は進まない。操作ログの時刻は秒までなので、同じ秒の記録と、パソコンの時計を戻した場合がこれに当たる（今在る記録も同じ）。4 つのほかに操作ログを書かない保存は、非目的のとおり残る。
 - **絶対保証の抜け道**: 「変更と記録はそろう」は、4 つの関数を通る書込みだけに言う。DB を直に書く見本のデータの道具は通らない。
 - **実機の確かめ**: 要らない。変わるのは裏側の書込みだけで、2 つの時刻を並べて出す画面は `restore.test.ts` が見ている。Windows でしか見られない物が無い。
 - **owner に聞くこと**: 無い。新しい文・問い・押す物を足さない。
@@ -144,16 +144,21 @@ Rust の command は `src-tauri/` で流す。
 
 ## Test Plan
 
-T1〜T3 は `biz/product_service/tests.rs`、T4 は `drafts/tests.rs`。T1 と T3 は、メーカーを足す・問屋を足す・問屋の名前だけを替える・境を空にする・別の問屋に結ぶ・直接にする、の 6 通りを同じ表から流す。
+T1〜T3 は `biz/product_service/tests.rs`、T4 は `drafts/tests.rs`。T1 と T3 は、次の 9 通りを同じ表から流す。取引先の画面がふだん送る形（問屋なしでメーカーを足す、問屋の無いメーカーに初めて結ぶ、締め日を別の日に替える）を全部入れる。
+
+- メーカーを足す: 問屋つき、問屋なし
+- 問屋を足す
+- 問屋を替える: 名前だけ、境を `12-20` から `12-31` へ、境を空に
+- メーカーの問屋を替える: 別の問屋へ、直接へ、問屋の無いメーカーに初めて結ぶ
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| SPEC-SUP-D9、MNT-01-D9 | 記録が無い。種類・見出し・前後の値が違う。「最後の記録」が動かない | unit | T1 `test_partner_write_logs_once_with_before_and_after_req107_req108`: 1 回で 1 行だけ増え、種類・`summary`・`detail_json` の全部が決めた値と同じ。`last_operation_at` が None から値に変わる | M1〜M4・M9〜M11・M16 |
-| SPEC-SUP-D9 | 変わっていないのに記録が増える。断ったのに何かが残る | unit | T2 `test_partner_write_without_change_logs_nothing_req107_req108`: もう在る名前でメーカーを足す、同じ名前と境で保存、同じ問屋を選ぶ、断る 6 通り。3 つの表の中身が前と同じ | M12〜M14 |
-| SPEC-SUP-D9 | 記録に失敗したのに、変更が残る | unit | T3 `test_partner_write_rolls_back_when_the_log_fails_req107_req108`: 操作ログの INSERT を trigger で失敗させる。`DatabaseError` になり、3 つの表の中身が前と同じ | M5〜M8 |
+| SPEC-SUP-D9、MNT-01-D9 | 記録が無い。種類・見出し・前後の値が違う。「最後の記録」が動かない | unit | T1 `test_partner_write_logs_once_with_before_and_after_req106_req107_req108`: 1 回で 1 行だけ増え、種類・`summary`・`detail_json` の全部が決めた値と同じ。保存した行の名と、問屋か境も、決めた値と同じ。`last_operation_at` が None から値に変わる | M1〜M4・M9〜M11・M16〜M19 |
+| SPEC-SUP-D9 | 変わっていないのに記録が増える。断ったのに何かが残る | unit | T2 `test_partner_write_without_change_logs_nothing_req106_req107_req108`: もう在る名前でメーカーを足す、同じ名前と境で保存、同じ問屋を選ぶ、断る 6 通り。3 つの表の中身が前と同じ | M12〜M14 |
+| SPEC-SUP-D9 | 記録に失敗したのに、変更が残る | unit | T3 `test_partner_write_rolls_back_when_the_log_fails_req106_req107_req108`: 操作ログの INSERT を trigger で失敗させる。`DatabaseError` になり、3 つの表の中身が前と同じ | M5〜M8 |
 | SPEC-SUP-D4、D-209 | 統合を取り消せない。もっと前の統合を戻す | integration | T4 `test_partner_req107_undo_skips_other_partner_logs`: 2 回統合し、4 つを全部してから取り消すと、2 回目の統合だけが戻る。もう一度取り消すと断る | M15 |
 
-1 つずつ入れる誤り: M1〜M4 `create_supplier`・`create_wholesaler`・`update_wholesaler`・`set_supplier_default_wholesaler` の順に、操作ログを書かない。M5〜M8 同じ順に、変更を確定した後で操作ログを書く。M9 問屋の名の前と後を逆に残す。M10 境の前に、後の値を残す。M11 結んだ問屋の前に、後の値を残す。M12 同じ名前と境でも書く。M13 同じ問屋でも書く。M14 もう在る名前のメーカーでも書く。M15 `latest_partner_log` が、ほかの種類の記録も見る。M16 `last_operation_at` が `wholesaler_update` を除く。
+1 つずつ入れる誤り: M1〜M4 `create_supplier`・`create_wholesaler`・`update_wholesaler`・`set_supplier_default_wholesaler` の順に、操作ログを書かない。M5〜M8 同じ順に、変更を確定した後で操作ログを書く。M9 問屋の名の前と後を逆に残す。M10 境の前に、後の値を残す。M11 結んだ問屋の前に、後の値を残す。M12 同じ名前と境でも書く。M13 同じ問屋でも書く。M14 もう在る名前のメーカーでも書く。M15 `latest_partner_log` が、ほかの種類の記録も見る。M16 `last_operation_at` が `wholesaler_update` を除く。M17 問屋なしでメーカーを足したときだけ、書かない。M18 問屋の無いメーカーに初めて結んだときだけ、書かない。M19 名前を変えず、境を別の日に替えたときだけ、書かない。
 
 状態の移り変わり: 足す・替える・変わらない・断る・記録に失敗、と、統合の後・取り消しの後。どれも 1 回の要求の中で終わり、途中の状態は残らない。
 
@@ -162,6 +167,6 @@ T1〜T3 は `biz/product_service/tests.rs`、T4 は `drafts/tests.rs`。T1 と T
 起点の写しに、この形を作って確かめた（commit していない）。
 
 - `cargo slot test` は全部 `ok`（lib は 1068 件）。足場の 2 行を替える前は、上に挙げた 2 つの試験だけが落ちた。
-- 誤り M1〜M16 は、どれも表の試験が `FAILED` になった（`cargo slot test --lib test_partner`）。
+- 誤り M1〜M19 は、どれも表の試験が `FAILED` になった（`cargo slot test --lib test_partner`）。
 - 商品 CSV をつなぐ branch（`85e46e43`）の上に同じ形を当てても、`cargo slot test --lib` は全部 `ok`。
-- `supplier.rs` の増えた行は 76（`git diff --numstat`）。clippy と `generate_traceability` は流していない。
+- `supplier.rs` の増えた行は 76（`git diff --numstat`）。fmt と clippy は exit 0。`generate_traceability` は流していない。
