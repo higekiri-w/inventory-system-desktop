@@ -77,7 +77,7 @@ assert_value "$output" rust false
 assert_value "$output" frontend false
 assert_value "$output" unknown false
 
-for path in src/features/example/view.tsx public/favicon.ico index.html package.json package-lock.json .npmrc tsconfig.json vite.config.ts vitest.config.ts eslint.config.js prettier.config.js .prettierrc.json .prettierignore components.json tailwind.config.ts; do
+for path in src/features/example/view.tsx public/favicon.ico index.html package.json package-lock.json .npmrc tsconfig.json vite.config.ts vitest.config.ts eslint.config.js eslint-suppressions.json prettier.config.js .prettierrc.json .prettierignore components.json tailwind.config.ts; do
     output="$(classify_paths "$path")"
     assert_contract "$output"
     assert_value "$output" frontend true

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/check-workflow-git.sh
 # ============================================================================
-# 計画の固定（PK5）と、計画の承認の前の実装（先走り）の git 検査
-# docs/DEV_WORKFLOW.md 「計画の固定」/ D-039・D-145 参照
+# 計画の固定（PK5）と、計画の承認の前の実装（先走り）と、lint の超過の一覧の増え（DEBT）の git 検査
+# docs/DEV_WORKFLOW.md 「計画の固定」/ D-039・D-145・D-254 参照
 #
 # 呼び出し元: scripts/pre-push.sh（push 前 gate）/ scripts/local-ci.sh（L1 gate）
 # hosted docs jobもfetch-depth: 0で実PR HEADを検査する（MG-D4）。
@@ -19,6 +19,7 @@
 #     - 先走り（H2）: `Plan Commit: pending` の packet があり、起点からの差分に classifier の
 #       rust・frontend・generated・env・unknown か scripts/**・.github/** があれば ERROR
 #   merge 済みの packet（起点の tree にある packet）: Workflow State の節を変えたら ERROR（消すのは受ける、D-202）
+#   DEBT（D-254 の 3）: eslint-suppressions.json の、規則ごとの合計が起点より増えたら ERROR
 #   検査対象の履歴が shallow なら ERROR（full history が必要）。
 # ============================================================================
 
@@ -127,6 +128,55 @@ check_plan_commit_ancestry() {
 
 }
 
+# DEBT (D-254): the per-rule totals of the committed ESLint suppressions never grow past the start point.
+check_debt_growth() {
+    local problems problem
+    problems="$(python3 - "$1" <<'PY'
+import json, subprocess, sys
+LIST, RULES = 'eslint-suppressions.json', 'eslint.config.js'
+
+def git(*args):
+    return subprocess.run(['git', *args], check=True, capture_output=True, text=True).stdout
+
+def show(rev, path):
+    return git('show', f'{rev}:{path}') if git('ls-tree', '--name-only', rev, '--', path) else None
+
+def totals(text):
+    total = {}
+    for file, rules in json.loads(text).items():
+        for rule, entry in rules.items():
+            count = entry['count']
+            if type(count) is not int or count < 1:  # a negative count would hide an added one
+                print(f'{file} の {rule} の count が正の整数でない: {count}')
+                continue
+            total[rule] = total.get(rule, 0) + count
+    return total
+
+try:
+    base = show(sys.argv[1], LIST)
+    head = show('HEAD', LIST)
+    if base is None:  # the change that brings the list
+        pass
+    elif head is None:
+        print(f'{LIST} が無い')
+    else:
+        was, now = totals(base), totals(head)
+        old, new = show(sys.argv[1], RULES) or '', show('HEAD', RULES) or ''
+        for rule, count in sorted(now.items()):
+            added = rule not in old and rule in new  # a rule this change brings has no total to compare with
+            if count > was.get(rule, 0) and not added:
+                print(f'{rule} {was.get(rule, 0)} → {count}。一覧に足さず、code を直す')
+except Exception as error:
+    print(f'一覧を読めない（{error!r}）')
+PY
+)" || problems="python3 が必要"
+    while IFS= read -r problem; do
+        [[ -n "$problem" ]] || continue
+        echo "❌ [workflow-git] DEBT: $problem"
+        FAIL=1
+    done <<< "$problems"
+}
+
 workflow_section() {
     awk 'active && /^## / { exit } /^## Workflow State[[:space:]]*$/ { active=1; next } active { print }'
 }
@@ -180,6 +230,8 @@ PY
                 exit 1 ;;
         esac
     done <<< "$scope"
+
+    [[ -z "$origin" ]] || check_debt_growth "$origin"
 
     local -A is_active=()
     for file in "${active[@]}"; do

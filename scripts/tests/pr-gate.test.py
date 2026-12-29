@@ -1662,7 +1662,7 @@ class Protected(unittest.TestCase):
         paths=('scripts/pr-gate.py','.github/workflows/ci.yml','scripts/ci/classify-changes.sh','scripts/ci/check-required-jobs.sh',
                '.github/merge-gate-ruleset.json','scripts/check-env-safety.sh','scripts/check-workflow-git.sh','scripts/plan-approve.sh',
                '.claude/agents/reviewer.md','.claude/hooks/x.sh','.claude/settings.json','.codex/bin/read-safe-file.sh',
-               'docs/AGENTS.override.md','AGENTS.OVERRIDE.md','src/agents.override.md')
+               'docs/AGENTS.override.md','AGENTS.OVERRIDE.md','src/agents.override.md','eslint.config.js')
         for risk in ('R0','R1','R2'):
             for path in paths:
                 with self.subTest(risk=risk,path=path):self.stops(risk,[('modified',path)],'保護の path の変更 '+path)
