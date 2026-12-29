@@ -288,6 +288,8 @@
   .step { border-radius: 6px; overflow: hidden; border: 1px solid #8a8a8a; } .pane .step input, .step input { border: 0 !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; border-radius: 0 !important; } .step button, .pane .ask .step button { border: 0; border-radius: 0; box-shadow: none; }
   .sbox input { padding-left: 44px !important; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") no-repeat 12px center / 22px !important; }
   .find input:focus, .sbox input:focus, .form input:focus, .form select:focus, td.arrived input:focus { border-color: var(--blue) !important; box-shadow: 0 0 0 2px #0067c04d; outline: 0 !important; }
+  /* −＋ の間の欄の輪は、欄の中に描く。外に描くと、枠と「＋」に隠れて、左の端の線だけが見える */
+  .step input:focus-visible { outline: 3px solid var(--blue) !important; outline-offset: -3px; box-shadow: none !important; }
   .seg button, #sales .seg button, #vendor .seg button { border: 1px solid var(--line); background: #fff; font-weight: 400; } .seg button:first-child, #sales .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child, #sales .seg button:last-child { border-radius: 0 6px 6px 0; } .seg button[aria-pressed="true"] { background: var(--ink) !important; border-color: var(--ink) !important; color: #fff; }
   /* 一覧 */
   thead th { background: #e9eff5 !important; font-size: 16px; padding: 7px 0 6px; } tbody th, td { height: 50px; } tbody th { padding-top: 10px; font-size: 18px; } tr.end td, tbody th { border-bottom-color: #c3cad2; }

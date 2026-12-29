@@ -1059,12 +1059,12 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
   const { ask } = jobs[type];
   const bad = errs[""];
   const cls = useMark(!!bad, "bad");
-  const err = bad && <Err>{bad}</Err>;
   return (
     <Ask title={ask}>
-      {type === "price" ? (
-        <>
-          <label>
+      <div>
+        {type === "price" ? (
+          // label で囲まない。囲むと、「円」を押した時に、mousedown の無い click だけが欄へ届き、pickAll が選べない
+          <span>
             <input
               className={cls}
               {...pickAll}
@@ -1074,11 +1074,8 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
               aria-label={ask}
             />{" "}
             円
-          </label>
-          {err}
-        </>
-      ) : (
-        <div>
+          </span>
+        ) : (
           <Stepper>
             <Field
               {...pickAll}
@@ -1091,9 +1088,9 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
               aria-label={ask}
             />
           </Stepper>
-          {err}
-        </div>
-      )}
+        )}
+        {bad && <Err>{bad}</Err>}
+      </div>
       <Btn act="stop" cls="undo drop">
         やめる
       </Btn>

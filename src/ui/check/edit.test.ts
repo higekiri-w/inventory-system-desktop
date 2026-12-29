@@ -69,15 +69,24 @@ const rows = () => [...$("list").querySelectorAll("tr")];
 const pick = (k: number) => {
   click(rows()[k].querySelector(".pick"));
 };
-/** 欄の中の at 字目を、マウスで押す。browser は、押した時と離した時に、選んだ範囲を外してカーソルを置く */
-const poke = (e: HTMLInputElement, at = e.value.length) => {
-  const mouse = (t: string) => e.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1 }));
-  mouse("mousedown");
-  if (document.activeElement !== e) e.focus();
-  e.setSelectionRange(at, at);
+/** 欄の中の at 字目を、マウスで押す。browser は、押した時と離した時にカーソルを置く。もう選んである字の上を、
+ *  動かさずに押して離すと、どちらでも選んだままにし、click の event の後で外す。mousedown を止めれば、焦点も選んだ範囲も動かさない */
+const poke = (e: HTMLInputElement, at = e.value.length, button = 0) => {
+  const mouse = (t: string) =>
+    e.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, detail: 1, button }));
+  const put = () => {
+    e.setSelectionRange(at, at);
+  };
+  const [a, b] = [e.selectionStart ?? 0, e.selectionEnd ?? 0];
+  const on = document.activeElement === e && a < b && a <= at && at <= b;
+  const free = mouse("mousedown");
+  if (free && document.activeElement !== e) e.focus();
+  if (free && !on) put();
   mouse("mouseup");
-  e.setSelectionRange(at, at);
+  if (free && !on) put();
+  if (button) return; // 右の押しは、click にならない
   click(e);
+  if (free && on) put();
 };
 /** 欄に打つ。選んである字は置き換わり、選んでいなければ、カーソルの所に入る。焦点が無い欄は、終わりの字の後ろを押して入る */
 const type = (e: HTMLInputElement | null, v: string) => {
@@ -1450,4 +1459,104 @@ it("UI-WRITE-D7・D8、REQ-205: −＋ で動かした後に取り消しをは�
       expect([same, n, took()]).toEqual([same, n, [count("K-2", 12)]]);
       await no(denied);
     }
+});
+
+// 直しの確かめ（c2683）
+it("UI-WRITE-D7・REQ-205: 開いた欄を 1 度押して打つと置き換わる。間をあけてもう 1 度押せば、字の間に入る。右の押しは数えない", async () => {
+  set("K-1", { stock_quantity: 45 });
+  await open();
+  pick(0);
+  for (const [says, before, v, n] of [
+    ["1 度", [[2, 0]], "12", 12],
+    [
+      "2 度",
+      [
+        [2, 0],
+        [1, 0],
+      ],
+      "3",
+      435,
+    ],
+    [
+      "右の後に 1 度",
+      [
+        [2, 2],
+        [2, 0],
+      ],
+      "12",
+      12,
+    ],
+  ] as const) {
+    press("在庫数を直す");
+    const e = box() ?? $("q");
+    for (const [at, button] of before) poke(e, at, button);
+    type(e, v);
+    click($("ggo"));
+    expect([says, took()]).toEqual([says, [count("K-1", n)]]);
+    await no(denied);
+    press("やめる");
+  }
+});
+it("UI-WRITE-D7: 変換の途中の欄を押しても、browser の動きを止めない。変換中の字は、選び直しで消えない", async () => {
+  await open();
+  pick(1);
+  press("在庫数を直す");
+  const e = box() ?? $("q");
+  e.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  e.setRangeText("１２", 0, 1, "end");
+  e.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1 });
+  e.dispatchEvent(down);
+  expect([down.defaultPrevented, e.value, e.selectionStart, e.selectionEnd]).toEqual([
+    false,
+    "１２",
+    2,
+    2,
+  ]);
+});
+
+// 直しの確かめ（c2686）
+/** 「円」の字を押す。browser は、押した時に欄の焦点を外す。label の中の字なら、click の後で欄へ焦点を移し、click だけを送る */
+const pokeYen = () => {
+  const at = [...$("gpane").querySelectorAll(".ask *")].find((e) =>
+    [...e.childNodes].some((x) => x.nodeType === 3 && x.textContent?.trim() === "円"),
+  );
+  if (!at) throw new Error("「円」が無い");
+  at.closest("label")?.addEventListener(
+    "click",
+    () => {
+      box()?.focus();
+    },
+    { once: true }, // 欄へ click を送るのは、happy-dom がする
+  );
+  const mouse = (t: string) => at.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1 }));
+  mouse("mousedown");
+  (document.activeElement as HTMLElement | null)?.blur();
+  mouse("mouseup");
+  click(at);
+};
+it("UI-WRITE-D7・D8、REQ-205: 打ちかけの売価の横の「円」を押しても、続けて打った数が後ろにつながらない", async () => {
+  await open();
+  pick(1);
+  job("在庫数を直す", "9");
+  took();
+  set("K-2", { stock_quantity: 9 });
+  await ok({ id: 1, stock: 9 });
+  pick(0);
+  press("売価を変える");
+  type(box(), "7");
+  back(1);
+  took();
+  set("K-2", { stock_quantity: 8 });
+  await ok();
+  expect(document.activeElement === box()).toBe(true); // 取り消した後は、アプリが焦点を戻す
+  pokeYen();
+  if (document.activeElement === box()) type(box(), "800"); // 欄に焦点が無ければ、打った字はどこにも入らない
+  expect(box()?.value).toBe("7");
+  // 欄そのものを押せば、置き換わる
+  poke(box() ?? $("q"));
+  type(box(), "800");
+  click($("ggo"));
+  expect(took()).toEqual([price("K-1", 800)]);
+  await no(denied);
 });
