@@ -96,7 +96,7 @@ ESLint が持つ一括の除外を使う。file と規則ごとに数を持ち�
 | 時計 `53098b77` | 243 | 45 | 113 | 21 | 25 | 5 | 2 | 0 | 9 |
 | **一覧（file ごとの最大の合計）** | 293 | 68 | 120 | 30 | 35 | 6 | 2 | 3 | 9 |
 
-測り方: それぞれの版の写しに 1 の設定を入れ、`npx eslint . --suppress-all` を流し、できた一覧の `count` を規則ごとに足した（`typescript-eslint` は lock と同じ 8.74.0。どの版でも、一覧に出た規則は 1 の 8 つと `jsx-a11y` の 4 つだけ）。`jsx-a11y` は 4 つの規則の合計。
+測り方: それぞれの版の写しに 1 の設定を入れ、`npx eslint .` に、1 の 8 つの規則と、`jsx-a11y` の `click-events-have-key-events`・`no-noninteractive-element-interactions`・`no-noninteractive-tabindex`・`no-static-element-interactions` を 1 つずつ `--suppress-rule` で付けて流し、できた一覧の `count` を規則ごとに足した（`typescript-eslint` は lock と同じ 8.74.0。どの版も exit 0）。`jsx-a11y` の列は 4 つの規則の合計。ほかの規則の誤りは一覧に入らず、exit 1 になる。`--suppress-all` は使わない。
 
 - 実装の時に、この PR の担当が、その時の main と、まだ main に無い画面の PR の全部の HEAD で数え直す。同じ形の表を、版の名と一緒に PR body に書く。
 - 後の 1 本が入るまで、一覧を書くのはこの PR だけ。ほかの PR は、減っても触らない。余りが在ると ESLint は落ちるので、`package.json` の `lint`・`lint:fix` と `lefthook.yml` の eslint の行に `--pass-on-unpruned-suppressions` を付け、後の 1 本が外す。
@@ -127,13 +127,13 @@ ESLint が持つ一括の除外を使う。file と規則ごとに数を持ち�
 
   > 画面の lint が落ちたら、code を直す。後の 1 本（D-254 の 1）が入るまで、`eslint-suppressions.json` に触らない。減っても、そのまま通る。一覧に在る file の名を替える PR も、それまで出さない。その後は、減ったら `npx eslint . --prune-suppressions` を流す。文や関数をほかの file へ移したら、移した先に `--suppress-rule` を当ててから、同じ物を流す。
 
-- `docs/quality/review-checklist.md` のカテゴリ 9 の、大きさの行の「増えたことを落とす検査が入るまでは」の句を、「数は検査が見るので、もう超えている関数と file がさらに伸びていないかを見る」に替える。`S` と変数の行は、審査が見るまま残す。
-- `docs/agent-guidance/rule-map.md` の D-253 の行の強制を、`npm run lint`・`DEBT`・helper（状態の分は文のみ）に替える。
+- `docs/quality/review-checklist.md` のカテゴリ 9 の、大きさの行の「上の 3 行と合わせ、」から終わりまでを、「もう超えている関数と file が、さらに伸びていないか（D-253）」に置き換える。`S` と変数の行は、審査が見るまま残す。
+- `docs/agent-guidance/rule-map.md` の D-253 の行の強制を、`npm run lint`・`DEBT`・helper（色と状態の分は文のみ）に替える。
 - `docs/decision-log.md` の D-254 の Status を、承認の後に直す。
 
 ### 7. 並行の仕事への効き方
 
-この PR が入った後に main を取り込んだ画面の lane は、一覧に在るその file の数を超えて足した分だけ落ち、その分を自分で直す。文は `src/ui/words.ts` に書けば数えない（まだ無ければ、その PR が作る）。ボタンは `parts.tsx` の部品を使い、関数は小さく切り出す。裏側と文書だけの lane には効かない。
+この PR が入った後に main を取り込んだ画面の lane は、一覧に在るその file の数を超えて足した分だけ落ち、その分を自分で直す。文は `src/ui/words.ts` に書けば数えない（まだ無ければ、その PR が作る）。前から在る文をもう 1 か所で使う時は、今の表示を呼ぶ。文の移動は b1 でする。ボタンは `parts.tsx` の部品を使い、関数は小さく切り出す。裏側と文書だけの lane には効かない。
 
 ## Acceptance Criteria
 
@@ -169,8 +169,8 @@ ESLint が持つ一括の除外を使う。file と規則ごとに数を持ち�
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| D-253 の 5・D-254 の 3 | 新しい直書きが通る。注記で外せる | CLI（写しで流す） | T1 `npx eslint <file>` | 8 つの規則のどれかで、数いっぱいの file か新しい file に 1 つ足しても exit 0 になる。`noInlineConfig` を外す |
-| D-254 の 1 | 画面の PR のどれかが、この PR で落ちる | CLI（写しで流す） | T2 `npm run lint` を AC1 の版ごとに | 一覧を main だけの数で作る。`--pass-on-unpruned-suppressions` を外す |
+| D-253 の 5・D-254 の 3 | 新しい直書きが通る。注記で外せる | CLI（写しで流す） | T1 `npx eslint <file>` | 8 つの規則のどれかで、数いっぱいの file か新しい file に 1 つ足しても exit 0 になる。`noInlineConfig` を外す。801 行の file が、`words.ts` で落ちるか、ほかの名で通る |
+| D-254 の 1 | 画面の PR のどれかが、この PR で落ちる | CLI（写しで流す） | T2 `npm run lint` を AC1 の版ごとに | 一覧を main だけの数で作る。`--pass-on-unpruned-suppressions` を外す。どれかの版に、一覧に無い規則の誤り（例: `@typescript-eslint/no-floating-promises`）を 1 つ置いて一覧を作り直しても、exit 0 になる |
 | D-254 の 3 | 一覧に足す・負の数で相殺する・消す差分が通る | CLI | T3 `workflow-git-checks.test.sh` の `DEBT` | AC3 の 4 つのどれかで ERROR が出ない。AC3 の通る 3 つか、起点に一覧が無い時に ERROR が出る |
 | D-254 の 3 | 決まりを緩めた差分が packet なしで通る | unit | T4 `test_protected_paths_stop_no_packet_route` | `eslint.config.js` を R0〜R2 で変えられる |
 | MG-D4 | 一覧を減らすだけの PR が R3 になる | CLI | T5 `classify-changes.test.sh` | `unknown=true` か `workflow=true` になる |
