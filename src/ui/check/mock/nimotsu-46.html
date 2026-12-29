@@ -999,7 +999,8 @@ function write(i, at, put, text, undo) {  // undo が在れば、直した所に
   gpaint(keep); const box = $("gpane").querySelector("[data-job], [data-cut]"); if (keep && box) typedAt(box);  // 残した字を、今の在庫で確かめ直す。input を送ると、打った欄になる
   paint();
   flash(sortBy() === "fold" && !$("q").value.trim() ? null : trs()[lines().indexOf(i)]?.querySelector({ price: ".stock + td", stock: ".stock", gone: ".word" }[at]), pick === i ? $("gpane").querySelector(".big") : null);
-  $("gpane").querySelector(busy() ? "input" : "h2").focus(); turnedAt = Date.now();
+  if (busy()) resume($("gpane").querySelector("input")); else $("gpane").querySelector("h2").focus();
+  turnedAt = Date.now();
 }
 const setGone = i => { const gone = !i.gone, to = (v, undo) => write(i, "gone", () => { i.gone = v; }, () => i.gone ? `${i.name}を廃番にしました。` : `${i.name}の廃番をやめました。`, undo); to(gone, () => to(!gone)); };
 
@@ -1194,10 +1195,12 @@ $("gpane").addEventListener("input", e => typedAt(e.target));
 $("gpane").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); if ("cut" in e.target.dataset) { (splitOk() ? $("ggo") : [...$("gpane").querySelectorAll("[data-cut]")].find(b => !b.value) ?? e.target).focus(); return; } if ("note" in e.target.dataset) { gpaneFocus("noteok"); return; } if ("lown" in e.target.dataset) { $("gpane").querySelector("[data-act=lowone]").focus(); return; } if (ready()) $("ggo").focus(); else if (job.v === null && !e.target.value.trim()) err(e.target, "数を打つ"); } });
 // 数の欄に入ったら、中の数を全部選ぶ（shared.ts の pickAll と同じ）
 const touched = new WeakSet();  // 打った欄。作り直した欄は入っていない
-let entered = false;  // 欄に入ってから、まだ打っても押してもいない
+let entered = false, going = null;  // 欄に入ってから、まだ打っても押してもいない。going は、次に焦点が入っても、打ちかけなら選び直さない欄
+const resume = b => { going = b; b.focus(); going = null; };  // 打ちかけの欄へ、カーソルの所のまま戻す
 const isNum = b => b.matches?.("#gpane :is([data-job], [data-cut], [data-lown]), #rows input, #pane input");
 document.addEventListener("input", e => { const b = e.target; if (!isNum(b)) return; entered = false; touched.add(b); }, true);
-document.addEventListener("focusin", e => { const b = e.target; if (!isNum(b)) return; entered = true; if (!touched.has(b)) b.select(); });
+document.addEventListener("focusin", e => { const b = e.target; if (!isNum(b)) return; entered = true; if (going !== b || !touched.has(b)) b.select(); going = null; });
+document.addEventListener("focusout", e => { const b = e.target; if (isNum(b) && document.activeElement === b) going = b; });
 document.addEventListener("mousedown", e => { const b = e.target; if (!isNum(b) || e.button) return; b.focus(); if (!entered) return; e.preventDefault(); b.select(); entered = false; }, true);
 $("gpane").addEventListener("click", e => {
   if (soon(e, turnedAt)) return;
@@ -2515,7 +2518,7 @@ function err(input, text) {
   const at = input.closest(".form") ? input.closest(".step") ?? input : input.closest(".two") ?? input.closest(".step") ?? input.closest(".named") ?? input.closest("label, .ask div > span") ?? input;
   if (at.nextElementSibling?.className === "err") at.nextElementSibling.remove();
   input.classList.toggle("bad", !!text);
-  if (text) { at.insertAdjacentHTML("afterend", `<p class="err" role="alert"><span class="ng">${text}</span></p>`); input.focus(); }
+  if (text) { at.insertAdjacentHTML("afterend", `<p class="err" role="alert"><span class="ng">${text}</span></p>`); resume(input); }
 }
 const stepper = html => `<span class="step"><button type="button" data-step="-1" aria-label="1減らす">−</button>${html}<button type="button" data-step="1" aria-label="1増やす">＋</button></span>`;
 const bump = (box, n) => { const m = box.dataset.u === "m", { whole, why } = typedIn(box), to = String(m ? Math.max(0, whole + n * 10) / 100 : Math.max(0, whole + n)); if (why || to === box.value) return; box.value = to; box.dispatchEvent(new window.Event("input", { bubbles: true })); box.setSelectionRange(0, to.length); };
@@ -2550,7 +2553,7 @@ const shutCost = () => {
   return true;
 };
 // 移る前と、入れる前。読めない字が在れば、その欄へ戻して false
-const boxTake = () => { const typing = edit === "cost"; if (!shutCost()) return false; if (typing) paint(); const k = dv.lines.findIndex(l => l.typed !== undefined); if (k < 0 && !dayBad) return true; (k < 0 ? $("bday") : qty(k)).focus(); return false; };
+const boxTake = () => { const typing = edit === "cost"; if (!shutCost()) return false; if (typing) paint(); const k = dv.lines.findIndex(l => l.typed !== undefined); if (k < 0 && !dayBad) return true; if (k < 0) $("bday").focus(); else resume(qty(k)); return false; };
 document.addEventListener("click", e => {
   const t = $("box").hidden ? null : e.target.closest?.("nav button, [data-go], [data-crumb], #go"); if (!t) return;
   if (!boxTake()) { e.preventDefault(); e.stopImmediatePropagation(); } else if (t.id === "go") linePaint();
@@ -2599,7 +2602,7 @@ $("dstop").addEventListener("click", () => dlgopen("dlg", false));
 $("dlist").addEventListener("click", e => { if (e.target.dataset.new) { dlgopen("dlg", false); goTo(NAV("vendor"), "in"); $("vh").click(); $("vadd").click(); return; } const n = e.target.dataset.house; if (!n) return; dlgopen("dlg", false); openBox({ house: n, day: "12月22日", lines: [] }); });
 $("blist").addEventListener("click", e => { const k = e.target.closest("tr")?.dataset.d; if (k) openBox(deliveries[+k]); });
 $("rows").addEventListener("focusin", e => { const k = +e.target.closest("tr").dataset.k; if (k !== cur || result || hitsFor !== null || edit === "cost") select(k); });
-$("rows").addEventListener("click", e => { const tr = e.target.closest("tr"); if (!tr || !select(+tr.dataset.k)) return; const b = tr.querySelector("input"); if (b === document.activeElement) return; dv.lines[+tr.dataset.k].typed === undefined ? into(b) : b.focus(); });
+$("rows").addEventListener("click", e => { const tr = e.target.closest("tr"); if (!tr || !select(+tr.dataset.k)) return; const b = tr.querySelector("input"); if (b === document.activeElement) return; dv.lines[+tr.dataset.k].typed === undefined ? into(b) : resume(b); });
 $("rows").addEventListener("input", e => {
   const k = +e.target.closest("tr").dataset.k, l = dv.lines[k]; if (dv.old) return;
   const { n, why } = amount(e.target.value, l.i.unit, 9999); l.arrived = why ? null : n; l.typed = why ? e.target.value : undefined; l.choice = null; l.settled = false;

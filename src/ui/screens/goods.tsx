@@ -78,6 +78,7 @@ import {
   stock,
   yenOr,
   pickAll,
+  resume,
   seek,
   touched,
   typedIn,
@@ -1063,7 +1064,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
     <Ask title={ask}>
       <div>
         {type === "price" ? (
-          // label で囲まない。囲むと、「円」を押した時に、mousedown の無い click だけが欄へ届き、pickAll が選べない
+          // label で囲まない。「円」は欄の名ではないので、押しても欄に入らない
           <span>
             <input
               className={cls}
@@ -1355,7 +1356,7 @@ function Body() {
 function err(box: HTMLInputElement, text: string) {
   errs[box.dataset.cut ?? ""] = text;
   paneView.patch();
-  if (text) box.focus();
+  if (text) resume(box);
 }
 /** ばらす数を変えると、まだ直していない数は同じ割合で動く */
 function cutTyped(box: HTMLInputElement, s: Split) {
@@ -1470,7 +1471,8 @@ function shownAgain(i: Item, at: At, why = "", mine = false) {
       S.pick === i ? $("gpane").querySelector(".big") : null,
     );
   }
-  focusIn("gpane", busy() ? "input" : "h2");
+  if (busy()) resume($("gpane").querySelector("input"));
+  else focusIn("gpane", "h2");
   turned = Date.now();
 }
 const setPrice = (i: Item, price: number) => {

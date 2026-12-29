@@ -103,6 +103,7 @@ import {
   noOf,
   pickAll,
   plain,
+  resume,
   seek,
   sign,
   soon,
@@ -599,7 +600,7 @@ const paneBox = (k: string) => {
 function ng(box: string, text: string) {
   bad = { box, text };
   paneView.patch();
-  paneBox(box).focus();
+  resume(paneBox(box));
 }
 function paneInput(e: ReactInputEvent) {
   if (bad?.text) {
@@ -672,7 +673,8 @@ export function take() {
   if (typing) paint();
   const k = dv().lines.findIndex((l) => l.typed !== undefined);
   if (k < 0 && !dayBad) return true;
-  (k < 0 ? $("bday") : qty(k))?.focus();
+  if (k < 0) $("bday").focus();
+  else resume(qty(k));
   return false;
 }
 /** 断られた訳を題の下に出し、焦点を題へ移す */
@@ -892,7 +894,7 @@ function rowClick(e: MouseEvent) {
   // 押したのが欄そのものなら pickAll に任せる。読めない字は、打ちかけのまま直せるようにする
   if (!select(k) || box === document.activeElement) return;
   if (dv().lines[k].typed === undefined) into(box);
-  else box?.focus();
+  else resume(box);
 }
 function rowInput(e: ReactInputEvent) {
   const k = Number(at(e).dataset.k);

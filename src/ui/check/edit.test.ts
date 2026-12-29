@@ -2,6 +2,9 @@
 // 商品を直す所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（D-217、UI-WRITE-D1〜D3）。
 // 送った物は、いつも列を丸ごと比べる。件数だけを見ると、相手や値を誤っても通る
 import { mockIPC } from "@tauri-apps/api/mocks";
+import { createElement as h } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as mouse from "./mouse";
 
@@ -1524,4 +1527,56 @@ it("UI-WRITE-D7・D8、REQ-205: 打ちかけの売価の横の「円」を押し
   click($("ggo"));
   expect(took()).toEqual([price("K-1", 800)]);
   await no(denied);
+});
+
+// 題（label）で囲んだ数の欄。この版の画面には無いので、小さい合成の欄で見る（登録の画面が使う形）
+const labelled = async () => {
+  const { pickAll } = await import("../shared");
+  document.body.innerHTML = "<div id=root></div><input id=other>";
+  flushSync(() => {
+    createRoot($("root")).render(
+      h("label", null, "原価（税抜）", h("input", { ...pickAll, id: "n", defaultValue: "310" })),
+    );
+  });
+  return $("n");
+};
+it("UI-WRITE-D7: 打った数の欄へ、題の字を押しても、Tab でも、code でも、戻れば中の数を全部選ぶ。続けて打った数が後ろにつながらない", async () => {
+  await open();
+  const e = await labelled();
+  const ways = {
+    題: () => {
+      mouse.pokeText($("root"), "原価（税抜）", click);
+    },
+    Tab: () => {
+      e.focus();
+    },
+  };
+  for (const [way, go] of Object.entries(ways)) {
+    poke(e);
+    type(e, "7");
+    $("other").focus();
+    go();
+    expect([way, document.activeElement === e]).toEqual([way, true]);
+    type(e, "800");
+    expect([way, e.value]).toEqual([way, "800"]);
+    type(e, "5"); // 打っている途中は、選び直さない
+    expect([way, e.value]).toEqual([way, "8005"]);
+    $("other").focus();
+  }
+  // 直に押した時は今までどおり。1 度目で全部選び、2 度目で字の間に入る
+  poke(e, 1);
+  expect([e.selectionStart, e.selectionEnd]).toEqual([0, 4]);
+  poke(e, 1);
+  expect([e.selectionStart, e.selectionEnd]).toEqual([1, 1]);
+});
+it("UI-WRITE-D7: 打っている途中に、ほかの窓へ移って戻っても、選び直さない", async () => {
+  await open();
+  const e = await labelled();
+  poke(e);
+  type(e, "12");
+  // 窓が替わる時、browser は、activeElement を欄のままにして、focus の event だけを起こす
+  for (const t of ["blur", "focusout", "focus", "focusin"])
+    e.dispatchEvent(new FocusEvent(t, { bubbles: t.startsWith("focus") && t.length > 5 }));
+  type(e, "3");
+  expect(e.value).toBe("123");
 });
