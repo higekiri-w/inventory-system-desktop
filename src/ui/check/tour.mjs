@@ -184,6 +184,23 @@ const PATHS = [
     "#gpane [data-go=hist]",
     "[data-act=wcancel]",
   ],
+  // 右の枠に「取り消す」が 3 つ並ぶ。増減は 4 桁と 1 桁。次は、cm まで在る m の商品
+  [
+    N("goods"),
+    ...[
+      "[data-act=loss]",
+      "[data-job] ← 9990",
+      "#ggo",
+      "[data-act=loss]",
+      "[data-job] ← 1",
+      "#ggo",
+    ],
+    ...["[data-act=price]", "[data-job] ← 99998", "#ggo", "[data-un=price]", '[data-un="0"]'],
+  ],
+  [
+    ...[N("goods"), "#q ← ゴムひも", "#list tr td", "[data-act=count]", "[data-job] ← 1998.75"],
+    ...["#ggo", "[data-act=loss]", "[data-job] ← 0.25", "#ggo"],
+  ],
   // 今日は動いていない商品
   [N("hist"), `#wq ← ${NAMES.生成り}`, "#wspan ← 1", "#wkind ← 棚卸しで数えた", "[data-act=wall]"],
   [...regist, "#rname ← かぎ針", "[data-act=rcopy]"],

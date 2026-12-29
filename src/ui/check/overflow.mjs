@@ -24,6 +24,20 @@ const RESULTS = {
   レジ合わせの結果: "#lpane .res.tall",
 };
 
+/** 測った面の中に、この字の部品がこの数だけ在ること。[名, 部品, 字, 数]。無ければ ERROR */
+const MUST = [
+  ["「取り消す」が 3 つの右の枠", "#gpane .unb", "取り消す", 3],
+  ["最近の動きの、1 桁の行", "#gpane .mv2 dd", "^−\\d取り消す$", 1],
+  ["最近の動きの、4 桁の行", "#gpane .mv2 dd", "^−\\d{4}取り消す$", 1],
+  ["最近の動きの、cm までの m の行", "#gpane .mv2 dd", "^\\d{4}\\.\\d\\dm取り消す$", 1],
+  ["商品の一覧の黄色の印", "#list .mk", ".", 1],
+  ["カレンダーの黄色の印", "#cal .mk", ".", 1],
+  ["履歴の、年つきの日", "#wlist td", "^\\d{4}年", 1],
+  ["履歴の、m の商品の数", "#wlist td", "\\d{4}\\.\\d\\d$", 1],
+  ["履歴で取り消した後の面", "#wpane h2", "取り消しました$", 1],
+  ["履歴の直し方の文", "#wpane p", "入力してください。$", 1],
+];
+
 /** 進み具合に出す、面の数の見込み（2026-12-27 に測った数）。結果には使わない */
 const FACES = 542;
 
@@ -192,6 +206,38 @@ function* measure(w, fields, found) {
     const px = Math.max(r.right - w.innerWidth, r.bottom - w.innerHeight, -r.left, -r.top);
     if (px > 0.5) found("誤り", nameOf(e), "窓の外に出る", px);
   }
+  // 4. 途中で折れる言葉（UI-HIST-D7）と、字の上と下の空きが違う黄色の印（D-251 の 5）
+  const pen = d.createElement("canvas").getContext("2d");
+  for (const e of parts) {
+    yield;
+    const word = e.matches(".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) dt");
+    if ((!word && !e.matches(".mk")) || !e.isConnected || !e.getClientRects().length) continue;
+    range.selectNodeContents(e);
+    const lines = [...range.getClientRects()];
+    const [first, last] = [lines[0], lines.at(-1)];
+    const text = e.textContent.trim();
+    if (word) {
+      if (last.top - first.top > 1)
+        found("誤り", label(e), `「${text}」が途中で折れる`, last.top - first.top);
+      continue;
+    }
+    const s = style(e);
+    pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const m = pen.measureText(text);
+    const zoom = e.currentCSSZoom ?? 1; // 文字の大きさを替えた分。canvas は知らない
+    const box = e.getBoundingClientRect();
+    // browser は、書体の上の幅を px に丸めて、字の座る線を決める
+    const base = Math.round(m.fontBoundingBoxAscent * zoom);
+    const up = first.top + base - m.actualBoundingBoxAscent * zoom - box.top;
+    const down = box.bottom - last.top - base - m.actualBoundingBoxDescent * zoom;
+    if (Math.abs(up - down) > 1)
+      found(
+        "誤り",
+        label(e),
+        `「${text}」の印の空きが、上 ${up.toFixed(1)}・下 ${down.toFixed(1)}`,
+        Math.abs(up - down),
+      );
+  }
   return [...cells];
 }
 /** わざと欠けさせた物と、欠けていない物を置き、見分けられるかを見る。字の幅も、この PC の字で測る */
@@ -213,6 +259,8 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${na
 <span id="long" ${at(400, 100, cut)}>見本の長い名</span><span ${at(462, 100, "white-space:nowrap")}>右2</span>
 <span id="yen" ${at(600, 100, cut)}>99,999円</span>
 <div id="list" ${at(0, 150, "width:60px;height:60px;overflow:auto")}><div style="width:900px;height:9000px"></div><button id="inlist">中</button></div>
+<div class="mv"><h3 id="fold" ${at(0, 400, "margin:0;width:60px")}>最近の動き</h3><h3 id="flat" ${at(200, 400, "margin:0;width:60px;white-space:nowrap")}>最近の動き</h3></div>
+<span class="mk" id="thick" ${at(400, 400, "font-size:18px;padding:0")}>値札がまだ</span><span class="mk" id="even" ${at(600, 400, "font-size:18px;line-height:1.15;padding:0 6px .11em")}>値札がまだ</span>
 <button id="out" ${at(0, 9000)}>外</button><footer><b id="foot" ${at(9000, 0)}>外</b></footer>`;
   d.body.append(box);
   box.show();
@@ -253,6 +301,11 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${na
       "窓の外のボタンと、下の帯の字だけを見つけ、一覧の中は数えない",
       has("#out ") && has("#foot ") && !has("#inlist"),
     ],
+    ["途中で折れた見出しだけを見つける", has("#fold", "途中で折れる") && !has("#flat", "折れる")],
+    [
+      "字の上と下の空きが違う印だけを見つける",
+      has("#thick", "印の空き") && !has("#even", "印の空き"),
+    ],
     ["画面と一覧の、横の scroll を見つける", has("誤り 画面 ") && has("一覧に横の scroll #list")],
     [
       `字は同梱の Noto Sans JP（数字の幅は、ふつう ${digits[0]}、太字 ${digits[1]}。57 と 59 のはず）`,
@@ -285,6 +338,7 @@ async function run(open, resize, fields, tell, rest, keep) {
   const quick = new Set();
   const wins = new Set();
   const results = new Set();
+  const must = new Set();
   let n = 0;
   const visit = async (w, where) => {
     const d = w.document;
@@ -297,6 +351,7 @@ async function run(open, resize, fields, tell, rest, keep) {
       [...at.querySelectorAll("p, .ng"), ...d.querySelectorAll("#lost > *")]
         .filter(shown)
         .map((e) => e.textContent.replace(/\d/g, "9"))
+        .concat(at.querySelectorAll(".unb").length) // 並ぶ「取り消す」の数でも見分ける
         .join();
     const said = told();
     const key = [
@@ -309,6 +364,12 @@ async function run(open, resize, fields, tell, rest, keep) {
     const was = d.body.dataset.size;
     const found = []; // 測り終わるまで、結果に入れない
     const tables = new Set();
+    const met = MUST.filter(
+      ([, css, text, n]) =>
+        [...at.querySelectorAll(css)].filter(
+          (e) => shown(e) && new RegExp(text).test(e.textContent),
+        ).length >= n,
+    );
     for (const [wide, high, pane] of SIZES) {
       await resize(w, wide, high);
       for (const [size, name] of Object.entries(TEXT)) {
@@ -343,6 +404,7 @@ async function run(open, resize, fields, tell, rest, keep) {
     done.add(key);
     screens.add(at.id);
     for (const t of tables) results.add(t);
+    for (const [t] of met) must.add(t);
     for (const [on, level, part, what, px] of found) {
       const k = `${level}\t${where} ${part}\t${what.replace(/「[^」]*」が箱/, "文字が箱").replace(/「.*」が重なる/, "文字が重なる")}`;
       const x = all.get(k) ?? { px: -1, on: new Set() };
@@ -389,6 +451,7 @@ async function run(open, resize, fields, tell, rest, keep) {
     lost: [
       ...WINS.filter((t) => !wins.has(t)),
       ...Object.keys(RESULTS).filter((t) => !results.has(t)),
+      ...MUST.map(([t]) => t).filter((t) => !must.has(t)),
       ...[...built].filter((id) => !screens.has(id)),
     ],
   };
@@ -535,7 +598,7 @@ fs.writeFileSync(
   `<!doctype html><meta charset="utf-8"><title>欠けを測る ${made}</title><style>${face}</style><body>
 <script>
 ${lib}
-const FACES = ${FACES}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};
+const FACES = ${FACES}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)}, MUST = ${JSON.stringify(MUST)};
 ${[measure, selfCheck, setPane, run, watch, readFonts, main].join("\n")}
 main(...${data});
 </script>`,

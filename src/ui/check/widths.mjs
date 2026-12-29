@@ -26,7 +26,8 @@ const SHUT = [1366, 768, 417, true];
 const html = fs.readFileSync(process.argv[2], "utf8");
 const css = /<style>([\s\S]*)<\/style>/.exec(html)[1];
 /** 太い字の幅（em）。画面の書体は、file から読む。控えの BIZ UDPゴシックは、測った数。d は数字で、無い字は、いちばん広い 1 で数える */
-const NOTO = face("NotoSansJP-Bold.woff").em;
+const [MEDIUM, BOLD] = ["Medium", "Bold"].map((x) => face(`NotoSansJP-${x}.woff`));
+const NOTO = BOLD.em;
 const BIZ = { d: 0.76, 1: 0.63, ".": 0.33, ",": 0.33, "−": 0.84, m: 0.96 };
 const biz = (c) => BIZ[c] ?? (/\d/.test(c) ? BIZ.d : 1);
 /** どちらの書体でも入るように、広いほう */
@@ -133,6 +134,40 @@ function ruler(w, list, pane) {
 
 const did = new Set();
 const bad = new Map();
+/** 黄色の印。書体の上下の幅で太らず、字の上と下の空きがそろう（D-251 の 5）。どの大きさでも同じなので、1 つの字は 1 度だけ見る */
+const marked = new Map();
+function marks(main, style) {
+  for (const e of main.querySelectorAll(".mk")) {
+    const s = style(e);
+    const size = px(s.fontSize);
+    const where = `${e.closest("[id]").id} ${e.textContent} ${size}`;
+    if (!shown(e) || marked.has(where)) continue;
+    const { line, ends } = /bold|[6-9]00/.test(s.fontWeight) ? BOLD : MEDIUM;
+    const [up, down] = line.map((v) => v * size);
+    const all = [...e.textContent.replace(/\s/g, "")].map(ends);
+    // 字は、行の真ん中に座る（px への丸めは見ない。描いた形は overflow.mjs が測る）。
+    // inline のままなら、行の高さに関わらず、書体の上下の幅の全部を塗る
+    const tall = s.display === "inline-block" ? Number(s.lineHeight) * size : up + down;
+    const base = (tall + up - down) / 2;
+    // happy-dom は、余白の em を、その字でなく、すぐ上の部品に書いた大きさで px にする
+    const outer = e.parentElement.style;
+    const was = outer.fontSize;
+    outer.fontSize = `${size}px`;
+    const [above, below] = [px(style(e).paddingTop), px(style(e).paddingBottom)];
+    outer.fontSize = was;
+    const top = above + base - Math.max(...all.map((v) => v[1])) * size;
+    const bottom = below + tall - base + Math.min(...all.map((v) => v[0])) * size;
+    const high = above + tall + below;
+    const text = `黄色の印 ${where}px: 上 ${top.toFixed(1)}、下 ${bottom.toFixed(1)}、高さ ${high.toFixed(1)}`;
+    marked.set(where, text);
+    // 読めない決まり（NaN）も、ここで落ちる
+    assert.ok(
+      Math.abs(top - bottom) <= 1 && Math.min(top, bottom) > 0,
+      `上と下の空きが違う: ${text}`,
+    );
+    assert.ok(high <= size * 1.3, `太りすぎ: ${text}`);
+  }
+}
 /** 今の画面の欄と表を、大きさを替えて全部計算する */
 function look() {
   const main = [...d.querySelectorAll("main")].find((m) => !m.hidden);
@@ -205,11 +240,85 @@ function look() {
         e.value = o.value;
         see("#utime", o.textContent, style(e).fontSize, inner(e) - 24);
       }
+      marks(main, style);
       // 月の表の 1 日。6 桁の額は、SIZES の大きさのうち、一覧が 720 より狭い所では入らない（となりの額に 7px 掛かる）
       const day = main.querySelector("#cal .grid:not(.yr) button b");
       const most = list < 720 ? "80,480" : "800,480";
       if (day) see("#cal の 1 日", most, style(day).fontSize, inner(day.parentElement));
     }
+}
+
+/** 右の面の行。右の枠 280 でも、見出し・日付・動きの名・「売価」が、語の途中で折れない（UI-HIST-D7） */
+function folds() {
+  const main = d.getElementById("goods");
+  const box = d.getElementById("gpane");
+  const w = (e, t = e.textContent.trim()) => sum([...t].map(NOTO)) * px(ST(e).fontSize);
+  let ST;
+  const sides = (e, all = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"]) =>
+    sum(all.map((k) => px(ST(e)[k])));
+  /** 並べる物の、折らない時の幅と、いちばん狭い幅 */
+  const right = (e) => {
+    if (e.matches("button")) return [w(e) + sides(e), w(e) + sides(e)];
+    const act = e.matches(".act") ? e : e.querySelector(".act");
+    const all = [...(act ?? e).childNodes].map((n) => {
+      if (n.nodeType === 1) return right(n);
+      const one = ST(act ?? e).whiteSpace === "nowrap" ? [n.data] : n.data.split(" ");
+      return [w(e, n.data), Math.max(...one.map((t) => w(e, t)))];
+    });
+    const full =
+      sum(all.map((v) => v[0])) + px(ST(act ?? e).columnGap || "10px") * (all.length - 1);
+    return [full, act && ST(act).flexWrap === "wrap" ? Math.max(...all.map((v) => v[1])) : full];
+  };
+  /** left の言葉が、right の横か、次の行に、途中で折れずに入るか */
+  const fit = (row, left, end, room) => {
+    const words = left.children.length ? [...left.children] : [left];
+    const [full, least] = right(end);
+    const stiff = (e) => ST(e).whiteSpace === "nowrap";
+    const min = Math.max(...words.map((e) => (stiff(e) ? w(e) : px(ST(e).fontSize))));
+    const base = ST(left).flexBasis === "min-content" ? min : w(left);
+    const below = ST(row).flexWrap === "wrap" && base + full > room;
+    for (const e of words) {
+      const free = below ? room : base + full <= room ? room - full : stiff(e) ? room - least : 0;
+      const at = `右の枠の行「${row.textContent}」の「${e.textContent}」（${w(e).toFixed(1)}px）`;
+      assert.ok(stiff(e), `${at}が、途中で折れてよい決まりになっている`);
+      assert.ok(w(e) <= free, `${at}が、${free.toFixed(1)}px に入らない`);
+    }
+    assert.ok(least <= room, `右の枠の行「${row.textContent}」の右の側が入らない`);
+  };
+  for (const [win, side] of [
+    [960, 280],
+    [1366, 360],
+  ]) {
+    const list = win - side - (win < 1280 ? 0 : 196);
+    const { inner, style } = ruler(x.w, list, side);
+    ST = style;
+    const use = (pane) =>
+      (d.querySelector("style").textContent = solve(css, { win, list, pane, z: 1 }));
+    use(side);
+    use(inner(box, side));
+    const room = inner(box, side);
+    const [title, link] = main.querySelector(".mv").children;
+    fit(title.parentElement, title, link, room);
+    const price = main.querySelector(".slim:not(.mv2) > div");
+    assert.match(price.textContent, /^売価\d{5} → \d{5}円取り消す$/);
+    fit(price, ...price.children, room);
+    const row = main.querySelector(".mv2 > div");
+    const [dt, dd] = row.children;
+    assert.equal(style(title).fontSize, style(dt).fontSize, "見出しと中身の字の大きさ");
+    assert.equal(style(title).color, style(box.querySelector("h2")).color, "見出しの色");
+    const undo = dd.querySelector("button");
+    for (const [day, own] of [
+      ["今日", true],
+      ["2025年12月21日", false],
+    ])
+      for (const what of ["廃棄・破損", "数を直した", "棚卸しで数えた", "登録したときの数"])
+        for (const n of ["−1", "−1000", "9999本", "1998.75m"]) {
+          dt.children[0].textContent = day;
+          dt.children[1].textContent = what;
+          dd.replaceChildren(d.createTextNode(n), ...(own ? [undo] : []));
+          fit(row, dt, dd, room);
+        }
+  }
 }
 
 const { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
@@ -258,6 +367,14 @@ for (const [name, stop] of [["price"], ["count"], ["loss"], ["lowedit", "lowstop
 }
 see('#list [data-name="Dカン 15mm 10個入り"] td', `#gpane ${act("cut")}`);
 click(one(`#gpane ${act("cutstop")}`));
+// 売価を直し、廃棄を引いて、右の面に「取り消す」を並べる。DOM の字を替えて見るので、別の画面を開く前に、商品を選び直す
+see('#list [data-name="Dカン 15mm 10個入り"] td', `#gpane ${act("price")}`);
+put(one("#gpane [data-job]"), 99998);
+see("#ggo", `#gpane ${act("loss")}`);
+put(one("#gpane [data-job]"), 1);
+see("#ggo");
+assert.equal(d.querySelectorAll("#gpane .unb").length, 2);
+folds();
 go("boxes");
 see("#blist [data-d] td", `#pane ${act("costedit")}`);
 click(one(`#pane ${act("noedit")}`));
@@ -354,5 +471,10 @@ assert.deepEqual(
   ],
   "輪を見た欄",
 );
-console.log("OK", did.size);
+for (const at of ["list", "cal"])
+  assert.ok(
+    [...marked.keys()].some((k) => k.startsWith(`${at} `)),
+    `黄色の印を見ていない所: ${at}`,
+  );
+console.log("OK", did.size, marked.size);
 process.exit(0);

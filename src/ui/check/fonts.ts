@@ -12,7 +12,7 @@ export const embed = (html: string) =>
     (_, file: string) => `url(data:font/woff;base64,${read(file).toString("base64")})`,
   );
 
-/** 書体の太さと、1 字の送り幅（em）。形は https://www.w3.org/TR/WOFF/ と OpenType の表のとおり */
+/** 書体の太さ・行の上と下の幅（em）と、1 字の送り幅・下と上の端（em、字の座る線から）。形は https://www.w3.org/TR/WOFF/ と OpenType の表のとおり */
 export function face(file: string) {
   const woff = read(file);
   const table = (tag: string) => {
@@ -25,18 +25,29 @@ export function face(file: string) {
     throw new Error(`${file} に ${tag} が無い`);
   };
   const [cmap, hmtx] = [table("cmap"), table("hmtx")];
-  const [unit, wide] = [table("head").readUInt16BE(18), table("hhea").readUInt16BE(34)];
+  const [head, hhea] = [table("head"), table("hhea")];
+  const [unit, wide] = [head.readUInt16BE(18), hhea.readUInt16BE(34)];
   const maps = Array.from({ length: cmap.readUInt16BE(2) }, (_, k) => cmap.readUInt32BE(8 + 8 * k));
   const map = maps.find((at) => cmap.readUInt16BE(at) === 12);
   if (map === undefined) throw new Error(`${file} の字の表が、読める形でない`);
-  const em = (char: string) => {
+  const glyphOf = (char: string) => {
     const code = char.codePointAt(0) ?? -1;
     for (let k = 0, at = map + 16; k < cmap.readUInt32BE(map + 12); k++, at += 12) {
       const [first, last, glyph] = [0, 4, 8].map((n) => cmap.readUInt32BE(at + n));
       if (code < first || code > last) continue;
-      return hmtx.readUInt16BE(4 * Math.min(glyph + code - first, wide - 1)) / unit;
+      return glyph + code - first;
     }
     throw new Error(`${file} に「${char}」の字が無い`);
   };
-  return { weight: table("OS/2").readUInt16BE(4), em };
+  const em = (char: string) => hmtx.readUInt16BE(4 * Math.min(glyphOf(char), wide - 1)) / unit;
+  const [loca, glyf] = [table("loca"), table("glyf")];
+  const at = (k: number) =>
+    head.readInt16BE(50) ? loca.readUInt32BE(4 * k) : 2 * loca.readUInt16BE(2 * k);
+  const ends = (char: string) => {
+    const k = glyphOf(char);
+    if (at(k) === at(k + 1)) return [0, 0]; // 空白
+    return [4, 8].map((n) => glyf.readInt16BE(at(k) + n) / unit);
+  };
+  const line = [hhea.readInt16BE(4), -hhea.readInt16BE(6)].map((v) => v / unit);
+  return { weight: table("OS/2").readUInt16BE(4), line, em, ends };
 }

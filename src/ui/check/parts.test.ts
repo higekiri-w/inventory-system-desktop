@@ -183,7 +183,7 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
   fs.writeFileSync(app, `<html><head></head><body>${body}<script>${script}</script></body></html>`);
   await promisify(execFile)("node", [path.join(import.meta.dirname, "overflow.mjs"), app, out]);
   const swap =
-    "\nWINS.length = 0; SIZES.splice(0, 9, [1024, 768, 280]); selfCheck = () => [window.check]; tour = window.walk;\nmain(";
+    "\nWINS.length = 0; MUST.splice(0, 99, ...window.must); SIZES.splice(0, 9, [1024, 768, 280]); selfCheck = () => [window.check]; tour = window.walk;\nmain(";
   const base = fs.readFileSync(out, "utf8").replace("\nmain(", () => swap);
   const result = async (
     scene: string,
@@ -199,6 +199,7 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
       flash = false, // 「在庫より多い」が、page が手を離すとすぐ変わる
       hash = "",
       check = "自己検査 合格: 見本",
+      must = [] as [string, string, string, number][],
       edit = undefined as ((d: Document) => void) | undefined,
     } = {},
   ) => {
@@ -256,7 +257,7 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     // 書体が読めなくても止まらず、自己検査まで進む
     const fonts = { load: () => Promise.reject(new Error("書体が読めない")) };
     Object.defineProperty(top.document, "fonts", { value: fonts });
-    Object.assign(top, { walk, check }).document.write(page);
+    Object.assign(top, { walk, check, must }).document.write(page);
     const text = () => top.document.querySelector("pre")?.textContent ?? "";
     let waits = 0;
     const said = await vi.waitUntil(
@@ -321,6 +322,13 @@ it("欠けを測る page は、測れていなければ ERROR にし、知らせ
     [text("#lpane td", "999,999円"), reg],
   ] as const)
     expect(await result("", { edit })).toBe(`ERROR 測れなかった画面と窓: ${lost}`);
+  // 決めた字の部品が、決めた数だけ在る面を測っていなければ ERROR
+  const need = (css: string, v: string, n: number): [string, string, string, number][] => [
+    ["額の升", css, v, n],
+  ];
+  expect(await result("", { must: need("#a td", "^\\d\\d,", 3) })).toBe(done);
+  for (const must of [need("#a td", "^\\d\\d,", 4), need("#a td", "^,", 1), need("#b td", ".", 1)])
+    expect(await result("", { must })).toBe("ERROR 測れなかった画面と窓: 額の升");
   // 結果が窓の後ろに在るだけでは、測ったことにならない
   const behind = (d: Document) => {
     d.body.append(...d.querySelectorAll("#gpane, #lpane, #kdone"));
