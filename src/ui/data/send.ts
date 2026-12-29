@@ -4,7 +4,7 @@ import { view } from "../parts";
 import { $ } from "../shared";
 import { S } from "../state";
 
-type Reply<T> = { status: "ok"; data: T } | { status: "error"; error: CmdError | string };
+export type Reply<T> = { status: "ok"; data: T } | { status: "error"; error: CmdError | string };
 interface Job<T> {
   ask: () => Promise<Reply<T>>;
   done: (v: T) => void;

@@ -265,7 +265,7 @@ it("REQ-103: 値の形。同じ名、m と 1/100 円、範囲の在庫、番号 
   };
   // 右の面の字の全部。まだ読まないレジの売価・知らせる数は出さない
   expect(pane("同じ糸", 1)).toBe(
-    "同じ糸見本社店の在庫3枚売価222円原価（税抜）310.5円問屋問屋0JAN4900000000002店内コード2400000000017",
+    "同じ糸見本社店の在庫3枚売価222円原価（税抜）310.5円問屋問屋0JAN4900000000002店内コード2400000000017売価を変える在庫数を直す廃棄・破損廃番",
   );
   expect(pane("同じ糸", 0)).toContain("111円");
   expect(pane("ゴム 黒")).toContain("店の在庫12.5m1mの売価503円原価（税抜）83.33円");
@@ -772,8 +772,11 @@ it("REQ-103: 範囲の在庫は「〜」の後でだけ折れ、折った片側�
   const [stock, state] = [-3, -1].map((k) => parseFloat(cols.at(k)?.style.width ?? ""));
   for (const t of [text(cells[0]), text(parts[0]), text(parts[2]), text(cells[2])])
     expect(stock).toBeGreaterThan(wide(t));
-  const none = Array.from("在庫なし", noto).reduce((a, b) => a + b, 0) * body; // 太い字
-  expect(state).toBeGreaterThan(px(/\n {2}\.word \{ padding-left: (\d+)px/) + none);
+  const bold = (t: string) => Array.from(t, noto).reduce((a, b) => a + b, 0);
+  expect(state).toBeGreaterThan(
+    px(/\n {2}\.word \{ padding-left: (\d+)px/) + bold("在庫なし") * body,
+  );
+  expect(state).toBeGreaterThan(24 + bold("✓ 取り消す") * 16); // 24 は、ボタンの枠・余白と、欄の余白
   // 残りは全部、3 列に渡る品名へ。いちばん狭い一覧（640、D-208 の 3）でも、品名の場所がいちばん広い。15 は縦の scroll
   expect([cols[0].getAttribute("span"), cols[0].className, cols[0].style.width]).toEqual([
     "3",
@@ -889,6 +892,8 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "問屋なし"],
       ...["ほかのメーカーをここへ統合する", "＋ 新しいメーカー"],
       ...["もっと前に戻す", "今すぐバックアップ"], // restore.test.ts
+      // 商品を直す 4 つ（edit.test.ts）
+      ...["売価を変える", "在庫数を直す", "廃棄・破損", "廃番"],
     ].sort(),
   );
   // 重ねたメニューは、移った先が焦点を取らなくても閉じる（D-208）。検査の窓は幅 1024

@@ -26,13 +26,13 @@
 上の表の command のシグネチャ（PC の今日は CMD が `chrono::Local` から読んで BIZ へ渡す）:
 
 ```
-#[tauri::command]
+#[tauri::command(async)] // 画面が待つ間に窓を止めない（52 の UI-WRITE-D5）
 fn save_stock_count(state: State<AppState>, request: SaveStockCountRequest) -> Result<StockCountSaveResult, CmdError>
 #[tauri::command]
 fn zero_uncounted_items(state: State<AppState>, stocktake_id: i64, product_codes: Vec<String>) -> Result<Vec<StockCountSaveResult>, CmdError>
 #[tauri::command]
 fn list_recheck_products(state: State<AppState>) -> Result<Vec<CountRecoveryTarget>, CmdError>
-#[tauri::command]
+#[tauri::command(async)]
 fn cancel_stock_count(state: State<AppState>, count_id: i64) -> Result<(), CmdError>
 #[tauri::command]
 fn read_stocktake_board(state: State<AppState>, stocktake_id: i64) -> Result<Vec<StocktakeBoardItem>, CmdError>

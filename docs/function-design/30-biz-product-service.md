@@ -240,24 +240,25 @@ fn revise_product_price(
 
 ---
 
-### 4.5 toggle_discontinue
+### 4.5 set_discontinued
 
-**関数要求**: 商品の廃番フラグを反転する（BIZ-01-D3 / SPEC-PLS-D4）
+**関数要求**: 商品を廃番にするか、廃番をやめる（REQ-102）
 
 **シグネチャ**:
 ```
-fn toggle_discontinue(conn: &mut DbConnection, product_code: &str) -> Result<bool, BizError>
+fn set_discontinued(conn: &mut DbConnection, product_code: &str, discontinued: bool) -> Result<(), BizError>
 ```
 
 **処理ステップ**:
 1. product_repo::find_by_product_code(product_code) → existing
    - None → BizError::NotFound
-2. new_status = !existing.is_discontinued
+2. 今の値と同じなら、何も書かずに成功する（操作ログも書かない）
 3. **トランザクション開始**
-4. product_repo::update_product() を呼ぶ
+4. product_repo::update_product() で `is_discontinued` を書く
 5. system_repo::insert_operation_log(operation_type="product_discontinue")
 6. **COMMIT**
-7. new_statusを返す（trueなら廃番になった、falseなら復帰した）
+
+反転にしない。画面が見ていた値と DB の値が違うか、同じ要求が 2 度届くと、押したのと逆になるためだ（[52](52-ui-write.md) の UI-WRITE-D7）。
 
 ---
 
@@ -349,7 +350,7 @@ fn rename_supplier(
 1. `supplier_id` の取引先を取得し、不存在は `BizError::NotFound` とする
 2. `name` を trim し、空文字は `BizError::ValidationFailed` とする
 3. trim 後の name が現在名と同じなら既存 `Supplier` を返し、DB 更新と操作ログ記録は行わない
-4. 他の取引先が同じ name を使っている場合は `BizError::ValidationFailed` とし、UI が「まとめる」を案内できる validation message を返す
+4. 他の取引先が同じ name を使っている場合は `BizError::ValidationFailed` とし、UI が「統合」を案内できる validation message を返す
 5. 1 transaction を開始し、`product_repo::rename_supplier` で name と `updated_at` を現在日時へ更新する
 6. 同じ transaction 内で `insert_operation_log(operation_type = "supplier_rename")` を呼び、取引先 ID と変更前後の名称を記録する
 7. 全処理成功で commit し、更新後の `Supplier` を返す。途中失敗は rollback する
@@ -369,27 +370,27 @@ fn merge_partners(
 fn undo_partner_merge(conn: &mut DbConnection) -> Result<(), BizError>
 ```
 
-**まとめ**（メーカーも問屋も同じ手順）:
+**統合**（メーカーも問屋も同じ手順）:
 
 1. 同じ相手どうしは `BizError::ValidationFailed` とする
 2. 1 つのトランザクションの中で `product_repo::merge_partner` を呼ぶ。消す側を指す所（[master-tables](../db-design/master-tables.md) §3 の「指す所の一覧」）を全部、残す側へ付け替えてから、消す側の行を消す。どちらかの行が無ければ `BizError::NotFound`
 3. 問屋で、残した側の年内の境が空なら、消す側の境を引き継ぐ。空でなければ変えない（TD-1774）
-4. 同じトランザクションの中で操作ログ `partner_merge` を書く。`detail_json` には、取り消しに要るものを全部残す。消した行の値、動かした行のキー、下書きごとの付け替えた場所とまとめ終わった時の版、引き継いだ境
+4. 同じトランザクションの中で操作ログ `partner_merge` を書く。`detail_json` には、取り消しに要るものを全部残す。消した行の値、動かした行のキー、下書きごとの付け替えた場所と統合し終わった時の版、引き継いだ境
 5. 途中で失敗したら、全部を戻す
 
-下書きは、入力中・削除済み・確定済みのどれも付け替え、付け替えた数だけ版を進める。版が進むので、開いたままの古い内容で保存して、消えた相手を書き戻すことは無い。最終保存日時は変えない。確定の再送は送信のキーで見分けるので、版が進んでも前の結果を返す（[31](31-biz-inventory-service.md) の「下書きからの確定」1）。JSON として読めない下書きは変えずに飛ばす。開くことも在庫に入れることもできないので、まとめを止める理由にならない。
+下書きは、入力中・削除済み・確定済みのどれも付け替え、付け替えた数だけ版を進める。版が進むので、開いたままの古い内容で保存して、消えた相手を書き戻すことは無い。最終保存日時は変えない。確定の再送は送信のキーで見分けるので、版が進んでも前の結果を返す（[31](31-biz-inventory-service.md) の「下書きからの確定」1）。JSON として読めない下書きは変えずに飛ばす。開くことも在庫に入れることもできないので、統合を止める理由にならない。
 
 **取り消し**:
 
-1. `system_repo::latest_partner_log` で、まとめと取り消しを合わせていちばん新しい操作ログを 1 件読む。それがまとめでなければ `BizError::ValidationFailed`。だから、2 度押しても、もっと前のまとめは動かない
+1. `system_repo::latest_partner_log` で、統合と取り消しを合わせていちばん新しい操作ログを 1 件読む。それが統合でなければ `BizError::ValidationFailed`。だから、2 度押しても、もっと前の統合は動かない
 2. 1 つのトランザクションの中で `product_repo::unmerge_partner` を呼ぶ。消えた行を、元の ID と全部の列で書き戻す。その名前がもう使われていれば `BizError::ValidationFailed` で、先に名前を直すよう促す
 3. 操作ログに残した一覧のうち、次に当たるものだけを戻す
    - 商品・入庫・いつもの問屋: 今も残した側を指しているもの
    - 残した側の年内の境: 引き継いだ値のままなら、空に戻す。店が違う値に打ち直していれば残す
-   - 下書き: 版が、まとめ終わった時のままのもの。保存・確定・削除は必ず版を進めるので、まとめた後に触った下書きは動かない
+   - 下書き: 版が、統合し終わった時のままのもの。保存・確定・削除は必ず版を進めるので、統合した後に触った下書きは動かない
 4. 同じトランザクションの中で操作ログ `partner_merge_undo` を書く。途中で失敗したら、全部を戻す
 
-成功したまとめをもう一度送ると、消す側が無いので `NotFound` になる。
+成功した統合をもう一度送ると、消す側が無いので `NotFound` になる。
 
 ### 4.7.6 list_suppliers_with_usage・set_supplier_default_wholesaler（SPEC-SUP-D8 / D-209 / REQ-107）
 
@@ -432,9 +433,9 @@ fn update_wholesaler(conn: &DbConnection, wholesaler_id: i64, name: &str, year_e
 1. 名前は trim し、空は `ValidationFailed`（「問屋名を入力してください」）。同じ名前の別の行があれば `ValidationFailed`（「同じ名前の問屋が既にあります」。SPEC-SUP-D3 と同じ検査。作成でも既存の行を返さない: 境の違う行を黙って返さないため）
 2. 年内の境は trim し、空と None は境なし（NULL）。値があれば `MM-DD` の形（2 桁の数字・`-`・2 桁の数字）と、閏年でない年の暦の日（01-01〜12-31）であることを検査する。`02-29` は年で有無が変わるので拒む。外れれば `ValidationFailed`（「年内の境は 12-20 のように月と日を 2 桁ずつで入力してください（2 月 29 日は使えません）」）
 3. `update_wholesaler` は不存在の ID を `NotFound`、名前も境も同じなら書かずに今の行を返す（同値 no-op）。変わるときは `product_repo::update_wholesaler` で `updated_at` と一緒に書く
-4. 1 つの文の書込みなので TX を開かない。操作ログは書かない（まとめと違い、過去の記録が指す相手を付け替えない。境の変更が完了済みの評価額を変えないことは [35](35-biz-stocktake-service.md) の「完了」）
+4. 1 つの文の書込みなので TX を開かない。操作ログは書かない（統合と違い、過去の記録が指す相手を付け替えない。境の変更が完了済みの評価額を変えないことは [35](35-biz-stocktake-service.md) の「完了」）
 
-問屋の削除は持たない。重複はまとめる（§4.7.5。[master-tables](../db-design/master-tables.md) §3a）。
+問屋の削除は持たない。重複は統合する（§4.7.5。[master-tables](../db-design/master-tables.md) §3a）。
 
 ---
 

@@ -28,7 +28,7 @@ it("REQ-102: 商品の変更で送る 10 項目は、どれも省ける", () => 
 it("REQ-102: 商品の変更を Rust から返す形では、10 項目とも省けない", () => {
   expect(fields("ProductUpdateRequest_Serialize")).toEqual([...FIELDS].sort());
 });
-it.each(["createProduct", "updateProduct", "toggleDiscontinue", "listSuppliers"])(
+it.each(["createProduct", "updateProduct", "setDiscontinued", "listSuppliers"])(
   "REQ-101 / REQ-102: 商品の command %s が生成物にある",
   (command) => {
     expect(bindings).toMatch(new RegExp(`\\n\\t${command}:`));

@@ -1,20 +1,28 @@
 // 検査の見本の裏側。build.mjs が src/lib/bindings と、アプリの窓を閉じる所を差し替える。その場で返事をする。
 // 名に「失敗の見本」を入れると失敗する（上の帯を見るため。tour.mjs）
+import { everything, moveStock, saveItem, unmove } from "../../data/goods";
+import type { Item, Move } from "../../data/types";
+import { R2, have } from "../../shared";
 import { S, SCENE } from "../../state";
+export { MAX_SELLING_PRICE } from "../../../lib/bindings.ts"; // 数字は写さない。.ts を付けると、差し替わらない
 
 let last = 100;
-const reply = (name = "", data: object | string | null = null) => ({
-  then: (done: (r: unknown) => void) => {
-    const error = { kind: "internal", message: "", error_id: "E-20261226-120000-abcd" };
-    done(name.includes("失敗の見本") ? { status: "error", error } : { status: "ok", data });
+interface Now {
+  then: (done: (r: unknown) => unknown) => Now;
+}
+/** その場で済む Promise。then をつなげる */
+const at = (r: unknown): Now => ({
+  then: (done) => {
+    const next = done(r);
+    return next && typeof next === "object" && "then" in next ? (next as Now) : at(next);
   },
 });
+const error = { kind: "internal", message: "", error_id: "E-20261226-120000-abcd" };
+const reply = (name = "", data: object | string | null = null) =>
+  at(name.includes("失敗の見本") ? { status: "error", error } : { status: "ok", data });
 const named = (id: number, name: string) => reply(name, { id, name });
-const refuse = (kind: string) => ({
-  then: (done: (r: unknown) => void) => {
-    done({ status: "error", error: { kind, message: "", error_id: null } });
-  },
-});
+const refuse = (kind: string) =>
+  at({ status: "error", error: { kind, message: "", error_id: null } });
 const baks = (where: string) =>
   ["2026-12-21", "2026-12-20", "2026-12-19"].map((day) => {
     const name = `inventory_backup_${day.replaceAll("-", "")}_160000.db`;
@@ -23,6 +31,26 @@ const baks = (where: string) =>
 let time = "16:00";
 /** 戻した後の場面。自動でとれず、もう一度戻すと、結果が分からない */
 const restored = SCENE === "restored";
+// 商品は、画面と同じ物を直す。見本では、ほかの画面が、その動き（moves）と値札の印を読む
+const of = (key: string) => {
+  const i = everything().find((x) => x.key === key);
+  if (!i) throw new Error(`見本に無い商品: ${key}`);
+  return i;
+};
+const size = (i: Item) => (i.unit === "m" ? 100 : 1);
+const moved = new Map<number, [Item, Move]>();
+const stock = (key: string, w: string, by: (i: Item) => number) => {
+  const i = of(key);
+  const m = { w, n: R2(by(i)) };
+  moveStock(i, m);
+  moved.set(++last, [i, m]);
+  return reply("", { id: last, record_id: last });
+};
+const back = (id: number) => {
+  const m = moved.get(id);
+  if (m) unmove([m]);
+  return reply();
+};
 export const commands = {
   createSupplier: (name: string) => named(++last, name),
   createWholesaler: (name: string) => named(++last, name),
@@ -67,5 +95,33 @@ export const commands = {
           backup_created_at: baks("").find((b) => backup_path.endsWith(b.file_name))?.created_at,
           missing_products: [],
         }),
+  updateProduct: (key: string, { selling_price: price }: { selling_price: number }) => {
+    const i = of(key);
+    // 37 の SPEC-RITEM-D3 の表。見本に、範囲の在庫は無い
+    const tag = i.tagWait ? i.tag : i.price;
+    saveItem(i, { price, tagWait: !!tag && tag !== price && have(i) > 0 });
+    return reply();
+  },
+  setDiscontinued: (key: string, gone: boolean) => {
+    saveItem(of(key), { gone });
+    return reply();
+  },
+  saveStockCount: (r: { product_code: string; count_value: number }) =>
+    stock(r.product_code, "今日 数を直した", (i) => r.count_value / size(i) - have(i)),
+  createDisposal: ({ items: [r] }: { items: { product_code: string; quantity: number }[] }) =>
+    stock(r.product_code, "今日 廃棄・破損", (i) => -r.quantity / size(i)),
+  cancelStockCount: (id: number) => back(id),
+  cancelInventoryRecord: (_: string, id: number) => back(id),
+  getProduct: (key: string) => {
+    const i = of(key);
+    return reply("", {
+      stock_quantity: Math.round(i.base * size(i)),
+      stock_unit: i.unit === "m" ? "m" : "pcs",
+      stock_range_low: null,
+      stock_range_high: null,
+      selling_price: i.price,
+      is_discontinued: !!i.gone,
+    });
+  },
 };
 export const getCurrentWindow = () => ({ destroy: () => undefined });

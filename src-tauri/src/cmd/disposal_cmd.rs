@@ -12,7 +12,7 @@ use tauri::State;
 /// 廃棄・破損記録を作成する
 ///
 /// 44-cmd-inventory.md §23.7 create_disposal
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn create_disposal(
     state: State<AppState>,
@@ -96,6 +96,14 @@ pub fn get_month_stock_sheet(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     inventory_service::get_month_stock_sheet(&conn, &month).map_err(CmdError::from)
+}
+
+#[test]
+fn test_create_disposal_req204_runs_off_main_thread() {
+    crate::cmd::assert_commands_run_off_main_thread(
+        include_str!("disposal_cmd.rs"),
+        &["create_disposal"],
+    );
 }
 
 #[cfg(test)]

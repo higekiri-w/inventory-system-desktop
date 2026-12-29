@@ -14,7 +14,7 @@
         "#xlist [data-f=cost]",
         "#pane [data-price]",
         "#pane [data-cost]",
-        "#gpane [data-job]",
+        "#gpane [data-job][data-max]",
         "#ipane [data-fprice]"
       ]
     },
@@ -28,9 +28,9 @@
         "#klist [data-c=qty]",
         "#rqty",
         "#pane [data-slip][data-u]",
-        "#gpane [data-job][data-u]",
-        "#gpane [data-cut=n][data-u]",
-        "#gpane [data-cut][data-u]"
+        "#gpane [data-job][data-u][data-max]",
+        "#gpane [data-cut=n][data-u][data-max]",
+        "#gpane [data-cut][data-u][data-max]"
       ]
     },
     "知らせる数": {
@@ -194,6 +194,8 @@
       "#bundo",
       "#todo [data-once=undo]",
       "#gpane [data-act=back]",
+      "#list button.unb",
+      "#gpane button.unb",
       "#pane [data-act=undo]",
       "#pane [data-act=reprice]",
       "#spane [data-act=unspoil]",
@@ -453,6 +455,8 @@
     ],
     "次の操作で消える。画面を移っても残る": [
       "shared shut",
+      "shared touched",
+      "shared entered",
       "S.back",
       "S.result",
       "S.tsaid",
@@ -464,6 +468,8 @@
       "link said",
       "vendor said",
       "vendor turned",
+      "goods dids",
+      "goods turned",
       "goods lowEdit",
       "goods noteEdit",
       "confirm sure",
@@ -472,6 +478,7 @@
     "その画面へ入り直すと消える": [
       "bulk done",
       "goods done",
+      "goods pin",
       "link did",
       "take done",
       "S.bgone",
@@ -551,6 +558,7 @@
       "goods sorted",
       "goods rows",
       "goods drawn",
+      "goods top",
       "goods folds",
       "goods sort",
       "goods words",

@@ -157,6 +157,8 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   expect(look.match(/col\.r2/g)).toHaveLength(1);
   expect(Number(col?.[2])).toBeGreaterThan(5.13);
   expect(Number(col?.[3])).toBeGreaterThanOrEqual(6);
+  // 直した所の「取り消す」にも、消すボタンの枠が見える（D-220 の 2）
+  expect(look).toMatch(/\n {2}\.unb \{[^}]* border: 1px solid;/);
   // 一覧の文は、左の端に付けない（TD-1956）
   expect(look).toContain("\n  .left tbody td[colspan] { padding-left: 10px; }");
   // 売上の上の帯。窓 960 でも、「12月22日（火）」から「年」までが 1 行に入る
@@ -183,7 +185,7 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
   expect(uses(call).sort()).toEqual(
-    ["backup", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+    ["backup", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });

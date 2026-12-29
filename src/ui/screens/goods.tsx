@@ -2,7 +2,6 @@
 import {
   Fragment,
   type InputHTMLAttributes,
-  type InputEvent as ReactInputEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -12,7 +11,15 @@ import { paint } from "../box";
 import { kept, type Kept, type Win } from "../confirm";
 import { reg } from "../data/config";
 import {
+  MAX_SELLING_PRICE,
   all,
+  askCount,
+  askGone,
+  askLoss,
+  askNow,
+  askPrice,
+  askUncount,
+  askUnloss,
   deptName,
   items,
   mates,
@@ -24,10 +31,12 @@ import {
   serKey,
   serName,
   unmove,
+  type Wrote,
 } from "../data/goods";
 import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
 import { DIRECT, dealer, houseKey, houseOf } from "../data/regist";
 import { pace } from "../data/sales";
+import { type Reply, send } from "../data/send";
 import type { Item, Move } from "../data/types";
 import {
   Ask,
@@ -56,16 +65,21 @@ import {
 import {
   $,
   R2,
-  amount,
   byText,
   digits,
+  flash,
   focusIn,
+  half,
   have,
   inst,
   plain,
   sign,
+  soon,
   stock,
   yenOr,
+  pickAll,
+  touched,
+  typedIn,
 } from "../shared";
 import { S, on, type State } from "../state";
 import { coming, few, lowLine, ruleText } from "./config";
@@ -87,19 +101,53 @@ let noteEdit = false;
 /** 全部の値札を替えた直後だけ、右に出す結果 */
 let done: { res: Kept; sent: string } | null = null;
 
+// ---- 直した所に残す「取り消す」（D-217）
+type At = "price" | "stock" | "gone";
+/** 1 商品に 1 つ。前と後は、画面に出す字 */
+interface Did {
+  i: Item;
+  at: At;
+  a: string;
+  b: string;
+  undo: () => void;
+}
+const TEXT: Record<At, (i: Item) => string> = {
+  price: (i) => `${i.price}円`,
+  stock: (i) => `${stock(i)}${i.unit}`,
+  gone: (i) => (i.gone ? "する" : "しない"),
+};
+let dids: Did[] = [];
+/** いま直した商品。一覧から外れたら、先頭に出す。探し直すか、絞り直すか、画面に入り直すと外す */
+let pin: Item | null = null;
+/** 書いた値が、今もそのままの間だけ */
+const didOf = (i: Item) => dids.find((r) => r.i === i && TEXT[r.at](i) === r.b);
+const drop = (i: Item) => {
+  dids = dids.filter((r) => r.i !== i);
+};
+const undo = (i: Item) => didOf(i)?.undo();
+/** 右の面が、右の面の押しか返事で替わった時。素早い 2 回目を、替わった中身で受けない（UI-WRITE-D1） */
+let turned = 0;
+const Unb = ({ i }: { i: Item }) => (
+  <button type="button" className="unb drop" data-un="" aria-label={`${i.name}の変更を取り消す`}>
+    取り消す
+  </button>
+);
+
 const narrowView = view(); // 絞り込みと、その印
 const listView = view();
 const paneView = view(); // redraw は右の面を作り直す。patch は打つたびに、大きい数とエラーだけを描く
 const footView = view();
 
 // ---- 1 つの数を直す仕事と、ばらす仕事
+/** 在庫と廃棄の欄が受ける、いちばん大きい数（UI-WRITE-D7） */
+const MAX_COUNT = 9999;
 interface Job {
   ask: string;
   go: string;
   after: string;
   to: (i: Item, v: number) => number;
   ok: (i: Item, v: number) => boolean;
-  bad: string;
+  bad: (v: number) => string;
 }
 const jobs: Record<string, Job> = {
   loss: {
@@ -107,16 +155,16 @@ const jobs: Record<string, Job> = {
     go: "在庫から引く",
     after: "引いた後",
     to: (i, v) => R2(have(i) - v),
-    ok: (i, v) => v > 0 && v <= have(i),
-    bad: "在庫より多い",
+    ok: (i, v) => v > 0 && v <= (i.range?.[1] ?? have(i)),
+    bad: (v) => (v ? "在庫より多い" : "数を打つ"),
   },
   count: {
     ask: "棚で数えた数",
     go: "在庫数を直す",
     after: "直した後",
     to: (_, v) => v,
-    ok: (i, v) => v !== have(i),
-    bad: "今の数と同じ",
+    ok: (i, v) => v !== have(i) || !!i.range,
+    bad: () => "今の数と同じ",
   },
   price: {
     ask: "新しい売価",
@@ -124,7 +172,7 @@ const jobs: Record<string, Job> = {
     after: "新しい売価",
     to: (_, v) => v,
     ok: (i, v) => v > 0 && v !== i.price,
-    bad: "今と同じか0円",
+    bad: () => "今と同じか0円",
   },
 };
 /** 打った数で進めるときだけ、仕事と数 */
@@ -132,7 +180,7 @@ function ready() {
   const v = S.job?.v ?? null;
   if (!S.job || v === null) return null;
   const { type } = S.job;
-  return jobs[type].ok(S.pick, v) ? { ...jobs[type], type, v } : null;
+  return jobs[type].ok(S.pick, v) ? { ...jobs[type], type, v, whole: S.job.whole } : null;
 }
 
 type Split = NonNullable<State["split"]>;
@@ -178,6 +226,7 @@ function cutrun(s: Split) {
   go(i, -(s.n ?? 0));
   for (const t of s.to.filter(got)) go(t.i, t.n ?? 0);
   S.said = `${i.name}を${s.n}${i.unit}ばらしました。`;
+  drop(i);
   S.split = null;
   S.back = {
     item: i,
@@ -203,18 +252,28 @@ const NARROW = {
 };
 const FIELDS = Object.keys(NARROW) as (keyof typeof NARROW)[];
 const typedWords = () => plain($("q").value).split(/\s+/).filter(Boolean);
+/** 打った字の全部が番号の形なら、その番号。plain を通すと、丸付きの数字も番号になるので、打った字のまま見る */
+const typedNo = () => /^\d+$/.exec(half($("q").value).replace(/[\s-]/g, ""))?.[0];
+const hasNo = (i: Item, no?: string) => !!no && (i.no === no || i.inst === no);
 const goneOk = (i: Item, g: string) => g === "all" || !!i.gone === (g === "only");
 const orderTo = (i: Item) =>
   houseOf(i.supplier) || (i.supplier ? `${i.supplier}（${DIRECT}）` : "仕入れ先なし");
 /** 在庫なし。範囲で出す商品は、多いほうも 0 のときだけ */
 const soldOut = (i: Item) => (i.range?.[1] ?? have(i)) <= 0;
 function found() {
-  const words = typedWords();
+  const words = $("q")
+    .value.split(/\s+/)
+    .map((x) => ({ word: plain(x), part: half(x) }));
+  const no = typedNo();
   return all()
-    .filter((i) =>
-      words.every((x) =>
-        plain(`${i.name} ${i.no} ${i.inst ?? ""} ${i.code ?? ""} ${i.note ?? ""}`).includes(x),
-      ),
+    .filter(
+      (i) =>
+        hasNo(i, no) ||
+        words.every(
+          ({ word, part }) =>
+            plain(`${i.name} ${i.code ?? ""} ${i.note ?? ""}`).includes(word) ||
+            `${i.no} ${i.inst ?? ""}`.includes(part),
+        ),
     )
     .sort((a, b) => byText(a.group, b.group) || byText(a.size, b.size) || byText(a.color, b.color));
 }
@@ -298,6 +357,7 @@ export const setFind = (v: string): void => {
 
 // ---- 描く
 let rows: Item[] = [];
+let top: Item | undefined; // 直して一覧から外れた商品。先頭に出す
 let folds: Item[][] | null = null; // 色違いをまとめた一覧
 let sort = "";
 let words: string[] = [];
@@ -324,6 +384,7 @@ function glist() {
     for (const i of rows) g.set(serKey(i), [...(g.get(serKey(i)) ?? []), i]);
     folds = [...g.values()];
   }
+  top = folds || !pin || rows.includes(pin) || !didOf(pin) ? undefined : pin;
   // 並ぶ商品が同じなら、行を作り直さずに描く。下まで動かした後は何千行も在り、押すたびに待つため。
   // PART までの短い一覧は待たないので、下絵と同じに作り直す（比べる検査は、押した行が外れることも見る）
   if (rows.length > PART && rows.length === was.length && rows.every((i, k) => i === was[k]))
@@ -332,21 +393,37 @@ function glist() {
 }
 let series: Item[] = []; // 選んでいるまとまりの商品
 let errs: Partial<Record<string, string>> = {}; // 欄ごとのエラー。ばらす欄は data-cut、ほかは "" で引く
-function gpane() {
-  errs = {};
+/** 打ちかけの数が在る */
+const begun = () => {
+  const box = $("gpane").querySelector<HTMLInputElement>("[data-job]");
+  return !!S.job && !!box && touched.has(box);
+};
+/** keep なら、欄と訳を作り直さない。打ちかけの数は、絞り込みを開いても絞り直しても残す。打っていない欄は、今の在庫で開き直す */
+function gpane(keep = begun()) {
+  if (!keep) {
+    errs = {};
+    if (S.job) S.job.v = null;
+  }
+  turned = 0;
   const g = $("ngone").value;
   series = all()
     .filter((i) => serKey(i) === S.ser && goneOk(i, g))
     .sort((a, b) => byText(a.size, b.size) || byText(a.color, b.color));
-  paneView.redraw();
+  if (keep) paneView.patch();
+  else paneView.redraw();
 }
+/** 右の面で、数や字を打っている */
+const busy = () => !!S.job || !!S.split || noteEdit || lowEdit;
 /** 下の帯が「全部の値札を替えた」を出している。1 商品の操作を開いている間は、打った値で決められなくても出さない */
 const tagging = () =>
   !S.split && !S.job && $("ntag").value === "yet" && !S.nshow && !S.adding && shown().length > 0;
 let foot: { hidden: boolean; go: string; will: ReactNode } = { hidden: false, go: "", will: "" };
 export function gfoot(): void {
-  const { split, pick } = S;
-  const r = ready();
+  const { pick } = S;
+  // 絞り込みを開いている間は、打った数が見えないので、決めさせない
+  const off = S.nshow || !listed();
+  const split = off ? null : S.split;
+  const r = off ? null : ready();
   if (split) {
     const ok = splitOk(split);
     foot = {
@@ -371,7 +448,9 @@ export function gfoot(): void {
       go: r.go,
       will: (
         <>
-          <b>{`${d > 0 ? "＋" : "−"}${Math.abs(d)}${unit}`}</b>
+          {!(r.type === "count" && pick.range) && (
+            <b>{`${d > 0 ? "＋" : "−"}${Math.abs(d)}${unit}`}</b>
+          )}
           {pick.name}
         </>
       ),
@@ -397,29 +476,33 @@ export function gfoot(): void {
   }
   footView.patch();
 }
-export const gpaint = (): void => {
+export const gpaint = (keep?: boolean): void => {
   flush();
   glist();
-  gpane();
+  gpane(keep);
   gfoot();
   crumbs();
 };
-export const choose = (i: Item): void => {
+/** keep なら、商品が替わらない限り、打ちかけを残す */
+export const choose = (i: Item, keep = false): void => {
   done = null;
   if (i !== S.pick) S.back = null;
+  if (i !== S.pick || !keep) {
+    S.job = S.split = null;
+    lowEdit = noteEdit = false;
+  }
   S.pick = i;
-  S.job = S.split = null;
   S.ser = null;
-  S.adding = lowEdit = noteEdit = false;
+  S.adding = false;
   gpaint();
 };
 /** 選んでいない印。S.pick の型には出していない */
 const none = undefined as unknown as Item;
 /** 打った番号と全部が同じ商品。絞り込みに関わらず、店の全部から見る。廃番は、ほかに無いときだけ。番号でない言葉なら undefined */
 function same() {
-  const no = typedWords().join(" ");
-  const hit = all().filter((i) => no && (i.no === no || i.inst === no));
-  if (!hit.length && !/^(\d{8}|\d{13})$/.test(no)) return undefined;
+  const no = typedNo();
+  const hit = all().filter((i) => hasNo(i, no));
+  if (!hit.length && !/^(\d{8}|\d{13})$/.test(no ?? "")) return undefined;
   const live = hit.filter((i) => !i.gone);
   return live.length ? live : hit;
 }
@@ -438,7 +521,7 @@ function aim(f: Item[]) {
 }
 /** keep なら、選んだ商品が一覧に残る限り、そのまま */
 function relist(keep: boolean) {
-  done = null;
+  done = pin = null;
   S.ser = null;
   S.said = "";
   drawn = PART;
@@ -458,7 +541,7 @@ const resift = () => {
 /** Enter。読んだ番号の商品が絞り込みで外れていれば、絞り込みを外して出す（この if を消せば、外さない形に戻る） */
 export function lookUp(): void {
   const m = same();
-  const keep = m?.includes(S.pick); // 番号の全部が合う商品を、もう選んである
+  const keep = listed() && (!m || m.includes(S.pick)); // 言葉か、番号の全部が合う商品を、もう選んである
   let f = shown();
   if (!keep && m?.some((i) => !f.includes(i))) {
     unfilter();
@@ -467,7 +550,7 @@ export function lookUp(): void {
     f = shown();
   }
   S.nshow = false;
-  choose(keep ? S.pick : aim(f));
+  choose(keep ? S.pick : aim(f), true);
   $("q").select(); // 次に読む番号で置き換わる
 }
 /** 絞り込みで外れた商品を押す。Enter と同じ */
@@ -497,7 +580,7 @@ export function addNew() {
 export function arrive(t: HTMLElement): void {
   const low = t.id === "lowall";
   drawn = PART;
-  done = null;
+  done = pin = null;
   wide();
   if (low) $("nstock").value = "low";
   $("gsort").value = low ? "house" : "name";
@@ -525,10 +608,10 @@ const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 /** 上下の矢印で、一覧に見えている隣の行を選ぶ。色違いをまとめた一覧では、まとまりの行を 1 つと数える。端では、今の行のまま */
 function walk(e: KeyboardEvent) {
   const step = STEP[e.key];
-  // 右の面に打つ欄が見えている間は動かさない。動くと、打ちかけの字が消える
-  const typing = document.querySelector("#gpane:not([hidden]) input");
+  // 右の面に打つ欄が見えている間と、打ちかけの数が絞り込みの裏に残っている間は、動かさない。動くと、その字が消える
+  const typing = document.querySelector("#gpane:not([hidden]) input") ?? begun();
   if (!step || e.nativeEvent.isComposing || typing) return false;
-  const all = folds ?? rows.map((i) => [i]);
+  const all = folds ?? lines().map((i) => [i]);
   const k = all.findIndex((v) => (S.ser ? serKey(v[0]) === S.ser : v.includes(S.pick)));
   const to = k + step in all ? k + step : k;
   if (!(to in all)) return false;
@@ -629,10 +712,14 @@ const NoteHit = ({ i }: { i: Item }) =>
   words.some((x) => !plain(`${i.name} ${i.no} ${i.code ?? ""}`).includes(x)) && (
     <small className="hit">備考　{i.note}</small>
   );
-function Row({ i, k }: { i: Item; k: number }) {
+/** k が無いのは、一覧の外から先頭に出す行 */
+function Row({ i, k = -1 }: { i: Item; k?: number }) {
+  const r = didOf(i);
+  const now1 = (at: At) => (r?.at === at ? " now1" : "");
+  const old = (at: At) => r?.at === at && <span className="ex">{r.a}→</span>;
   const byHouse = sort === "house";
   const whole = !on("list"); // 大きさと色に分けるまでは、品名を 3 列に渡して出す
-  const flat = whole || byHouse || sort === "low";
+  const flat = whole || byHouse || sort === "low" || k < 0;
   const first = flat || !k || rows[k - 1].group !== i.group;
   const last = flat || rows.at(k + 1)?.group !== i.group;
   const bySize = i.size || !i.color;
@@ -641,7 +728,7 @@ function Row({ i, k }: { i: Item; k: number }) {
   const range = whole && i.range; // 列に入らなければ、「〜」の後でだけ折る
   return (
     <>
-      {byHouse && (!k || orderTo(rows[k - 1]) !== orderTo(i)) && (
+      {byHouse && k >= 0 && (!k || orderTo(rows[k - 1]) !== orderTo(i)) && (
         <tr className="part">
           <td colSpan={6}>
             {`${orderTo(i)}　${rows.filter((x) => orderTo(x) === orderTo(i)).length}商品`}
@@ -652,7 +739,7 @@ function Row({ i, k }: { i: Item; k: number }) {
       )}
       <tr
         data-name={i.name}
-        className={`${last ? "end" : ""} ${!done && i === S.pick ? "cur" : ""}`}
+        className={`${last ? "end" : ""} ${!done && i === S.pick ? "cur" : ""} ${r ? "did" : ""}`}
       >
         {whole ? (
           <td className="kind" colSpan={3} style={PICK}>
@@ -680,7 +767,11 @@ function Row({ i, k }: { i: Item; k: number }) {
         <td className="wide jan" style={{ fontSize: 16 }}>
           {inst(i.no) ? "—" : i.no}
         </td>
-        <td className="num stock" style={range ? { whiteSpace: "normal" } : undefined}>
+        <td
+          className={`num stock${now1("stock")}`}
+          style={range ? { whiteSpace: "normal" } : undefined}
+        >
+          {old("stock")}
           {range ? (
             <>
               <span className="nw">{`${range[0]}〜`}</span>
@@ -697,9 +788,17 @@ function Row({ i, k }: { i: Item; k: number }) {
             </>
           )}
         </td>
-        <td className="num">{`${i.price}円`}</td>
+        <td className={`num${now1("price")}`}>
+          {old("price")}
+          {`${i.price}円`}
+        </td>
         <td className={i.tagWait ? "word" : "word quiet"}>
           {i.tagWait ? mark("値札がまだ") : i.clash ? mark("レジと違う") : stateTag(i)}
+          {r && (
+            <span className="un">
+              ✓ <Unb i={i} />
+            </span>
+          )}
         </td>
       </tr>
     </>
@@ -740,7 +839,18 @@ function Fold({ v }: { v: Item[] }) {
     </tr>
   );
 }
+/** 行と商品は、同じ名の商品があるので、名でなく、行の順で引く */
+const lines = () => (top ? [top, ...rows] : rows);
+/** 選んだ商品が、今の一覧に在る。無い間は、右の面から書かせない。同じ名の別の商品だけが一覧に見えていると、取り違えるため（UI-WRITE-D8） */
+const listed = () => lines().includes(S.pick);
+const trs = () => [...$("list").querySelectorAll("tr:not(.part)")];
 function listClick(e: MouseEvent) {
+  const un = dataOf(e)?.un === "" && (e.target as HTMLElement).closest("tr");
+  if (un) {
+    if (!soon(e, turned)) undo(lines()[trs().indexOf(un)]);
+    return;
+  }
+  if (busy() && soon(e, turned)) return; // 「取り消す」の 2 回目が行に当たると、打ちかけが消える
   if (dataOf(e)?.seegone) {
     showGone();
     resift();
@@ -757,12 +867,11 @@ function listClick(e: MouseEvent) {
     focusIn("gpane", "h2");
     return;
   }
-  // 同じ名の商品があるので、名でなく、押した行の順で引く
   const t = e.target as HTMLElement;
   const tr = t.closest<HTMLElement>("tr[data-name]");
   if (!tr || t.closest("th")) return;
-  const k = [...$("list").querySelectorAll("tr:not(.part)")].indexOf(tr);
-  choose(folds ? folds[k][0] : rows[k]);
+  const k = trs().indexOf(tr);
+  choose(folds ? folds[k][0] : lines()[k]);
   focusIn("gpane", "h2");
 }
 function Rows() {
@@ -770,10 +879,11 @@ function Rows() {
   return (
     <List id="list" onClick={listClick}>
       <Fragment key={n}>
+        {top && <Row i={top} />}
         {folds
           ? folds.map((v) => <Fold v={v} key={serKey(v[0])} />)
           : rows.slice(0, drawn).map((i, k) => <Row i={i} k={k} key={k} />)}
-        {n > 0 && !folds && !rows.length && (
+        {n > 0 && !folds && !top && !rows.length && (
           <tr>
             <td colSpan={6} style={{ overflowWrap: "anywhere" }}>
               {!all().length
@@ -871,11 +981,16 @@ const Series = ({ i }: { i: Item }) => (
     </div>
   </>
 );
+/** 右の面に出す「取り消す」。打っている間は出さない。いま直した商品は、色違いをまとめた一覧から外れても出す */
+const still = (i: Item) => (busy() || !(listed() || i === pin) ? undefined : didOf(i));
+const bare = (t: string) => t.replace(/[^0-9.]+$/, "");
 /** 進める数を打つと、前と後の 2 つを出す */
 function Big({ i }: { i: Item }) {
-  const price = S.job?.type === "price";
+  const did = still(i);
+  const price = (S.job?.type ?? did?.at) === "price";
   const now = price ? `${i.price}` : stock(i);
-  const r = ready();
+  // 範囲の在庫から捨てた後の数は、裏側が決めるまで分からない
+  const r = S.job?.type === "loss" && i.range ? null : ready();
   const cut = S.split && splitOk(S.split) ? S.split : null;
   return (
     <p className={price ? "big yen" : "big"}>
@@ -883,6 +998,8 @@ function Big({ i }: { i: Item }) {
         <Pair a={now} b={R2(have(i) - cut.n)} before="今の在庫" after="ばらした後" />
       ) : r ? (
         <Pair a={now} b={r.to(i, r.v)} before={price ? "今の売価" : "今の在庫"} after={r.after} />
+      ) : did && did.at !== "gone" ? (
+        <Pair a={bare(did.a)} b={bare(did.b)} before="前" after="後" />
       ) : (
         now
       )}
@@ -903,9 +1020,11 @@ const Cut = ({ k, n, i, label, children }: CutProps) => {
     <div className="cutrow">
       <Stepper>
         <Field
+          {...pickAll}
           cls={useMark(!!bad, "bad")}
           data-cut={k}
           data-u={i.unit}
+          data-max={MAX_COUNT}
           inputMode="decimal"
           first={n ?? ""}
           aria-label={label}
@@ -948,31 +1067,38 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
   const { ask } = jobs[type];
   const bad = errs[""];
   const cls = useMark(!!bad, "bad");
-  const err = bad && <Err>{bad}</Err>;
   return (
     <Ask title={ask}>
-      {type === "price" ? (
-        <>
-          <label>
-            <input className={cls} data-job="" inputMode="numeric" aria-label={ask} /> 円
-          </label>
-          {err}
-        </>
-      ) : (
-        <div>
+      <div>
+        {type === "price" ? (
+          // label で囲まない。囲むと、「円」を押した時に、mousedown の無い click だけが欄へ届き、pickAll が選べない
+          <span>
+            <input
+              className={cls}
+              {...pickAll}
+              data-job=""
+              data-max={MAX_SELLING_PRICE}
+              inputMode="numeric"
+              aria-label={ask}
+            />{" "}
+            円
+          </span>
+        ) : (
           <Stepper>
             <Field
+              {...pickAll}
               cls={cls}
               data-job=""
               data-u={i.unit}
+              data-max={MAX_COUNT}
               inputMode="decimal"
-              first={type === "count" ? have(i) : ""}
+              first={type === "count" && !i.range && have(i) >= 0 ? have(i) : ""}
               aria-label={ask}
             />
           </Stepper>
-          {err}
-        </div>
-      )}
+        )}
+        {bad && <Err>{bad}</Err>}
+      </div>
       <Btn act="stop" cls="undo drop">
         やめる
       </Btn>
@@ -999,6 +1125,7 @@ function Low({ i }: { i: Item }) {
       <strong style={{ fontSize: 20 }}>在庫がこの数以下で知らせる</strong>
       <Stepper>
         <Field
+          {...pickAll}
           cls={useMark(!!bad, "bad")}
           data-lown=""
           inputMode="numeric"
@@ -1142,14 +1269,16 @@ function Menus({ i }: { i: Item }) {
         {have(i) > 0 && parts.length > 0 && (
           <More act="cut">{`ばらして${parts.length > 1 ? "別の商品" : parts[0].name}にする`}</More>
         )}
-        <More act="edit">登録の内容を直す</More>
-        {!i.gone && !i.sale && <More act="lowedit">知らせる数を変える</More>}
-        <More act="noteedit">{i.note ? "備考を直す" : "備考を書く"}</More>
+        {on("regist") && <More act="edit">登録の内容を直す</More>}
+        {on("goodsEdit") && !i.gone && !i.sale && <More act="lowedit">知らせる数を変える</More>}
+        {on("goodsEdit") && <More act="noteedit">{i.note ? "備考を直す" : "備考を書く"}</More>}
       </div>
       <div className="menu">
-        <Switch act="sale" on={i.sale}>
-          処分価格
-        </Switch>
+        {on("goodsEdit") && (
+          <Switch act="sale" on={i.sale}>
+            処分価格
+          </Switch>
+        )}
         <Switch act="gone" on={i.gone}>
           廃番
         </Switch>
@@ -1166,7 +1295,7 @@ function Work({ i }: { i: Item }) {
     <>
       {on("hist") && <Recent i={i} />}
       <Facts i={i} />
-      {on("goodsEdit") && (
+      {listed() && (
         <>
           <Asks i={i} />
           <Menus i={i} />
@@ -1175,7 +1304,7 @@ function Work({ i }: { i: Item }) {
     </>
   );
 }
-const One = ({ i }: { i: Item }) => (
+const One = ({ i, r = still(i) }: { i: Item; r?: Did }) => (
   <>
     <H2>
       {i.name}
@@ -1183,8 +1312,15 @@ const One = ({ i }: { i: Item }) => (
       {i.sale && <span className="gone">処分価格</span>}
     </H2>
     {i.supplier && <p className="quiet">{i.supplier}</p>}
-    <p className="label">{S.job?.type === "price" ? "売価" : "店の在庫"}</p>
+    <p className="label">{(S.job?.type ?? r?.at) === "price" ? "売価" : "店の在庫"}</p>
     <Big i={i} />
+    {r && (
+      <p className="un1">
+        <span>{r.at === "gone" ? `✓ 廃番 ${r.a} → ${r.b}` : "✓"}</span>
+        <Unb i={i} />
+      </p>
+    )}
+    {errs.act && <Err>{errs.act}</Err>}
     <Work i={i} />
   </>
 );
@@ -1203,11 +1339,12 @@ function Body() {
   if (S.ser && !S.adding) return <Series i={series[0]} key={n} />;
   if (S.adding || !all().length) return <Ways key={n} />; // 使い始めの日は、商品が 1 つも無い
   if (i) return <One i={i} key={n} />;
-  if (missed().length)
+  const out = missed();
+  if (out.length)
     return (
       <Fragment key={n}>
         <H2>絞り込みで外れています</H2>
-        {missed().map((i, k) => (
+        {out.map((i, k) => (
           <button type="button" className="pick2 miss" data-act="unhide" data-k={k} key={k}>
             <span>
               {i.name}
@@ -1231,8 +1368,8 @@ function err(box: HTMLInputElement, text: string) {
 /** ばらす数を変えると、まだ直していない数は同じ割合で動く */
 function cutTyped(box: HTMLInputElement, s: Split) {
   const k = box.dataset.cut;
-  const v = amount(box.value, box.dataset.u ?? "");
-  const wrong = v === null && box.value.trim() !== "";
+  const { n, why } = typedIn(box);
+  const v = why ? null : n;
   if (k === "n") {
     s.n = v;
     s.to.forEach((t, at) => {
@@ -1245,21 +1382,18 @@ function cutTyped(box: HTMLInputElement, s: Split) {
     const t = s.to[Number(k)];
     t.n = v;
     delete t.per;
-    t.bad = wrong;
+    t.bad = !!why;
   }
-  const over = k === "n" && (v ?? 0) > have(S.pick);
-  err(box, over ? "在庫より多い" : (v ?? 0) >= 1e4 ? "数が大きすぎる" : wrong ? "数を打つ" : "");
+  err(box, k === "n" && (v ?? 0) > have(S.pick) ? "在庫より多い" : why);
   gfoot();
 }
-function typed(e: ReactInputEvent) {
-  const box = e.target as HTMLInputElement;
+function typed(box: HTMLInputElement) {
   const { job, split } = S;
   if (split) cutTyped(box, split);
   else if (job) {
-    const v = digits(box.value);
-    if (job.type === "price") job.v = v ? +v : null;
-    else job.v = amount(box.value, S.pick.unit);
-    err(box, job.v !== null && !ready() ? jobs[job.type].bad : "");
+    const { n, whole, why } = typedIn(box);
+    Object.assign(job, { v: why ? null : n, whole });
+    err(box, why || (job.v !== null && !ready() ? jobs[job.type].bad(job.v) : ""));
     gfoot();
   } else err(box, "");
 }
@@ -1275,8 +1409,124 @@ function paneKey(e: KeyboardEvent) {
   else if (noteEdit && !S.job) focusIn("gpane", "[data-act=noteok]");
   else if (lowEdit && !S.job) focusIn("gpane", "[data-act=lowone]");
   else if (ready()) $("ggo").focus();
-  else if (S.job?.v === null) err(box, "数を打つ");
+  else if (S.job?.v === null && !box.value.trim()) err(box, "数を打つ");
 }
+// ---- 書いて、直した所に「取り消す」を残す（D-217）
+/** 送って、裏側の値に替え、直した所を見せる。undo を渡すと、「取り消す」を 1 商品に 1 つ、新しい 5 商品だけ残す */
+function write<T>(
+  i: Item,
+  at: At,
+  ask: () => Promise<Reply<Wrote<T>>>,
+  said: () => string,
+  undo?: (v: T) => () => void,
+) {
+  const a = TEXT[at](i);
+  send<Wrote<T>>({
+    ask,
+    done: ({ v, now }) => {
+      saveItem(i, now);
+      drop(i);
+      S.back = null;
+      if (undo) {
+        dids = [{ i, at, a, b: TEXT[at](i), undo: undo(v) }, ...dids].slice(0, 5);
+        S.job = null;
+      }
+      pin = i;
+      done = null;
+      S.said = `${said()}${i.range ? "棚の数を「在庫数を直す」で打ってください。" : ""}`;
+      shownAgain(i, at);
+    },
+    refused: (why) => {
+      if (undo && S.job) {
+        shownAgain(i, at, why, true);
+        return;
+      }
+      // もう取り消してあるときも断られる。今の値にすれば「取り消す」も消える
+      send<Partial<Item>>({
+        ask: () => askNow(i),
+        done: (now) => {
+          saveItem(i, now);
+          S.said = "";
+          S.nshow = false; // 訳は、右の面に出す
+          choose(i, true);
+          shownAgain(i, at, why);
+        },
+        refused: () => undefined,
+      });
+    },
+  });
+}
+/** 返事の後は、書けても、取り消しても、断られても（why が訳）、ここで描き直す。mine は、打った数を断られたとき */
+function shownAgain(i: Item, at: At, why = "", mine = false) {
+  // ばらす数・備考・知らせる数は、打っていなくても残す
+  const keep = S.job ? begun() : busy();
+  delete errs.act;
+  gpaint(keep);
+  // 残した字を、今の在庫で確かめ直す。input を送ると、打った欄になる
+  const box = $("gpane").querySelector<HTMLInputElement>("[data-job], [data-cut]");
+  if (keep && box) typed(box);
+  paint();
+  if (why) {
+    errs[mine ? "" : "act"] = why;
+    paneView.patch();
+  } else {
+    const cell = { price: ".stock + td", stock: ".stock", gone: ".word" }[at];
+    flash(
+      folds ? null : trs()[lines().indexOf(i)]?.querySelector(cell),
+      S.pick === i ? $("gpane").querySelector(".big") : null,
+    );
+  }
+  focusIn("gpane", busy() ? "input" : "h2");
+  turned = Date.now();
+}
+const setPrice = (i: Item, price: number) => {
+  const was = i.price ?? 0;
+  write<unknown>(
+    i,
+    "price",
+    () => askPrice(i, price),
+    () => `${i.name}を${i.price}円にしました。${i.tagWait ? "値札がまだです。" : ""}`,
+    () => () => {
+      write<unknown>(
+        i,
+        "price",
+        () => askPrice(i, was),
+        () => `${i.name}を${i.price}円に戻しました。`,
+      );
+    },
+  );
+};
+const setGone = (i: Item, gone = !i.gone, undo = true) => {
+  write<unknown>(
+    i,
+    "gone",
+    () => askGone(i, gone),
+    () => (i.gone ? `${i.name}を廃番にしました。` : `${i.name}の廃番をやめました。`),
+    undo
+      ? () => () => {
+          setGone(i, !gone, false);
+        }
+      : undefined,
+  );
+};
+/** 廃棄か、数え直し。取り消すのは、前の数を書くのでなく、その記録 */
+const setStock = (i: Item, loss: boolean, whole: number) => {
+  write<{ id?: number; record_id?: number }>(
+    i,
+    "stock",
+    loss ? askLoss(i, whole) : askCount(i, whole),
+    () => `${i.name}は、${TEXT.stock(i)}になりました。`,
+    ({ id = 0, record_id = 0 }) =>
+      () => {
+        write<unknown>(
+          i,
+          "stock",
+          () => (loss ? askUnloss(i, record_id) : askUncount(i, id)),
+          () => `${i.name}は、${TEXT.stock(i)}に戻りました。`,
+        );
+      },
+  );
+};
 /** 打った数で知らせる。数が使えなければ、欄の下に出して false */
 function saveLow(who: Item[], name: string): boolean {
   const box = $("gpane").querySelector<HTMLInputElement>("[data-lown]");
@@ -1314,10 +1564,6 @@ const ACTS: Partial<Record<string, (i: Item) => void>> = {
     saveItem(i, { sale: !i.sale });
     S.said = i.sale ? `${i.name}を処分価格にしました。` : `${i.name}の処分価格をやめました。`;
   },
-  gone: (i) => {
-    saveItem(i, { gone: !i.gone });
-    S.said = i.gone ? `${i.name}を廃番にしました。` : `${i.name}の廃番をやめました。`;
-  },
   noteedit: () => {
     noteEdit = true;
   },
@@ -1336,10 +1582,11 @@ const ACTS: Partial<Record<string, (i: Item) => void>> = {
   tagged: (i) => {
     saveItem(i, { tagWait: false });
     S.said = `${i.name}の値札を替えました。${sentText([i], i)}`;
-    S.back = null;
+    drop(i);
   },
   oncego: (i) => {
     const was = onceReset(i);
+    drop(i);
     S.back = {
       item: i,
       run: () => {
@@ -1366,12 +1613,10 @@ const ACTS: Partial<Record<string, (i: Item) => void>> = {
     S.said = "取り消しました。";
   },
 };
-function press(act: string, name?: string) {
+function press(act: string) {
   const i = S.pick;
-  if (act === "mate") {
-    const x = all().find((y) => y.name === name);
-    if (x) choose(x);
-    focusIn("gpane", "h2");
+  if (act === "gone") {
+    setGone(i);
     return;
   }
   if (act === "cutedit") {
@@ -1388,13 +1633,13 @@ function press(act: string, name?: string) {
   }
   if (act === "lowone" && !saveLow([i], i.name)) return;
   if (act === "lowname" && !saveLow(mates(i), serName(i))) return;
-  if (act in jobs) S.job = { type: act, v: null };
+  if (act in jobs) S.job = { type: act, v: null, whole: 0 };
   ACTS[act]?.(i);
   if (act.startsWith("low") && act !== "lowedit") lowEdit = false;
   gpaint();
   paint();
   const field = "[data-job], [data-note], [data-cut]";
-  if (act === "sale" && i.sale) focusIn("gpane", "[data-act=price]");
+  if (act === "sale" && i.sale && listed()) focusIn("gpane", "[data-act=price]");
   else focusIn("gpane", $("gpane").querySelector(field) ? field : "h2");
 }
 /** 絞り込んだ商品の値札を、まとめて替えたとき */
@@ -1435,22 +1680,9 @@ function go() {
   const r = ready();
   if (S.split) cutrun(S.split);
   else if (r) {
-    const was = { base: i.base, price: i.price, tagWait: i.tagWait, moves: i.moves };
-    if (r.type === "price") {
-      saveItem(i, { price: r.v, tagWait: true });
-      S.said = `${i.name}を${r.v}円にしました。値札がまだです。`;
-    } else {
-      const w = r.type === "loss" ? "今日 廃棄・破損" : "今日 数を直した";
-      moveStock(i, { w, n: R2(r.to(i, r.v) - have(i)) });
-      S.said = `${i.name}は、${have(i)}${i.unit}になりました。`;
-    }
-    S.back = {
-      item: i,
-      run: () => {
-        saveItem(i, was);
-      },
-    };
-    S.job = null;
+    if (r.type === "price") setPrice(i, r.v);
+    else setStock(i, r.type === "loss", r.whole);
+    return;
   } else {
     const w = tagWin();
     if (!w) return;
@@ -1478,12 +1710,22 @@ function Detail({ children }: { children: ReactNode }) {
       id="gpane"
       aria-label="選んでいる商品"
       hidden={S.nshow}
-      onInput={typed}
+      onInput={(e) => {
+        typed(e.target as HTMLInputElement);
+      }}
       onKeyDown={paneKey}
       onClick={(e) => {
-        const { act, name, k } = dataOf(e) ?? {};
-        if (act === "unhide") unhide(missed()[Number(k)]);
-        else if (act) press(act, name);
+        if (soon(e, turned)) return;
+        const { act, un, k } = dataOf(e) ?? {};
+        if (un === "") undo(S.pick);
+        else if (act === "unhide") unhide(missed()[Number(k)]);
+        else if (act === "mate") {
+          const v = [...$("gpane").querySelectorAll("[data-act=mate]")];
+          choose(series[v.indexOf((e.target as HTMLElement).closest("button") as Element)]);
+          focusIn("gpane", "h2");
+        } else if (act) press(act);
+        else return;
+        turned = Date.now();
       }}
     >
       {children}
@@ -1572,7 +1814,7 @@ function Foot() {
     </footer>
   );
 }
-/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「在庫なし」（96px）が入り、残りが品名 */
+/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「在庫なし」（96px）と「✓ 取り消す」（103px）が入り、残りが品名 */
 const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
@@ -1612,7 +1854,7 @@ export const Goods = () => (
             <col className="g7 wide" />
             <col className="g3" style={room(140)} />
             <col className="g4" />
-            <col style={room(100)} />
+            <col style={room(108)} />
           </colgroup>
           <thead>
             <tr>
@@ -1687,6 +1929,7 @@ export const Goods = () => (
           className="main"
           onClick={() => {
             nset(false);
+            turned = Date.now();
           }}
         >
           閉じる

@@ -26,7 +26,7 @@ import {
 import { send } from "../data/send";
 import type { Brand, House } from "../data/types";
 import { Btn, Err, H2, List, Missing, Pane, SearchBox, Svg, dataOf, noHit, view } from "../parts";
-import { $, focusIn, plain } from "../shared";
+import { $, focusIn, plain, soon } from "../shared";
 import { S } from "../state";
 
 S.vmerge = null;
@@ -508,8 +508,7 @@ function Detail() {
       id="vpane"
       aria-label="選んでいる取引先"
       onClick={(e) => {
-        // 素早い 2 回目の押しが、替わった中身のボタンに当たらないように。detail が 0 なのは、キーボードと検査
-        if (e.detail && Date.now() - turned < 500) return;
+        if (soon(e, turned)) return;
         const { act, name } = dataOf(e) ?? {};
         if (act) press(act, name);
       }}

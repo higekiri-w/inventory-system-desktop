@@ -558,7 +558,7 @@ function paneClick(e: MouseEvent) {
   else if (act === "slipok" || act === "costok") {
     const box = act === "slipok" ? "slip" : "cost";
     const v: number | string =
-      act === "slipok" ? (amount(paneBox(box).value, i.unit) ?? "") : digits(paneBox(box).value);
+      act === "slipok" ? (amount(paneBox(box).value, i.unit).n ?? "") : digits(paneBox(box).value);
     if (v === "" || +v >= 1e6 || (act === "costok" && !+v)) {
       ng(box, v !== "" ? "数を確かめる" : "数を打つ");
       return;
@@ -703,7 +703,7 @@ function rowInput(e: ReactInputEvent) {
   const k = Number(at(e).dataset.k);
   const l = dv().lines[k];
   S.cur = k;
-  const v = amount((e.target as HTMLInputElement).value, l.i.unit);
+  const { n: v } = amount((e.target as HTMLInputElement).value, l.i.unit);
   saveLine(l, { arrived: v !== null && v < 1e4 ? v : null, choice: null, settled: false });
   S.result = null;
   edit = "";
