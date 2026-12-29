@@ -2309,7 +2309,7 @@ $("wpane").addEventListener("keydown", e => { if (e.key !== "Enter" || e.isCompo
 $("wpane").addEventListener("click", e => {
   const act = e.target.dataset.act, x = wpick; if (soon(e, wturned) || !act) return;
   if (act === "wredo") {
-    const box = $("wpane").querySelector("[data-redo]"), { n, why } = typedIn(box), { i, day } = wface, a = have(i); if (why || !n) { err(box, why || "数を入力してください"); return; }
+    const box = $("wpane").querySelector("[data-redo]"), { n, why } = typedIn(box), { i, day } = wface, a = have(i); if (why || !n) { err(box, why || "数を入力してください"); into(box); return; }
     i.base = R2(i.base - n); i.moves = [{ w: `${day} 廃棄・破損`, n: -n }, ...i.moves]; wafter(i, `廃棄・破損の${n}${i.unit}を入れ直しました`, a); return;
   }
   if (act === "wbox") { openBox(x.d); return; }

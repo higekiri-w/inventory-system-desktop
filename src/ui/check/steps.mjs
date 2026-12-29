@@ -1218,6 +1218,13 @@ function typeNew({ $, click, nav, row, put, w }) {
   click($("wpane").querySelector("h2")); // 時計を進めるだけ
   plus();
   assert.equal(qty(), "2");
+  // 読めない字へ戻す時は、欄に居たままでも、字を残して全部選ぶ
+  const box = $("wpane").querySelector("[data-redo]");
+  box.focus();
+  put(box, "7x");
+  press("wpane", "入れ直す");
+  assert.deepEqual([d.activeElement === box, box.value], [true, "7x"]);
+  assert.deepEqual([box.selectionStart, box.selectionEnd], [0, 2]);
   // 「この商品を見る」の 2 回目も、移った先の商品のボタンに届かない
   nav("在庫の履歴");
   const count = () => {

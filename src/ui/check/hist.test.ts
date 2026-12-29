@@ -676,6 +676,10 @@ it("REQ-208 / UI-HIST-D6: 廃棄を取り消すと、その 1 件だけが無く
     await type(redoBox(), v);
     await press("wpane", AGAIN);
     expect([v, text($("wpane").querySelector("[role=alert]")), took()]).toEqual([v, why, []]);
+    // 欄に居たままでも、中の字を残して全部選ぶ（UI-WRITE-D7）
+    const b = redoBox();
+    expect([document.activeElement === b, b?.value]).toEqual([true, v]);
+    expect([v, b?.selectionStart, b?.selectionEnd]).toEqual([v, 0, v.length]);
   }
   await type(redoBox(), "3");
   enter(redoBox());

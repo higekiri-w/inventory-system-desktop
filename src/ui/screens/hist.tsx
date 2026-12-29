@@ -41,7 +41,7 @@ import {
   useMark,
   view,
 } from "../parts";
-import { $, NAV, focusIn, pickAll, sign, soon, stock, typedIn } from "../shared";
+import { $, NAV, focusIn, into, pickAll, sign, soon, stock, typedIn } from "../shared";
 import { S, on } from "../state";
 import { MAX_COUNT, choose, forget, numbers, showGone, turn } from "./goods";
 import { bchoose, openDay } from "./sales";
@@ -486,7 +486,7 @@ function redo({ i, b, lost }: Face) {
   bad = why || (n ? "" : "数を入力してください");
   if (bad) {
     paneView.patch();
-    box.focus();
+    into(box);
     return;
   }
   const title = `${WHAT.disposed}の${String(n)}${i.unit}を入れ直しました`;
