@@ -461,7 +461,7 @@ const SCENES = {
     assert.match(text("lpane"), /^合わせる商品はありません/);
     eq(text("lnow"), "");
     // 決める商品が残っていれば、次へ進む。行を選んでも、入り直しても外れる
-    conf("レジとの接続", "見本：初めて接続する");
+    conf("レジとの接続", "見本：初めての接続");
     put($("cpane").querySelector("[data-key]"), "見本の鍵");
     press("cpane", "確認");
     press("cpane", "接続する");

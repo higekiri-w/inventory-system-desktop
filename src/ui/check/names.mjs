@@ -402,7 +402,7 @@ async function walk(N) {
   // レジの商品と合わせる
   nav("設定");
   press("clist", "レジとの接続");
-  press("cpane", "見本：初めて接続するとき");
+  press("cpane", "見本：初めての接続");
   put($("cpane").querySelector("[data-key]"), "見本の鍵");
   press("cpane", "確認");
   press("cpane", "接続する");

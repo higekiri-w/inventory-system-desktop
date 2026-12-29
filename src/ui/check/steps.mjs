@@ -329,7 +329,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("cpane", "＋ 新しい部門");
   assert.match($("cpane").textContent, /見本の部門/);
   press("clist", "レジとの接続");
-  press("cpane", "見本：初めて接続するとき");
+  press("cpane", "見本：初めての接続");
   put($("cpane").querySelector("[data-key]"), "見本の鍵");
   press("cpane", "確認");
   press("cpane", "接続する");
@@ -800,7 +800,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("cq"), "レジ");
   assert.equal(key().value, "");
   put($("cq"), "");
-  press("cpane", "見本：初めて接続するとき");
+  press("cpane", "見本：初めての接続");
   put(key(), "見本の鍵");
   enter(key());
   assert.match($("cpane").textContent, /この店舗に接続しますか/);
@@ -827,8 +827,8 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("cpane", "再接続する");
   press("cpane", "今すぐ受け取る");
   press("cpane", "見本：接続できないとき");
-  press("cpane", "再接続");
-  assert.match($("cpane").textContent, /レジに接続できません。.*再接続/);
+  press("cpane", "もう一度試す");
+  assert.match($("cpane").textContent, /レジに接続できません。.*もう一度試す/);
 }
 {
   // 使い始めの日。レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる

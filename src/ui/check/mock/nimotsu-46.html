@@ -1806,14 +1806,14 @@ function regPane() {
   const wait = all().some(unsent) ? [["届いていない売価", `${all().filter(unsent).length}商品`]] : [], left = lrest();
   return `<h2 tabindex="-1">${join.did ? "接続しました" : s === "new" ? "Squareに接続" : "レジとの接続"}</h2>`
     + (on && !join.did && !join.again ? `<p class="lead">接続済みです。</p>` : "")
-    + (off ? warn("レジに接続できません。", "インターネット接続を確認してください。", btn("linktry", "再接続", "undo")) : old ? warn("レジとの再接続が必要です。") : "")
+    + (off ? warn("レジに接続できません。", "インターネット接続を確認してください。", btn("linktry", "もう一度試す", "undo")) : old ? warn("レジとの再接続が必要です。") : "")
     + (s === "new" ? "" : jshop()) + (join.did === "left" ? warn("アクセストークンがクリップボードに残っています。", "メモ帳などで、別の文字をコピーしてください。") : "")
     + (off || old ? `${said}商品や仕入れの画面は、引き続き利用できます。</p>` : "")
     + (s === "new" || join.again ? "" : slim2([["最後に受け取った", reg.at], ["今日の会計", `${bills.length}件`], ...wait]))
     + (s === "new" || old || join.again ? `${said}手順書の「Square に接続する」に沿って、Squareでアクセストークンを再発行してコピーし、下の欄に貼り付けてください。</p><div class="ask"><label>Squareのアクセストークン<input type="password" class="text" data-key autocomplete="off"></label>${jrest()}</div>`
       : on || left ? `<div class="ask">${on ? btn("regtry", "今すぐ受け取る", "main") : ""}${left ? btn("reglinks", `レジの商品と合わせる（あと${left}）`, "sub2") : ""}</div>` : "")
     + (on && !join.again ? `<p class="bare">${btn("linkagain", "アクセストークンを変更", "undo")}</p>` : "")
-    + `<div class="ask">${on ? demos(["regoff", "接続できないとき"], ["regexp", "期限が切れたとき"], ["regnew", "初めて接続するとき"]) : demos(["regon", "接続できたとき"])}</div>`;
+    + `<div class="ask">${on ? demos(["regoff", "接続できないとき"], ["regexp", "期限が切れたとき"], ["regnew", "初めての接続"]) : demos(["regon", "接続できたとき"])}</div>`;
 }
 function jsend(yes) {
   const first = reg.state === "new"; err(jbox(), ""); jturned = Date.now();

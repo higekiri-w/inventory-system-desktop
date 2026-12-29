@@ -26,7 +26,7 @@ let now: RegisterLinkView | null | undefined;
 let bad = "";
 /** 「アクセストークンを変更」を押した */
 let again = false;
-/** 「再接続」を押して、返事を待っている */
+/** 「もう一度試す」を押して、返事を待っている */
 let trying = false;
 /** つないだ直後だけ。left は、コピーに鍵が残ったかもしれない */
 let did: { left: boolean } | null = null;
@@ -257,7 +257,7 @@ function State({ x }: { x: RegisterLinkView | null }) {
               <strong className="busy">{COMMON.checking}</strong>
             ) : (
               <Btn act="linktry" cls="undo">
-                再接続
+                {COMMON.retry}
               </Btn>
             )
           }
@@ -285,7 +285,7 @@ function State({ x }: { x: RegisterLinkView | null }) {
               ? [
                   ["regoff", "接続できないとき"],
                   ["regexp", "期限が切れたとき"],
-                  ["regnew", "初めて接続するとき"],
+                  ["regnew", "初めての接続"],
                 ]
               : [["regon", "接続できたとき"]]
           }

@@ -6,6 +6,7 @@ export const COMMON = {
   checkNet: "インターネット接続を確認してください。",
   noReply: "応答がありません。もう一度お試しください。",
   checking: "確認中です",
+  retry: "もう一度試す",
 };
 
 // ---- 設定

@@ -267,13 +267,13 @@ it("REQ-905: つながらない間だけ 30 秒ごとに見て、戻ったら替
   await open(link("unreachable"));
   expect(warned()).toEqual(["レジに接続できません。"]);
   expect(list()).toBe("接続できません");
-  expect(buttons()).toEqual(["再接続"]);
+  expect(buttons()).toEqual(["もう一度試す"]);
   vi.advanceTimersByTime(29_000);
   expect(took()).toEqual([]);
   vi.advanceTimersByTime(1_000);
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
-  press("再接続", 100); // 面が替わっていないので、返事の直後でも押せる
+  press("もう一度試す", 100); // 面が替わっていないので、返事の直後でも押せる
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
   vi.advanceTimersByTime(30_000);
@@ -309,17 +309,17 @@ it("REQ-905: つながらない間だけ 30 秒ごとに見て、戻ったら替
   expect(took()).toEqual([]);
 }, 30_000);
 
-it("REQ-905: 「再接続」は、30 秒を待たずに 1 回だけ確かめる。だめなら、同じ警告とボタンに戻る", async () => {
+it("REQ-905: 「もう一度試す」は、30 秒を待たずに 1 回だけ確かめる。だめなら、同じ警告とボタンに戻る", async () => {
   await open(link("unreachable"));
   const off = pane();
   const tried = () => {
     expect(warned()).toEqual(["レジに接続できません。"]);
-    expect(pane()).toBe(off.replace("再接続", "確認中です"));
+    expect(pane()).toBe(off.replace("もう一度試す", "確認中です"));
     expect(buttons()).toEqual([]);
     expect(document.activeElement?.textContent).toBe("レジとの接続");
   };
   vi.advanceTimersByTime(20_000);
-  press("再接続");
+  press("もう一度試す");
   expect(took()).toEqual([NOW]);
   tried();
   vi.advanceTimersByTime(29_000); // 待つ間に、前の 30 秒が来ても、もう 1 つ送らない
@@ -327,7 +327,7 @@ it("REQ-905: 「再接続」は、30 秒を待たずに 1 回だけ確かめる�
   await ok(link("unreachable"));
   expect(pane()).toBe(off);
   expect(document.activeElement?.textContent).toBe("レジとの接続");
-  press("再接続", 400); // 続け押し
+  press("もう一度試す", 400); // 続け押し
   expect(took()).toEqual([]);
   // 30 秒は、いまの返事から数え直す
   vi.advanceTimersByTime(29_000);
@@ -335,14 +335,14 @@ it("REQ-905: 「再接続」は、30 秒を待たずに 1 回だけ確かめる�
   vi.advanceTimersByTime(1_000);
   expect(took()).toEqual([NOW]);
   // 30 秒の確かめが走っている間に押したら、その返事を待つ
-  expect(buttons()).toEqual(["再接続"]);
-  press("再接続");
+  expect(buttons()).toEqual(["もう一度試す"]);
+  press("もう一度試す");
   expect(took()).toEqual([]);
   tried();
   await ok(link("unreachable"));
   expect(pane()).toBe(off);
-  expect(text($("cpane").querySelector(".nt.warn button"))).toBe("再接続");
-  press("再接続");
+  expect(text($("cpane").querySelector(".nt.warn button"))).toBe("もう一度試す");
+  press("もう一度試す");
   expect(took()).toEqual([NOW]);
   await ok(link());
   const fine = "レジとの接続接続済みです。事業者見本の事業者店舗本店アクセストークンを変更";
@@ -361,13 +361,13 @@ it("REQ-905: 「再接続」は、30 秒を待たずに 1 回だけ確かめる�
   nav("設定");
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
-  press("再接続");
+  press("もう一度試す");
   expect(took()).toEqual([NOW]);
   nav("商品");
   nav("設定");
   expect(took()).toEqual([NOW]);
   await ok(link("unreachable"));
-  press("再接続");
+  press("もう一度試す");
   expect(took()).toEqual([NOW]);
   await ok(link("needs_reconnect"));
   expect(buttons()).toEqual(["再接続する"]);
