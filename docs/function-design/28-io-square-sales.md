@@ -124,7 +124,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | `created_at` | `created_at` | 同じ | 読めない記録 |
 | `sale_id` | `order_id` | `order_id`（返品の注文を指す） | 支払いは読めない記録、返金は `None` |
 | `amount_yen` | `total_money`（レジで受け取った総額。`amount_money` はチップを含まない） | `amount_money` | 読めない記録 |
-| `method` | `source_type` と `external_details.type`（SPEC-SQR-D5） | `destination_type` と `destination_details.external_details.type`。支払いと同じ関数 | `None`（不明） |
+| `method` | `source_type` と、`external_details.type` か `wallet_details.brand`（SPEC-SQR-D5） | `destination_type` と `destination_details.external_details.type`。支払いと同じ関数 | `None`（不明） |
 | `offline`・`device_at` | `is_offline_payment`・`offline_payment_details.client_created_at`（SPEC-SQR-D5） | — | `false`・`None` |
 
 円でない額、負の額、読めない日時、店舗の番号が無いか空の注文も、読めない記録にする。芯は形の壊れた記録が 1 件でもあれば全部を断るので、芯が断る形を、ここで 1 件ずつ外しておく。
@@ -171,7 +171,7 @@ pub(crate) fn read_older<E: From<BadReply>>(call: &mut dyn FnMut(&Request) -> Re
 | 紙から打った印 | 見分けない | 印の付け方を店主に聞く（L5） |
 | オフラインの印と端末の時刻 | `is_offline_payment` と `client_created_at` | スマホの 2 件で付いた。据え置きの端末は P2 |
 | 数量の単位 | 無ければ `Count`、`length_unit` が `METRIC_METER` なら `Meter`、ほかは `Other` | スマホの布の会計では m が付いた。公式の文書には、小数でも単位が付かないことがあると書かれている。据え置きの端末は P4 |
-| 支払方法（支払いと返金で同じ） | `CASH` → 現金、`CARD` → カード。`EXTERNAL` は種類で決め、`OTHER_GIFT_CARD` → 商品券、ほかの種類はその言葉の `Other`、種類が無ければ不明。残りは Square の言葉のまま `Other` | 現金と、商品券の支払いはスマホで確かめた。電子マネーと、商品券の返金に種類が残るかは P4。公式の文書では、返金の行き先の詳細は、API で行き先を指定した返金にだけ入る。sandbox のカードの返金 27 件には、どれにも無かった |
+| 支払方法（支払いと返金で同じ） | `CASH` → 現金、`CARD` → カード。`EXTERNAL` は種類で決め、`OTHER_GIFT_CARD` → 商品券、ほかの種類はその言葉の `Other`、種類が無ければ不明。`WALLET` は `brand` の言葉（PayPay は `PAYPAY`）の `Other`、`brand` が無ければ `WALLET` の `Other`。残りは Square の言葉のまま `Other` | 現金と、商品券の支払いはスマホで確かめた。電子マネーと、商品券の返金に種類が残るかは P4。PayPay の言葉は公式の文書で決め、端末ではまだ見ていない。公式の文書では、返金の行き先の詳細は、API で行き先を指定した返金にだけ入る。sandbox のカードの返金 27 件には、どれにも無かった。その詳細に財布の名の欄は無いので、PayPay の返金は `WALLET` のままになり、支払別では `PAYPAY` の受取と別の行に出る |
 | 返金と返品のつなぎ | 返金の `order_id` | 試し用アカウントの 4 件で合った。据え置きの端末は P4 |
 
 ### SPEC-SQR-D6 1 回分を読んで保存する

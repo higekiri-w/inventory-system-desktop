@@ -54,7 +54,7 @@ fn unit(line: &Value) -> Result<RegisterUnit, Bad> {
     Ok(RegisterUnit::Other(name.unwrap_or_default()))
 }
 
-/// 支払いの `source_type` と返金の `destination_type`。`EXTERNAL` は、`details` の中の種類で決める
+/// 支払いの `source_type` と返金の `destination_type`。`EXTERNAL` と `WALLET` は、`details` の中の種類で決める
 fn method(kind: Option<String>, details: Option<&Value>) -> Result<Option<PaymentMethod>, Bad> {
     Ok(match kind.as_deref() {
         None => None,
@@ -66,6 +66,11 @@ fn method(kind: Option<String>, details: Option<&Value>) -> Result<Option<Paymen
                 "OTHER_GIFT_CARD" => PaymentMethod::Voucher,
                 _ => PaymentMethod::Other(word),
             })
+        }
+        Some("WALLET") => {
+            let wallet = field(details, "wallet_details", Some)?;
+            let brand = field(wallet, "brand", text)?;
+            brand.or(kind).map(PaymentMethod::Other)
         }
         Some(_) => kind.map(PaymentMethod::Other),
     })

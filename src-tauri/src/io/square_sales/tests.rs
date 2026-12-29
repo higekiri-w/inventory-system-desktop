@@ -381,6 +381,7 @@ fn test_square_sales_req401_translates_every_field() {
     let word = |word: &str| Some(PaymentMethod::Other(word.to_string()));
     let external =
         |details: Value| json!({ "source_type": "EXTERNAL", "external_details": details });
+    let wallet = |details: Value| json!({ "source_type": "WALLET", "wallet_details": details });
     let is = |state: MoneyState| Ok(paid(|payment| payment.state = state));
     let device_at = "2026-12-22T02:55:00.000Z";
     check(
@@ -431,6 +432,20 @@ fn test_square_sales_req401_translates_every_field() {
                 json!({ "source_type": "FELICA" }),
                 by(word("FELICA")),
             ),
+            (
+                "PayPay",
+                wallet(json!({ "status": "CAPTURED", "brand": "PAYPAY" })),
+                by(word("PAYPAY")),
+            ),
+            (
+                "ほかの財布",
+                wallet(json!({ "brand": "RAKUTEN_PAY" })),
+                by(word("RAKUTEN_PAY")),
+            ),
+            ("財布の名が無い", wallet(json!({})), by(word("WALLET"))),
+            ("財布の欄ごと無い", wallet(json!(null)), by(word("WALLET"))),
+            ("財布の名が数", wallet(json!({ "brand": 1 })), Err("brand")),
+            ("財布の名が空", wallet(json!({ "brand": "" })), Err("brand")),
             ("支払方法が無い", json!({ "source_type": null }), by(None)),
             (
                 "オフライン",
@@ -535,6 +550,11 @@ fn test_square_sales_req401_translates_every_field() {
             ),
             ("種類が無い", external(json!(null)), by(None)),
             (
+                "財布。返金の詳細に、財布の名の欄は無い",
+                json!({ "destination_type": "WALLET" }),
+                by(word("WALLET")),
+            ),
+            (
                 "支払方法が無い",
                 json!({ "destination_type": null }),
                 by(None),
@@ -594,6 +614,10 @@ fn test_square_sales_req401_translates_every_field() {
         )],
     );
     let every_payment = offline(gift_card(payment("P", "O", 100, noon())), device_at);
+    let wallet_payment = with(
+        payment("P", "O", 100, noon()),
+        wallet(json!({ "brand": "PAYPAY" })),
+    );
     let every_refund = with(
         refund("F", "R", 20, noon()),
         external(json!({ "external_details": { "type": "OTHER_GIFT_CARD" } })),
@@ -621,6 +645,11 @@ fn test_square_sales_req401_translates_every_field() {
             "updated_at status created_at order_id total_money source_type external_details
             external_details/type is_offline_payment offline_payment_details
             offline_payment_details/client_created_at",
+        ),
+        (
+            Kind::Payment,
+            wallet_payment,
+            "wallet_details wallet_details/brand",
         ),
         (
             Kind::Refund,
