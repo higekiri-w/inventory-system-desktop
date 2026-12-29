@@ -7,7 +7,7 @@
 | 規則 | 正本 | 強制 |
 |---|---|---|
 | 設計に残す情報と実装の参照 | [書き方ガイド](../DOC_STYLE_GUIDE.md#設計に残す情報) と同 §2 | 内容の判断は文のみ。テンプレートと関数名は同 §6 の検査で一部確認 |
-| 画面の文・色・ボタン・同じ働きの置き場と、新しい画面より先の整理 | [D-253](../decision-log.md)、書く時は [DEV_WORKFLOW](../DEV_WORKFLOW.md#implementation-rules) の Implementation Rules | 文のみ（審査は [review-checklist](../quality/review-checklist.md) のカテゴリ 9）。増えたら落とす検査は、整理の 1 本目が入れる |
+| 画面の文・色・ボタン・同じ働きの置き場と、新しい画面より先の整理 | [D-253](../decision-log.md)、書く時は [DEV_WORKFLOW](../DEV_WORKFLOW.md#implementation-rules) の Implementation Rules | `npm run lint`、`scripts/check-workflow-git.sh` の `DEBT`、helper の保護の path（[D-254](../decision-log.md)）。色と状態の分は文のみ（審査は [review-checklist](../quality/review-checklist.md) のカテゴリ 9） |
 | 日本語の文の書き方（手順書・owner への問い） | [書き方ガイド §7](../DOC_STYLE_GUIDE.md#7-日本語の文)、問いの組み立ては [AGENTS.md](../../AGENTS.md) の owner への問い | 文のみ |
 | Risk の意味（R1 の保護の外のハーネスの文書、R2 の検査の code、R3 の保護の範囲に触れる変更、迷えば R3） | [DEV_WORKFLOW](../DEV_WORKFLOW.md) の Risk Tiers | 文のみ（道の停止は次の行） |
 | packet なしの道（R0〜R2）の停止（保護の範囲・migration・依存・`unknown=true` は R3、R0/R1 の検査の code と `.md` でない workflow の path は R2） | [DEV_WORKFLOW](../DEV_WORKFLOW.md) の「Risk ごとの最小の流れ」 | helper の検査（`requirements`） |
