@@ -1810,7 +1810,7 @@ function Foot() {
     </footer>
   );
 }
-/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「在庫なし」（96px）と「✓ 取り消す」（103px）が入り、残りが品名 */
+/** 大きさと色に分けるまでの幅。在庫は「1998.75m」（127px）と、折った「100.25〜」（113px）、状態は「仕入れの途中」（132px）が入り、残りが品名。状態の言葉の全部は widths.mjs が見る */
 const room = (width: number) => (on("list") ? undefined : { width });
 export const Goods = () => (
   <main id="goods" className="split" hidden>
@@ -1850,7 +1850,7 @@ export const Goods = () => (
             <col className="g7 wide" />
             <col className="g3" style={room(140)} />
             <col className="g4" />
-            <col style={room(108)} />
+            <col style={room(132)} />
           </colgroup>
           <thead>
             <tr>
