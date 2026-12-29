@@ -1502,6 +1502,7 @@ function write(
         ask: () => askNow(i),
         done: (now) => {
           saveItem(i, now);
+          stay.add(i); // 読み直した値が絞り込みに合わなくても、続けて直せる（UI-WRITE-D8）
           S.said = "";
           shownAgain(why, mine);
         },

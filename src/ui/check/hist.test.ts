@@ -1624,6 +1624,48 @@ it.each<[string, How | ""]>([
     expect([recent()[0], marks()]).toEqual([`今日 数を直した${n}玉${UN}`, [true, false]]);
   },
 );
+/** 「在庫：0」で絞り込んだ一覧の、商品の名 */
+const zero = async () => {
+  await set("nstock", "zero");
+  return () => [...$("list").querySelectorAll("tr")].map((r) => text(r.querySelector(".pick")));
+};
+it.each([2, 0])(
+  "SPEC-STK-CNT-D5 / UI-WRITE-D8: 「在庫：0」で絞り込んだまま日が替わり、書けていた数を読み直しても、商品は一覧に残り、%i へ直せる",
+  async (n) => {
+    for (const k of ["K-1", "K-3"]) goodOf(k).stock_quantity = 0;
+    await open();
+    const shown = await zero();
+    await goodsRow(0);
+    await press("gpane", "在庫数を直す");
+    await type(job(), "5");
+    next = [["save_stock_count", "wrote"]];
+    await click($("ggo"));
+    await click($("lostdo"), DAY);
+    expect([alert(), goodOf("K-1").stock_quantity, shown()]).toEqual([LATE, 5, ["糸1", "糸3"]]);
+    await type(job(), String(n));
+    expect([alert(), ggo()]).toEqual(["", true]);
+    await click($("ggo"));
+    expect([goodOf("K-1").stock_quantity, shown()]).toEqual([n, ["糸1", "糸3"]]);
+    // 探し直すと、合わなくなった商品は消える
+    await set("nstock", "zero");
+    expect(shown()).toEqual(n ? ["糸3"] : ["糸1", "糸3"]);
+  },
+);
+it("UI-HIST-D7 / UI-WRITE-D8: もう取り消してあって断られ、読み直した在庫が絞り込みに合わなくなっても、商品は一覧に残り、続けて直せる", async () => {
+  goodOf("K-1").stock_quantity = 1;
+  goodOf("K-3").stock_quantity = 0;
+  await open();
+  await lose(1);
+  const shown = await zero();
+  await goodsRow(0);
+  const id = refOf(world.rows[0]) ?? 0;
+  world.lost[id].gone = true;
+  world.rows = [];
+  goodOf("K-1").stock_quantity = 1;
+  await undo(0);
+  expect([alert(), text($("gpane").querySelector(".big"))]).toEqual(["断る訳", "1玉"]);
+  expect([shown(), buttons("gpane").includes("在庫数を直す")]).toEqual([["糸1", "糸3"], true]);
+});
 it("REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 開いたまま日が替わり、替わった後に打った数は、出入りを読み直してから、今日の数として決められる", async () => {
   world.rows = [mv("disposed", "K-1", 2, -1, 9, { ref: 1 })];
   await open();
