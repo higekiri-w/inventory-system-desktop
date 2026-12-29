@@ -44,8 +44,8 @@ export const touched = new WeakSet<HTMLInputElement>();
 /** 数の欄に入ってから、まだ打っても押してもいない */
 let entered = false;
 /** 数の欄に渡す。入ったら、中の数を全部選ぶ。選ばないと、8 の後ろに 12 を打って 812 になる（UI-WRITE-D7）。
- *  code から入った時は、打ちかけなら選ばない。押した時は click で選ぶ。mouseup までに選ぶと、browser が外すため。
- *  選ぶのは 1 度目だけなので、もう 1 度押せば、字の間に入れる */
+ *  code から入った時は、打ちかけなら選ばない。1 度目に押した時は、browser の動きを止めて、自分で焦点を置いて選ぶ。
+ *  止めないと、もう選んである字の上を押した時に、browser が click の後で外すため。もう 1 度押せば、字の間に入れる */
 export const pickAll = {
   onFocus: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
     entered = true;
@@ -55,8 +55,17 @@ export const pickAll = {
     entered = false;
     touched.add(box);
   },
-  onClick: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
-    if (entered) box.select();
+  onMouseDown: (e: {
+    currentTarget: HTMLInputElement;
+    button: number;
+    preventDefault: () => void;
+  }) => {
+    const box = e.currentTarget;
+    if (e.button) return; // 右の押し
+    box.focus(); // 外から入ったなら、onFocus が entered を立てる
+    if (!entered) return;
+    e.preventDefault();
+    box.select();
     entered = false;
   },
 };

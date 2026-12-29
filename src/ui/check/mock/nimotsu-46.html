@@ -1178,7 +1178,7 @@ const touched = new WeakSet();  // 打った欄。作り直した欄は入って
 let entered = false;  // 欄に入ってから、まだ打っても押してもいない
 const isNum = b => b.matches("[data-job], [data-cut], [data-lown]");
 $("gpane").addEventListener("focusin", e => { const b = e.target; if (!isNum(b)) return; entered = true; if (!touched.has(b)) b.select(); });
-$("gpane").addEventListener("click", e => { const b = e.target; if (!isNum(b)) return; if (entered) b.select(); entered = false; });
+$("gpane").addEventListener("mousedown", e => { const b = e.target; if (!isNum(b) || e.button) return; b.focus(); if (!entered) return; e.preventDefault(); b.select(); entered = false; });
 $("gpane").addEventListener("click", e => {
   if (soon(e, turnedAt)) return;
   const { un, act } = e.target.dataset;
