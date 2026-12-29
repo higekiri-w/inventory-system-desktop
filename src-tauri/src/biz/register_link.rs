@@ -42,7 +42,7 @@ pub(crate) enum LinkError {
     NeedsReconnect,
     /// 前につないだ店舗が、貼られた鍵で見えない
     AnotherShop,
-    /// 営業中の店舗が無い、選んだ店舗が無い、確かめている間に記録が替わった
+    /// 名の在る営業中の店舗が無い、選んだ店舗が無い、確かめている間に記録が替わった
     NoShop,
     Unreachable,
     KeyNotSaved(std::io::Error),
@@ -145,6 +145,9 @@ fn verify(
         if shops.is_empty() {
             return Err(LinkError::AnotherShop);
         }
+    } else {
+        // 名が無いと自分の店か確かめられず、つなぐと後から替えられない
+        shops.retain(|shop| !(shop.seller.trim().is_empty() && shop.name.trim().is_empty()));
     }
     if shops.is_empty() {
         return Err(LinkError::NoShop);
@@ -559,6 +562,55 @@ mod tests {
         let refused = check_key(&pc.db, &pc.start(&square), KEY).unwrap_err();
         assert!(matches!(refused, LinkError::NoShop));
         assert_eq!((pc.record(), pc.key()), (None, None));
+    }
+
+    #[test]
+    #[serial(clipboard)]
+    fn test_req905_link_first_time_needs_a_shop_name() {
+        // REQ-905 / 45 §45.3: 初めてなら、事業者と店舗の名がどちらも空の店舗を出さず、つながない
+        let seen = |shops: &[(&str, &str, &str)]| {
+            let locations: Vec<_> = shops
+                .iter()
+                .map(|(id, seller, name)| {
+                    serde_json::json!({"id": id, "business_name": seller, "name": name, "status": "ACTIVE"})
+                })
+                .collect();
+            serde_json::json!({ "locations": locations }).to_string()
+        };
+        let pc = Pc::new();
+        for body in [
+            r#"{"locations":[{"id":"L1","status":"ACTIVE"}]}"#.to_string(),
+            seen(&[("L1", " ", "\u{3000}")]),
+        ] {
+            let square = FakeSquare::start(vec![status(200, &body), status(200, &body)]);
+            let state = pc.start(&square);
+            let checked = check_key(&pc.db, &state, KEY);
+            assert!(matches!(checked, Err(LinkError::NoShop)), "{checked:?}");
+            let joined = connect(&pc.db, &state, KEY, "L1");
+            assert!(matches!(joined, Err(LinkError::NoShop)), "{joined:?}");
+            assert_eq!((pc.record(), pc.key()), (None, None));
+        }
+
+        // 片方の名が在れば選べる
+        let body = seen(&[("L1", "", ""), ("L2", "事業者", ""), ("L3", "", "店")]);
+        let square = FakeSquare::start(vec![status(200, &body), status(200, &body)]);
+        let state = pc.start(&square);
+        let found = check_key(&pc.db, &state, KEY).unwrap();
+        let ids: Vec<_> = found.shops.iter().map(|shop| shop.id.as_str()).collect();
+        assert_eq!(ids, ["L2", "L3"]);
+        connect(&pc.db, &state, KEY, "L3").unwrap();
+        assert_eq!(pc.key().as_deref(), Some(KEY));
+
+        // つなぎ直しは、記録の店舗だけを見るので、名が空でも通る
+        let pc = connected();
+        let body = seen(&[("L1", "", "")]);
+        let square = FakeSquare::start(vec![status(200, &body), status(200, &body)]);
+        let state = pc.start(&square);
+        let found = check_key(&pc.db, &state, NEXT_KEY).unwrap();
+        assert!(found.connected_before);
+        assert_eq!(found.shops[0].id, "L1");
+        connect(&pc.db, &state, NEXT_KEY, "L1").unwrap();
+        assert_eq!(pc.key().as_deref(), Some(NEXT_KEY));
     }
 
     #[test]
