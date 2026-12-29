@@ -677,6 +677,33 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("wq"), "かぎ針");
   enter($("wq"));
   assert.deepEqual([$("wq").selectionStart, $("wq").selectionEnd], [0, 3]);
+  // 同じ JAN で品番だけが違う物も在ると、下の帯は品番で言い、履歴の右の面は品番も出す
+  const twin = { rjan: "2900000000777", rcode: "KH-90" };
+  nav("商品を登録");
+  press("gpane", "1つずつ登録");
+  typed({ rname: "かぎ針", rsize: "9号", rcost: 200, rprice: 300, rqty: 1 });
+  typed({ ...twin, rcode: "KH-91" });
+  pick("rdept", "雑貨");
+  maker("竹針工房");
+  press("rpane", "竹針工房");
+  press("rpane", "別の商品");
+  click($("rgo"));
+  nav("商品");
+  put($("q"), "かぎ針 9号");
+  click($("list").querySelector("td"));
+  press("gpane", "登録の内容を直す");
+  click($("rnojan"));
+  typed(twin);
+  press("rpane", "別の商品");
+  click($("rgo"));
+  press("gpane", "廃棄・破損");
+  put($("gpane").querySelector("[data-job]"), 1);
+  click($("ggo"));
+  assert.match($("gwill").textContent, /^かぎ針 9号（品番 KH-90）は、/);
+  press("gpane", "在庫の履歴を見る");
+  assert.match($("wpane").textContent, /JAN2900000000777品番KH-90この商品を見る/);
+  press("wpane", "この記録を取り消す");
+  assert.match($("wpane").textContent, /かぎ針 9号JAN2900000000777品番KH-90店の在庫/);
   // 番号のある商品を「JANがない」に、番号の無い商品をその逆に直して、CSV と比べる
   nav("商品");
   row("list", "赤");

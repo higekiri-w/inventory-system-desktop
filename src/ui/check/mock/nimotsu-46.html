@@ -983,7 +983,8 @@ function summary() {
 
 // ここから「商品」の画面。探す・絞る・並べるは、上の1か所にまとめる。
 const all = () => [...items, ...more].filter(i => !i.draft), untagged = () => all().filter(i => i.tagWait), clashes = () => all().filter(i => i.clash);
-const nameOf = i => i.no && all().some(x => x !== i && x.name === i.name) ? `${i.name}（${inst(i.no) ? "店内コード" : "JAN"} ${i.no}）` : i.name;  // 商品から離れた所の文で名指しする名
+const idsOf = i => [[inst(i.no) ? "店内コード" : "JAN", i.no], ["品番", i.code]].filter(v => v[1]);  // 商品を見分ける番号
+const nameOf = i => { const t = all().filter(x => x !== i && x.name === i.name), k = t.flatMap(idsOf).map(String), id = t.length && idsOf(i).find(v => !k.includes(String(v))); return id ? `${i.name}（${id.join(" ")}）` : i.name; };  // 商品から離れた所の文で名指しする名
 const plain = v => v.normalize("NFKC").toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
 let split = null;  // ばらしている途中 = { n: ばらす数, to: [{ i: 増える商品, n: 増える数 }] }
 let adding = false, pick = items[0], job = null, said = "", back = null;  // job は、いま打っている変更
@@ -2290,12 +2291,13 @@ function wpaint() {
   if (wface) return;
   const e = wpick, own = e?.m && ["廃棄・破損", "ばらした", "数を直した"].includes(e.kind), inside = $("wpane").contains(document.activeElement);
   $("wpane").innerHTML = !e ? `<h2 tabindex="-1">記録がありません</h2>` : !v.includes(e) ? `<h2 tabindex="-1">${e.i.name}</h2>${wno(e.i)}<p>この記録は、今の一覧にありません。</p>` : `<h2 tabindex="-1">${e.i.name}</h2><p class="quiet">${e.day}${e.at ? ` ${e.at}` : ""}　${e.kind}</p><p class="label">その後の在庫</p><p class="big">${e.after}<small>${e.i.unit}</small></p>`
-    + slim2([["今の在庫", `${have(e.i)}${e.i.unit}`], ...(wcounted(e) ? [] : [["増減", `${sign(e.n)}${e.i.unit}`]]), ...(e.i.no ? [[inst(e.i.no) ? "店内コード" : "JAN", `<span class="jan">${e.i.no}</span>`]] : []), ...(e.b ? [["会計の番号", e.b.no], ["支払い", e.b.pay]] : []), ...(e.d ? [["仕入れ先", e.d.house]] : []), ...(e.m?.ms ?? []).filter(([i]) => i !== e.i).map(([i, m]) => [i.name, `${sign(m.n)}${i.unit}`])])
+    + slim2([["今の在庫", `${have(e.i)}${e.i.unit}`], ...(wcounted(e) ? [] : [["増減", `${sign(e.n)}${e.i.unit}`]]), ...wids(e.i), ...(e.b ? [["会計の番号", e.b.no], ["支払い", e.b.pay]] : []), ...(e.d ? [["仕入れ先", e.d.house]] : []), ...(e.m?.ms ?? []).filter(([i]) => i !== e.i).map(([i, m]) => [i.name, `${sign(m.n)}${i.unit}`])])
     + (wfix[e.kind] ? `<p>${wfix[e.kind]}在庫数が違うときは、商品の「在庫数を直す」で入力してください。</p>` : "")
     + `<div class="ask">${e.b ? btn("wbill", "この会計を見る", "sub2") : ""}${e.d ? btn("wbox", "この仕入れを見る", "sub2") : ""}${btn("witem", "この商品を見る", "sub2")}${own ? btn("wcancel", "この記録を取り消す", "undo drop") : ""}</div>`;
   if (inside) $("wpane").querySelector("h2").focus();
 }
-const wno = i => i.no ? slim2([[inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`]]) : "";  // 記録の表を出さない面の番号
+const wids = i => idsOf(i).map(([k, v]) => [k, k === "品番" ? esc(v) : `<span class="jan">${v}</span>`]);
+const wno = i => idsOf(i).length ? slim2(wids(i)) : "";  // 記録の表を出さない面の番号
 // 取り消した後と、入れ直した後の面。a は前の在庫、day は廃棄の日。day が在れば、入れ直せる
 function wafter(i, title, a, stay, day, n) {
   const b = have(i); wface = { i, day }; wpick = null; back = null; paint(); wpaint();

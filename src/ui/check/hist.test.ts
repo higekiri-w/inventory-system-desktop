@@ -8,9 +8,10 @@ import { todayText } from "../data/hist";
 import { poke } from "./mouse";
 
 const good = (key: string, name: string, o: object = {}) => ({
-  ...{ product_code: key, name, jan_code: null as string | null, instore_code: null },
+  ...{ product_code: key, name, jan_code: null as string | null },
   ...{ department_name: "糸", supplier_name: "甲社", selling_price: 500, cost_price_centi: 31050 },
-  ...{ maker_code: null, stock_quantity: 9, stock_unit: "ball", is_discontinued: false },
+  ...{ instore_code: null as string | null, maker_code: null as string | null },
+  ...{ stock_quantity: 9, stock_unit: "ball", is_discontinued: false },
   ...{ stock_range_low: null as number | null, stock_range_high: null as number | null },
   ...o,
 });
@@ -379,12 +380,12 @@ it("REQ-303 / UI-HIST-D1・D4: 6 つの種類の行を、書いてある値の�
     expect(trs().map((r) => r.classList.contains("cur"))).toEqual(trs().map((_, n) => n === k));
     seen.push(pane());
   }
-  const JAN = "JAN4900000000017";
+  const [JAN, CODE] = ["JAN4900000000017品番見本", "品番見本"];
   const fix = "在庫数が違うときは、商品の「在庫数を直す」で入力してください。";
   expect(seen).toEqual([
-    `ゴム212月28日 9時55分 数を直したその後の在庫12.5m今の在庫12.5mこの商品を見る${CANCEL}`,
+    `ゴム212月28日 9時55分 数を直したその後の在庫12.5m今の在庫12.5m${CODE}この商品を見る${CANCEL}`,
     `糸112月28日 13時05分 廃棄・破損その後の在庫12玉今の在庫9玉増減−1玉${JAN}この商品を見る${CANCEL}`,
-    "ゴム212月20日 仕入れた12月22日に入力しましたその後の在庫18m今の在庫12.5m増減＋5.5mこの仕入れを見るこの商品を見る",
+    `ゴム212月20日 仕入れた12月22日に入力しましたその後の在庫18m今の在庫12.5m増減＋5.5m${CODE}この仕入れを見るこの商品を見る`,
     `糸112月5日 13時05分 ばらしたその後の在庫4玉今の在庫9玉増減−1玉${JAN}この商品を見る`,
     `糸112月1日 9時55分 棚卸しで数えたその後の在庫5玉今の在庫9玉${JAN}確定した棚卸しの数のため、取り消せません。${fix}この商品を見る`,
     `糸12025年12月21日 13時05分 登録したときの数その後の在庫3玉今の在庫9玉増減＋3玉${JAN}登録したときの数は、取り消せません。${fix}この商品を見る`,
@@ -1509,6 +1510,62 @@ it("REQ-208 / UI-HIST-D7・UI-WRITE-D8: 結果の文は、別の商品へ移っ�
     expect([text($("gpane").querySelector(".big")), said()]).toEqual(["4玉", A + says]);
   }
 });
+const J = "4900000000017";
+it.each<[string, Partial<Good>[], string, string]>([
+  ["品番だけが違う", [{}, {}], `JAN${J}品番R-01`, "品番 R-01"],
+  [
+    "店内コードも違う",
+    [{ instore_code: "2402000000017" }, { instore_code: "2402000000024" }],
+    `JAN${J}店内コード2402000000017品番R-01`,
+    "店内コード 2402000000017",
+  ],
+  ["番号が無い", [{ jan_code: null }, { jan_code: null }], "品番R-01", "品番 R-01"],
+  ["どの番号も同じ", [{}, { maker_code: "R-01" }], `JAN${J}品番R-01`, ""],
+])(
+  "REQ-208 / UI-HIST-D4〜D7・UI-WRITE-D8: 同じ名・同じ JAN の別の商品へ移っても、どちらの物かが見えている。%s",
+  async (_, [a, b], ids, id) => {
+    const same = { name: "糸", jan_code: J };
+    Object.assign(goodOf("K-1"), { ...same, stock_quantity: 8, maker_code: "R-01", ...a });
+    Object.assign(goodOf("K-3"), { ...same, maker_code: "B-02", ...b });
+    const other = goodOf("K-3").maker_code ?? "";
+    await open();
+    // 下の帯
+    const A = id ? `糸（${id}）` : "糸";
+    await lose(1);
+    expect(said()).toBe(`${A}は、7玉になりました。`);
+    await undo(0);
+    await goodsRow(2);
+    expect([text($("gpane").querySelector(".big")), said()]).toEqual([
+      "4玉",
+      `${A}の記録を取り消しました。今の在庫は8玉です。`,
+    ]);
+    // 履歴の右の面。ふつうの記録・取り消した後・入れ直した後・一覧に無い記録
+    world.lost[1] = { key: "K-1", date: TODAY, cost: 31050, n: 1 };
+    world.rows = [
+      mv("disposed", "K-3", 2, -1, 4, { ref: 2 }),
+      mv("disposed", "K-1", 1, -1, 8, { ref: 1 }),
+    ];
+    await nav("在庫の履歴");
+    await pick(1);
+    expect(pane()).toBe(
+      `糸12月28日 13時05分 廃棄・破損その後の在庫8玉今の在庫8玉増減−1玉${ids}この商品を見る${CANCEL}`,
+    );
+    await press("wpane", CANCEL);
+    const undone = `廃棄・破損の1玉を取り消しました糸${ids}店の在庫前8→後9玉${BOX}`;
+    await find(other);
+    expect([list().length, pane()]).toEqual([1, undone]);
+    await type(redoBox(), "2");
+    took();
+    await press("wpane", AGAIN);
+    expect(keyless(took()).all[0]).toEqual(redo("K-1", 2));
+    expect(pane()).toBe(`廃棄・破損の2玉を入れ直しました糸${ids}店の在庫前9→後7玉`);
+    await find("");
+    await pick(0);
+    world.rows.shift();
+    await set("wspan", "30");
+    expect(pane()).toBe(`糸${ids}この記録は、今の一覧にありません。`);
+  },
+);
 it("REQ-208 / UI-HIST-D7: 後で数えた商品の廃棄を取り消したら、動いていない在庫を「戻りました」と言わない", async () => {
   await open();
   await lose(3);

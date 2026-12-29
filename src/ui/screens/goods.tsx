@@ -27,6 +27,7 @@ import {
   deptName,
   finds,
   items,
+  idsOf,
   key,
   mates,
   moveStock,
@@ -77,7 +78,6 @@ import {
   byText,
   digits,
   focusIn,
-  noKind,
   noOf,
   have,
   inst,
@@ -1240,13 +1240,12 @@ function regPrice(i: Item) {
   if (i.reg === i.price) return `${i.reg}円`;
   return unsent(i) ? <span className="ng">{i.reg}円のまま</span> : `${i.reg}円のまま`;
 }
-/** JAN か店内コード。履歴の右の面も使う */
-export const numbers = (i: Item) => {
-  const no = (t: string) => <span className="jan">{t}</span>;
-  const v: [string, ReactNode][] = [[noKind(i.no), no(i.no)]];
-  if (i.inst) v.push(["店内コード", no(i.inst)]);
-  return v;
-};
+/** JAN か店内コードと、品番。履歴の右の面も使う */
+export const numbers = (i: Item) =>
+  idsOf(i).map(([k, v]): [string, ReactNode] => [
+    k,
+    k === "品番" ? v : <span className="jan">{v}</span>,
+  ]);
 function Facts({ i }: { i: Item }) {
   const r = listed() && didOf(i, "price");
   const price = r ? (
@@ -1265,7 +1264,6 @@ function Facts({ i }: { i: Item }) {
   if (coming(i)) v.push(["次の入荷", "仕入れの途中"]);
   if (i.supplier) v.push(["問屋", dealer(i.supplier)]);
   v.push(...numbers(i));
-  if (i.code) v.push(["品番", i.code]);
   if (i.note) v.push(["備考", i.note]);
   return <Slim rows={v} />;
 }

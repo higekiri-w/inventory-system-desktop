@@ -313,7 +313,7 @@ function One({ e }: { e: Happened }) {
         rows={[
           ["今の在庫", unit(stock(i))],
           ...(n === null ? [] : [["増減", unit(sign(n))] as [string, string]]),
-          ...(i.no ? numbers(i) : []),
+          ...numbers(i),
           ...(e.b
             ? ([
                 ["会計の番号", e.b.no],
@@ -351,7 +351,10 @@ function One({ e }: { e: Happened }) {
   );
 }
 /** 記録の表を出さない面の番号。一覧に、同じ名の別の商品だけが見えていることがある */
-const No = ({ i }: { i: Item }) => i.no && <Slim rows={numbers(i)} />;
+const No = ({ i }: { i: Item }) => {
+  const v = numbers(i);
+  return v.length > 0 && <Slim rows={v} />;
+};
 /** 取り消した後と、入れ直した後 */
 function After({ f }: { f: Face }) {
   const { i, a, b, lost } = f;
@@ -595,7 +598,7 @@ export const Hist = () => (
             load();
           }}
           onKeyDown={(ev) => {
-            if (ev.key === "Enter" && !ev.nativeEvent.isComposing) $("wq").select(); // 次に読む番号で置き換わる
+            if (ev.key === "Enter" && !ev.nativeEvent.isComposing) ev.currentTarget.select(); // 次に読む番号で置き換わる
           }}
         />
         <select id="wkind" aria-label="何があったか" onChange={load}>

@@ -87,11 +87,20 @@ export function product(name: string): Item {
   if (!i) throw new Error(`商品が無い: ${name}`);
   return i;
 }
-/** 商品から離れた所の文で名指しする名。同じ名の商品が在る時だけ、番号も付ける（UI-WRITE-D8） */
-export const nameOf = (i: Item) =>
-  i.no && all().some((x) => x !== i && x.name === i.name)
-    ? `${i.name}（${noKind(i.no)} ${i.no}）`
-    : i.name;
+/** 商品を見分ける番号。JAN か店内コード、JAN と両方在る時の店内コード、品番の順 */
+export const idsOf = (i: Item) =>
+  [
+    [noKind(i.no), i.no],
+    ["店内コード", i.inst],
+    ["品番", i.code],
+  ].filter((v): v is [string, string] => !!v[1]);
+/** 商品から離れた所の文で名指しする名。同じ名の商品が在る時だけ、その商品と重ならない初めの番号も付ける（UI-WRITE-D8） */
+export const nameOf = (i: Item) => {
+  const twins = all().filter((x) => x !== i && x.name === i.name);
+  const taken = twins.flatMap(idsOf).map(String);
+  const id = twins.length ? idsOf(i).find((v) => !taken.includes(String(v))) : undefined;
+  return id ? `${i.name}（${id.join(" ")}）` : i.name;
+};
 const hasNo = (i: Item, no: string) => !!no && (i.no === no || i.inst === no);
 /** 打った字 v に合うか。全部の語が、名・品番・備考か番号に入っているか、番号の全部が同じ */
 export const finds = (v: string) => {
