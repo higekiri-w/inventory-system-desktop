@@ -24,13 +24,29 @@ export function digits(v: string) {
 /** 全角の数字と「．」「－」だけを半角にする。丸付きの数字などは替えない。別の数になるため */
 export const half = (v: string) =>
   v.replace(/[０-９．－]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-/** 数の欄の字を読む（SPEC-UNIT-D3、UI-WRITE-D7）。n は画面の数、whole は裏側へ送る整数（m は cm）、why は受けない訳。空なら n だけが無い。max を渡せば、それを越える数と、読んだ番号とみなす 8 桁から上（頭が 0 でも）を断る */
+/** 探す欄に打った番号（UI-READ-D7 の 1）。数字で始まり数字で終わり、間も数字・空白・ハイフンだけの時に、数字だけを返す。違えば ""。
+ *  plain を通すと「④9012347」が、終わりのハイフンを捨てると「49012347-」が、別の商品の番号 49012347 になる */
+export const noOf = (v: string) => {
+  const t = half(v).trim();
+  return /^\d([\d\s-]*\d)?$/.test(t) ? t.replace(/[\s-]/g, "") : "";
+};
+/** 探す字の全部の語が、名など（text）か番号（nos）に入っているかを見る。番号と比べる語は、丸付きの数字を読み替えない */
+export const seek = (v: string) => {
+  const words = v.split(/\s+/).map((x) => ({ word: plain(x), part: half(x) }));
+  return (text: string, nos: string) =>
+    words.every(({ word, part }) => plain(text).includes(word) || nos.includes(part));
+};
+/** 数の欄の字を読む（SPEC-UNIT-D3、UI-WRITE-D7）。n は画面の数、whole は裏側へ送る整数（m は cm、単位「原価」は 1/100円）、why は受けない訳。空なら n だけが無い。max を渡せば、それを越える数と、読んだ番号とみなす 8 桁から上（頭が 0 でも）を断る */
 export function amount(v: string, unit?: string, max?: number) {
   const t = half(v.trim());
-  const m = unit === "m";
+  const m = unit === "m" || unit === "原価";
   const [, a, b = ""] = (m ? /^(\d+)(?:\.(\d{1,2}))?$/ : /^(\d+)$/).exec(t) ?? [];
   if (!a)
-    return { n: null, whole: 0, why: t && (m ? "0.01mまでの数で打つ" : "0から9の数字だけで打つ") };
+    return {
+      n: null,
+      whole: 0,
+      why: t && (m ? `0.01${unit === "m" ? "m" : "円"}までの数で打つ` : "0から9の数字だけで打つ"),
+    };
   const whole = m ? +a * 100 + +b.padEnd(2, "0") : +a;
   const n = m ? whole / 100 : whole;
   const big = max !== undefined && (a.length >= 8 || n > max);
@@ -43,13 +59,21 @@ export const typedIn = ({ value, dataset: { u, max } }: HTMLInputElement) =>
 export const touched = new WeakSet<HTMLInputElement>();
 /** 数の欄に入ってから、まだ打っても押してもいない */
 let entered = false;
-/** 数の欄に渡す。入ったら、中の数を全部選ぶ。選ばないと、8 の後ろに 12 を打って 812 になる（UI-WRITE-D7）。
- *  code から入った時は、打ちかけなら選ばない。1 度目に押した時は、browser の動きを止めて、自分で焦点を置いて選ぶ。
+/** 居るまま、ほかの窓へ移った欄。戻った時は、選び直さない */
+let going: HTMLInputElement | null = null;
+/** 数の欄に渡す。題・Tab・押す・code のどれで入っても、中の数を全部選ぶ。選ばないと、8 の後ろに 12 を打って 812 になる（UI-WRITE-D7）。
+ *  打っている途中にほかの窓から戻った時だけ、選び直さない。
+ *  1 度目に押した時は、browser の動きを止めて、自分で焦点を置いて選ぶ。
  *  止めないと、もう選んである字の上を押した時に、browser が click の後で外すため。もう 1 度押せば、字の間に入れる */
 export const pickAll = {
   onFocus: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
     entered = true;
-    if (!touched.has(box)) box.select();
+    if (going !== box) box.select();
+    going = null;
+  },
+  // 窓が替わる時だけ、activeElement が欄のまま残る
+  onBlur: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
+    if (document.activeElement === box) going = box;
   },
   onInput: ({ currentTarget: box }: { currentTarget: HTMLInputElement }) => {
     entered = false;
@@ -68,6 +92,12 @@ export const pickAll = {
     box.select();
     entered = false;
   },
+};
+/** 数の欄へ code で移り、中の字を全部選ぶ。もう焦点が在っても選ぶ */
+export const into = (box?: HTMLInputElement | null) => {
+  box?.focus();
+  box?.select();
+  return !!box;
 };
 /** 店の在庫 */
 export function have(i: Item) {
@@ -144,6 +174,11 @@ export const inst = (no?: string) => !!no && no.startsWith("24");
 export const today = () => {
   const t = new Date();
   return ymd(t.getFullYear(), t.getMonth() + 1, t.getDate());
+};
+/** 「2026-12-27」を「12月27日」に。now と同じ年でなければ、年も付ける */
+export const dayName = (date: string, now: string) => {
+  const [y, m, d] = date.split("-");
+  return `${y === now.slice(0, 4) ? "" : `${y}年`}${+m}月${+d}日`;
 };
 export const ymd = (y: number, m: number, d: number) =>
   `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;

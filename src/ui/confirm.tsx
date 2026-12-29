@@ -1,6 +1,7 @@
 // 確認の窓（#cdlg）。まとめて動かすボタンを押すと先に出て、窓のボタンを押したときだけ元の処理へ通す。
 // 保存する一覧と、止める条件は data/ が決める。ここは受けて見せるだけ。中身は画面ごとの …Win() が作り、null なら窓を出さない
 import { Fragment, type MouseEvent, type ReactNode } from "react";
+import { send, type Job } from "./data/send";
 import type { Answer, Change, Stop } from "./data/types";
 import { view } from "./parts";
 import { $, dlgopen } from "./shared";
@@ -32,9 +33,9 @@ export interface Row {
   /** 止めずに知らせること */
   why?: string[];
 }
-export interface Win {
+export interface Win<L extends Change[] = Change[]> {
   /** 保存する物の全部 */
-  list: Change[];
+  list: L;
   title: string;
   from?: string;
   go: string;
@@ -101,6 +102,7 @@ const winView = view();
 let win: Win | null = null;
 let make: () => Win | null = () => null;
 let from: HTMLElement | null = null; // 窓を出したボタン
+let decide: (() => void) | null = null; // 決めた一覧を送る。まだつないでいないボタンでは null
 let opened = 0;
 let sure = ""; // 決めた一覧。元の処理へ通す間だけ持つ
 
@@ -115,11 +117,29 @@ const leftOf = (w: Win) => {
   return { stops, need: stops + asks };
 };
 
-/** 窓を出す。出さずに通すときは false */
-export function confirm(b: HTMLElement, of: () => Win | null): boolean {
-  const w = sure ? null : of();
+/** 窓を出す。出さずに通すときは false。job は、決めた窓から要求を作る（UI-WRITE-D10） */
+export function confirm<L extends Change[], T>(
+  b: HTMLElement,
+  of: () => Win<L> | null,
+  job?: (w: Win<L>) => Job<T>,
+): boolean {
+  let w = sure ? null : of();
   if (!w) return false;
-  [win, make, from] = [w, of, b];
+  [win, from] = [w, b];
+  make = () => (w = of()); // 答えるたびに作り直した窓を、そのまま job へ渡す
+  decide = job
+    ? () => {
+        if (!w) return;
+        const { done, ...j } = job(w);
+        send({
+          ...j,
+          done: (v: T, last) => {
+            forget();
+            done(v, last);
+          },
+        });
+      }
+    : null;
   winView.redraw();
   dlgopen("cdlg", true);
   $("clst").scrollTop = 0;
@@ -379,7 +399,8 @@ export function Confirm() {
           disabled={need > 0}
           onClick={() => {
             dlgopen("cdlg", false);
-            if (from) pass(from, text(win));
+            if (decide) decide();
+            else if (from) pass(from, text(win));
           }}
         >
           {w.go}

@@ -81,9 +81,13 @@ const lates = () =>
   deliveries
     .filter((d) => dkey(d.day) > 1200 + lateCut(d.house))
     .flatMap((d) => d.lines.filter((l) => l.put > 0).map((l) => ({ d, l })));
-export const amt = (n: number, cost: number) => R2(n * cost);
+/** 行の金額（1/100円）。小数の掛け算は端数を誤るので、数も原価も 100 倍の整数で掛ける（SPEC-UNIT-D6） */
+const centi = (n: number, cost: number) =>
+  Math.round((Math.round(n * 100) * Math.round(cost * 100)) / 100);
+export const amt = (n: number, cost: number) => centi(n, cost) / 100;
+/** 円の合計。1/100円の整数のまま足してから、1 回だけ丸める */
 export const total = (v: { n: number; cost: number }[]) =>
-  Math.round(v.reduce((n, x) => n + amt(x.n, x.cost), 0));
+  Math.round(v.reduce((n, x) => n + centi(x.n, x.cost), 0) / 100);
 export function tdata(): NonNullable<State["tfix"]> {
   const off = new Map<Item, number>();
   const v = lates().filter((x) => !x.l.inYear);

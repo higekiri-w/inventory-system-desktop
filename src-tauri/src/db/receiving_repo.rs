@@ -51,6 +51,12 @@ pub struct ReceivingRecordWithSupplier {
     pub created_at: String,
     /// 取消の日時。有効なら None（直近の一覧の「取消済み」。D-163）
     pub canceled_at: Option<String>,
+    /// 明細の数。取り消した記録も、明細のまま数える（下の 2 つも同じ）
+    pub item_count: i64,
+    /// 個数の商品の、数の和
+    pub piece_total: i64,
+    /// m の商品の、長さの和（cm）
+    pub length_total_cm: i64,
 }
 
 /// 入庫記録詳細の明細行
@@ -66,6 +72,9 @@ pub struct ReceivingRecordDetailItem {
     /// 行の金額（1/100 円の整数の十進の文字列。SPEC-UNIT-D6）
     // repo は空で返し、BIZ が必ず埋める
     pub line_cost_centi: String,
+    /// 入れた時の在庫の前と後。取り消した記録でも出す。動きが無ければ None
+    pub stock_before: Option<i64>,
+    pub stock_after: Option<i64>,
 }
 
 /// 入庫記録詳細
@@ -172,10 +181,18 @@ pub fn list_receiving_records(
     // data
     let data_sql = format!(
         "SELECT rr.id, rr.supplier_id, s.name, rr.receiving_date, rr.note, rr.created_at, rr.canceled_at, \
-                w.name \
+                w.name, COALESCE(t.items, 0), COALESCE(t.pieces, 0), COALESCE(t.length, 0) \
          FROM receiving_records rr \
          LEFT JOIN suppliers s ON rr.supplier_id = s.id \
          LEFT JOIN wholesalers w ON rr.wholesaler_id = w.id \
+         LEFT JOIN ( \
+             SELECT ri.receiving_record_id AS id, COUNT(*) AS items, \
+                    SUM(CASE WHEN p.stock_unit = 'm' THEN 0 ELSE ri.quantity END) AS pieces, \
+                    SUM(CASE WHEN p.stock_unit = 'm' THEN ri.quantity ELSE 0 END) AS length \
+             FROM receiving_items ri \
+             JOIN products p ON p.product_code = ri.product_code \
+             GROUP BY ri.receiving_record_id \
+         ) t ON t.id = rr.id \
          {} \
          ORDER BY rr.receiving_date DESC, rr.id DESC \
          LIMIT ?{} OFFSET ?{}",
@@ -200,6 +217,9 @@ pub fn list_receiving_records(
                     created_at: row.get(5)?,
                     canceled_at: row.get(6)?,
                     wholesaler_name: row.get(7)?,
+                    item_count: row.get(8)?,
+                    piece_total: row.get(9)?,
+                    length_total_cm: row.get(10)?,
                 })
             },
         )?
@@ -257,10 +277,18 @@ pub fn get_receiving_record_detail(
             d.name,
             p.stock_unit,
             ri.quantity,
-            ri.cost_price_centi
+            ri.cost_price_centi,
+            -- もう数えてあった分（D-204）は、入れても在庫が増えていない
+            CASE WHEN m.in_count_id > 0 THEN m.stock_after ELSE m.stock_after - m.quantity END,
+            m.stock_after
          FROM receiving_items ri
          JOIN products p ON p.product_code = ri.product_code
          JOIN departments d ON d.id = p.department_id
+         LEFT JOIN inventory_movements m ON m.id = (
+             SELECT MIN(id) FROM inventory_movements
+             WHERE reference_type = 'receiving_record'
+               AND reference_id = ri.receiving_record_id
+               AND product_code = ri.product_code)
          WHERE ri.receiving_record_id = ?1
          ORDER BY ri.id ASC",
     )?;
@@ -275,6 +303,8 @@ pub fn get_receiving_record_detail(
                 quantity: row.get(5)?,
                 cost_price_centi: row.get(6)?,
                 line_cost_centi: String::new(),
+                stock_before: row.get(7)?,
+                stock_after: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -557,6 +587,81 @@ mod tests {
         let result = list_receiving_records(&conn, &q).unwrap();
         assert_eq!(result.total_count, 1);
         assert_eq!(result.items[0].receiving_date, "2026-04-02");
+    }
+
+    #[test]
+    fn test_list_receiving_records_req201_totals_split_length() {
+        // REQ-201 / 21 §10.2: 点数は個数と長さ（cm）で分ける。明細の無い記録は 0、取り消した記録も明細のまま数える
+        let (_dir, conn) = setup_test_db();
+        for code in ["A", "B", "M"] {
+            seed_product(&conn, code);
+        }
+        conn.execute(
+            "UPDATE products SET stock_unit = 'm' WHERE product_code = 'M'",
+            [],
+        )
+        .unwrap();
+        for (key, items) in [
+            ("none", vec![]),
+            ("mixed", vec![("A", 3), ("M", 250), ("B", 4)]),
+            ("canceled", vec![("A", 5)]),
+        ] {
+            let id = insert_receiving_record(
+                &conn,
+                &NewReceivingRecord {
+                    supplier_id: None,
+                    receiving_date: "2026-04-06".to_string(),
+                    wholesaler_id: None,
+                    note: Some(key.to_string()),
+                    idempotency_key: key.to_string(),
+                    request_fingerprint: "fp".to_string(),
+                },
+            )
+            .unwrap();
+            for (code, quantity) in items {
+                let item = NewReceivingItem {
+                    receiving_record_id: id,
+                    product_code: code.to_string(),
+                    quantity,
+                    cost_price_centi: 100,
+                    next_year: None,
+                    asked_cutoff: None,
+                };
+                insert_receiving_item(&conn, &item).unwrap();
+            }
+        }
+        conn.execute(
+            "UPDATE receiving_records SET canceled_at = '2026-04-07T09:00:00' WHERE note = 'canceled'",
+            [],
+        )
+        .unwrap();
+        let q = ListQuery {
+            page: 1,
+            per_page: 10,
+            date_from: None,
+            date_to: None,
+        };
+        let got: Vec<_> = list_receiving_records(&conn, &q)
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|r| {
+                (
+                    r.note.unwrap(),
+                    r.item_count,
+                    r.piece_total,
+                    r.length_total_cm,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("canceled".to_string(), 1, 5, 0),
+                ("mixed".to_string(), 3, 7, 250),
+                ("none".to_string(), 0, 0, 0),
+            ]
+        );
     }
 
     #[test]

@@ -227,7 +227,7 @@ fn test_draft_req201_req903_unreadable_input_is_not_replaced_on_save() {
         db.execute(update, []).unwrap();
         let before = repo::load(&db, "A").unwrap().unwrap();
         assert!(get_receiving_draft(&db, "A").is_err());
-        assert!(list_receiving_drafts(&db, "active", 1).is_err());
+        assert_eq!(list_receiving_drafts(&db, "active", 1).unwrap().len(), 1);
         form.input.rows.clear();
         form.input.note.clear();
         assert!(save_receiving_draft(&mut db, form).is_err(), "{update}");
@@ -235,6 +235,45 @@ fn test_draft_req201_req903_unreadable_input_is_not_replaced_on_save() {
         assert_eq!(after.revision, before.revision);
         assert_eq!(after.format, before.format);
         assert_eq!(after.payload, before.payload);
+    }
+}
+
+#[test]
+fn test_draft_req201_unreadable_draft_is_listed_by_id() {
+    // REQ-201 / 44 §23.4: 中身か形式の版を読めない 1 件は、ID・版・状態だけを返す。ほかの行は今までどおり
+    for update in [
+        "UPDATE receiving_drafts SET format_version = 2 WHERE draft_id = 'A'",
+        "UPDATE receiving_drafts SET payload = '{壊' WHERE draft_id = 'A'",
+    ] {
+        let mut db = init_database(":memory:").unwrap();
+        for id in ["A", "B"] {
+            save_receiving_draft(&mut db, save(id)).unwrap();
+        }
+        db.execute(update, []).unwrap();
+        let mut list = list_receiving_drafts(&db, "active", 1).unwrap();
+        list.sort_by(|a, b| a.draft_id.cmp(&b.draft_id));
+        let shown: Vec<_> = list
+            .iter()
+            .map(|d| {
+                (
+                    d.draft_id.as_str(),
+                    d.revision,
+                    d.state.as_str(),
+                    d.receiving_date.as_str(),
+                    d.names.len(),
+                    d.count,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("A", 1, "editing", "", 0, 0),
+                ("B", 1, "editing", "2026-12-12", 2, 2)
+            ],
+            "{update}"
+        );
+        assert!(get_receiving_draft(&db, "A").is_err());
     }
 }
 

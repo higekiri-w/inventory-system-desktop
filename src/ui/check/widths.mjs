@@ -68,6 +68,10 @@ function solve(css, { win, list, pane, z }) {
   return s;
 }
 
+/** 商品の一覧の「状態」に、店の版で出る言葉の全部（goods.tsx の Row と stateTag）。後の 2 つは、印の塗りが右へ 6 はみ出す */
+const STATES = ["仕入れの途中", "在庫なし", "少ない", "レジにまだ", "処分価格", "廃番"];
+const MARKED = ["値札がまだ", "レジと違う"];
+
 const px = (v) => parseFloat(v) || 0;
 const sum = (all) => all.reduce((a, b) => a + b, 0);
 /** 部品の中身の幅を返す関数。一覧と右の枠の幅から、順に下りる。計算しない所は NaN */
@@ -196,6 +200,16 @@ function look() {
           inner(e.closest("th, td")),
         );
       }
+      // 店の版の、商品の一覧の状態。今の見本に出ていない言葉も見る
+      const state = main.querySelector("#list td[colspan] ~ .word");
+      if (state)
+        for (const t of [...STATES, ...MARKED])
+          see(
+            "店の版の #list の状態",
+            t,
+            style(state).fontSize,
+            inner(state) - (MARKED.includes(t) ? 6 : 0),
+          );
       // 在庫の履歴の日付。となりの時刻に左の余白が無いので、太い字で数えても 2px は空ける
       for (const e of main.querySelectorAll("#wlist tr td:first-child"))
         see("#wlist の日付", e.textContent, style(e).fontSize, inner(e) - 2);
@@ -212,7 +226,7 @@ function look() {
     }
 }
 
-const { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
+let { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
 // 左のメニュー。1 つの項目は 1 行（TD-2086）
 for (const e of d.querySelectorAll("nav button")) {
   const { borderRightWidth } = x.w.getComputedStyle(e.parentElement);
@@ -309,6 +323,12 @@ assert.ok(html.includes(none), `「${none}」が、アプリに無い`);
 $("utime").insertAdjacentHTML("beforeend", `<option value="">${none}</option>`);
 look();
 
+// 店の版は、商品の一覧の列が違う
+({ d, $, click, put, ...x } = await open("", (js) => enlarge(js, "store"), 1366));
+for (const t of [...STATES, ...MARKED]) assert.ok(html.includes(t), `「${t}」が、アプリに無い`);
+go("goods");
+look();
+
 assert.deepEqual(
   [...bad].map(([k, all]) => `${k}〔${all.join("、")}〕`),
   [],
@@ -326,6 +346,7 @@ for (const t of [
   "#list の大きさ",
   "#wlist の日付",
   "#utime",
+  "店の版の #list の状態",
   "#rjan",
   "#klist [data-c=jan]",
   "#list の升 5", // 番号

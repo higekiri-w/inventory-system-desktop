@@ -10,6 +10,7 @@ import {
   askBrand,
   askBrandHouse,
   askBrandName,
+  askCounts,
   askHouse,
   askHouseSave,
   askMerge,
@@ -23,7 +24,7 @@ import {
   saveBrand,
   saveHouse,
 } from "../data/regist";
-import { send } from "../data/send";
+import { send, type Job } from "../data/send";
 import type { Brand, House } from "../data/types";
 import { Btn, Err, H2, List, Missing, Pane, SearchBox, Svg, dataOf, noHit, view } from "../parts";
 import { $, focusIn, plain, soon } from "../shared";
@@ -81,6 +82,16 @@ export const arrive: (t: HTMLElement) => void = () => {
   close();
   vpaint();
   $("vq").focus();
+  // 仕入れを入れた後は、メーカーごとの件数が替わっている
+  send<unknown>({
+    read: true,
+    what: "取引先",
+    ask: askCounts,
+    done: () => {
+      if (S.vnew) focusIn("vpane", "input");
+      else $("vq").focus();
+    },
+  });
 };
 
 function Kind({ id, on, children }: { id: string; on: boolean; children: string }) {
@@ -369,11 +380,13 @@ function typed(own?: Partner) {
 }
 /** 送って、返事を受ける。put は、画面の入れ物を直し、見せる相手と、下の帯の文を返す */
 function write<T>(
-  ask: Parameters<typeof send<T>>[0]["ask"],
+  what: string,
+  ask: Job<T>["ask"],
   put: (v: T) => [to: Partner, text: string, undo?: () => void],
   css = "h2",
 ) {
   send<T>({
+    what,
     ask,
     done: (v) => {
       const [to, text, undo] = put(v);
@@ -410,6 +423,7 @@ function rename(x: Partner) {
   if (n === x.name) reset(x); // 直す物が無い
   if (!n || n === x.name) return;
   write<{ name: string }>(
+    x.name,
     () => ("cut" in x ? askHouseSave(x, { name: n }) : askBrandName(x, n)),
     ({ name }) => {
       const from = x.name;
@@ -425,6 +439,7 @@ function rename(x: Partner) {
 /** x をなくし、開いている to に移す */
 function join(x: Partner, to: Partner) {
   write(
+    x.name,
     () => askMerge(x, to),
     () => {
       const was = { ...to };
@@ -442,7 +457,7 @@ function join(x: Partner, to: Partner) {
         to,
         `${x.name}を${to.name}に統合しました。`,
         () => {
-          write(askUnmerge, () => {
+          write(x.name, askUnmerge, () => {
             undo();
             return [to, "統合を取り消しました。"];
           });
@@ -455,6 +470,7 @@ function add() {
   const n = typed();
   if (!n) return;
   write<{ id: number; name: string }>(
+    n,
     () => (brand ? askBrand(n) : askHouse(n)),
     ({ id, name }) => {
       // 裏側が、もう在る相手を返すことがある
@@ -471,6 +487,7 @@ function add() {
 function set(x: Partner, n: string) {
   const cut = "cut" in x && !(n in CLOSE) ? x.cut : CLOSE[n]; // 選ぶ物に無い今の締め日を押したら、そのまま
   write<unknown>(
+    x.name,
     () => ("cut" in x ? askHouseSave(x, { cut }) : askBrandHouse(x, n)),
     () => {
       if ("cut" in x) saveHouse(x, { cut });

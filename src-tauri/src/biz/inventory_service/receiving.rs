@@ -585,6 +585,54 @@ mod tests {
         }
     }
 
+    /// 明細の、入れた時の前と後
+    fn around(conn: &DbConnection, id: i64) -> Vec<(String, Option<i64>, Option<i64>)> {
+        let detail = crate::biz::inventory_service::get_receiving_record(conn, id).unwrap();
+        let items = detail.items.into_iter();
+        items
+            .map(|i| (i.product_code, i.stock_before, i.stock_after))
+            .collect()
+    }
+
+    #[test]
+    fn test_receiving_record_req201_before_equals_after_when_already_counted() {
+        // REQ-201 / 21 §10.2 / D-204: もう数えた分は、入れても在庫が増えない。前と後は同じ
+        let (_dir, mut conn) = setup_test_db();
+        for code in ["A", "B"] {
+            create_test_product(&conn, code, 2);
+            count(&mut conn, code, 5, "2026-12-26");
+        }
+        let plain = make_receiving_req("plain", vec![receiving_item("A", 1, 300)]);
+        let plain = ReceivingCreateRequest {
+            receiving_date: "2026-12-27".into(),
+            ..plain
+        };
+        let first = create_receiving(&mut conn, plain).unwrap().record_id;
+        let yes = answered(&conn, "yes", "A", 3, "2026-12-25", None, None, Some(true));
+        let yes = create_receiving(&mut conn, yes).unwrap().record_id;
+        let no = answered(&conn, "no", "B", 3, "2026-12-25", None, None, Some(false));
+        let no = create_receiving(&mut conn, no).unwrap().record_id;
+        assert_eq!(around(&conn, first), [("A".into(), Some(5), Some(6))]);
+        assert_eq!(around(&conn, yes), [("A".into(), Some(6), Some(6))]);
+        assert_eq!(around(&conn, no), [("B".into(), Some(5), Some(8))]);
+    }
+
+    #[test]
+    fn test_receiving_record_req208_canceled_keeps_stock_at_entry() {
+        // REQ-208 / 21 §10.2: 取り消した記録でも、入れた時の前と後を出す
+        let (_dir, mut conn) = setup_test_db();
+        create_test_product(&conn, "A", 2);
+        let req = make_receiving_req("key", vec![receiving_item("A", 3, 300)]);
+        let id = create_receiving(&mut conn, req).unwrap().record_id;
+        crate::biz::inventory_service::cancel_inventory_record(
+            &mut conn,
+            crate::biz::inventory_service::ReferenceType::ReceivingRecord,
+            id,
+        )
+        .unwrap();
+        assert_eq!(around(&conn, id), [("A".into(), Some(2), Some(5))]);
+    }
+
     fn wholesaler(conn: &DbConnection, cutoff: Option<&str>) -> i64 {
         crate::biz::product_service::create_wholesaler(conn, "問屋 A", cutoff)
             .unwrap()
