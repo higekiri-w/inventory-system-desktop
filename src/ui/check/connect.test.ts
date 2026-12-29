@@ -304,7 +304,6 @@ it("REQ-905: つながらない間だけ 30 秒ごとに見て、戻ったら替
   expect(pane()).toBe("レジとの接続応答がありません。設定を開き直してください。");
   expect(list()).toBe("接続状態を確認できません");
   expect(warned()).toEqual(["応答がありません。"]); // することは、次の行に出す
-  expect(warned()).toHaveLength(1);
   vi.advanceTimersByTime(90_000);
   expect(took()).toEqual([]);
 }, 30_000);
