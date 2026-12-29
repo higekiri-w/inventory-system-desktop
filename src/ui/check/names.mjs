@@ -401,10 +401,11 @@ async function walk(N) {
 
   // レジの商品と合わせる
   nav("設定");
-  press("clist", "レジとのつながり");
-  press("cpane", "見本：初めてつなぐとき");
-  press("cpane", "Squareにログインする");
-  press("cpane", "この店につなぐ");
+  press("clist", "レジとの接続");
+  press("cpane", "見本：初めての接続");
+  put($("cpane").querySelector("[data-key]"), "見本の鍵");
+  press("cpane", "確認");
+  press("cpane", "接続する");
   says("llist", T(2));
   row("llist", "丸ゴム（黒）");
   says("lpane", T(2));

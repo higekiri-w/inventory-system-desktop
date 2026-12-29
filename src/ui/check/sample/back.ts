@@ -1,5 +1,6 @@
 // 検査の見本の裏側。build.mjs が src/lib/bindings と、アプリの窓を閉じる所を差し替える。その場で返事をする。
 // 名に「失敗の見本」を入れると失敗する（上の帯を見るため。tour.mjs）
+import { reg, saveReg } from "../../data/config";
 import { everything, moveStock, saveItem, unmove } from "../../data/goods";
 import type { Item, Move } from "../../data/types";
 import { R2, have } from "../../shared";
@@ -52,6 +53,27 @@ const back = (id: number) => {
   return reply();
 };
 export const commands = {
+  // レジとの接続。鍵は、空でなければ何でも通る
+  checkRegisterLink: () => {
+    const problem = { off: "unreachable", expired: "needs_reconnect" }[reg.state] ?? null;
+    return reply(
+      "",
+      reg.state === "new" ? null : { seller: "見本の手芸店", shop: "本店", problem },
+    );
+  },
+  checkRegisterKey: ({ key }: { key: string }) => {
+    const message =
+      "アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。";
+    if (!key.trim())
+      return at({ status: "error", error: { kind: "validation", message, error_id: null } });
+    const shops = [{ id: "L1", seller: "見本の手芸店", name: "本店" }];
+    return reply("", { connected_before: reg.state !== "new", shops });
+  },
+  connectRegister: () => {
+    const left = reg.state !== "new"; // つなぎ直しでは、コピーに鍵が残ったと言う面を出す
+    saveReg({ state: "on" });
+    return reply("", { key_left_in_clipboard: left });
+  },
   createSupplier: (name: string) => named(++last, name),
   createWholesaler: (name: string) => named(++last, name),
   renameSupplier: named,

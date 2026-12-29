@@ -328,10 +328,11 @@ function typeNew({ $, click, nav, row, put, w }) {
   put($("cpane").querySelector("[data-newd]"), "見本の部門");
   press("cpane", "＋ 新しい部門");
   assert.match($("cpane").textContent, /見本の部門/);
-  press("clist", "レジとのつながり");
-  press("cpane", "見本：初めてつなぐとき");
-  press("cpane", "Squareにログインする");
-  press("cpane", "この店につなぐ");
+  press("clist", "レジとの接続");
+  press("cpane", "見本：初めての接続");
+  put($("cpane").querySelector("[data-key]"), "見本の鍵");
+  press("cpane", "確認");
+  press("cpane", "接続する");
   press("lpane", "別の商品");
   row("llist", "はさみ");
   press("lpane", "レジだけに置く");
@@ -525,8 +526,8 @@ function typeNew({ $, click, nav, row, put, w }) {
   const { $, click, nav, press, row, put, enter } = await open();
   const box = (name) => $("pane").querySelector(`[data-${name}]`);
   nav("設定");
-  press("clist", "レジとのつながり");
-  press("cpane", "見本：つながらないとき");
+  press("clist", "レジとの接続");
+  press("cpane", "見本：接続できないとき");
   nav("仕入れ");
   row("blist", HOUSE);
   row("rows", ZIP);
@@ -786,6 +787,50 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.match($("wwill").textContent, /新しい200件/);
 }
 {
+  // レジとの接続。鍵を断られる、別の鍵に替える、探すと空になる、つなぎ直す、つながらない
+  const { $, nav, press, put, enter } = await open();
+  const key = () => $("cpane").querySelector("[data-key]");
+  nav("設定");
+  press("clist", "レジとの接続");
+  press("cpane", "アクセストークンを変更");
+  press("cpane", "再接続する"); // 空のまま
+  assert.match($("cpane").textContent, /アクセストークンを読み取れませんでした/);
+  enter(key());
+  put(key(), "見本の鍵");
+  put($("cq"), "レジ");
+  assert.equal(key().value, "");
+  put($("cq"), "");
+  press("cpane", "見本：初めての接続");
+  put(key(), "見本の鍵");
+  enter(key());
+  assert.match($("cpane").textContent, /この店舗に接続しますか/);
+  put(key(), "");
+  enter(key());
+  assert.doesNotMatch($("cpane").textContent, /この店舗に接続しますか/);
+  put(key(), "見本の鍵");
+  press("cpane", "確認");
+  nav("商品"); // 離れると、欄も店も残らない
+  nav("設定");
+  press("clist", "レジとの接続");
+  assert.equal(key().value, "");
+  assert.doesNotMatch($("cpane").textContent, /この店舗に接続しますか/);
+  press("cpane", "見本：接続できたとき");
+  press("cpane", "見本：期限が切れたとき");
+  put(key(), "見本の鍵");
+  enter(key());
+  assert.match(
+    $("cpane").textContent,
+    /^接続しました.*アクセストークンがクリップボードに残っています。/,
+  );
+  press("cpane", "アクセストークンを変更");
+  put(key(), "見本の鍵");
+  press("cpane", "再接続する");
+  press("cpane", "今すぐ受け取る");
+  press("cpane", "見本：接続できないとき");
+  press("cpane", "もう一度試す");
+  assert.match($("cpane").textContent, /レジに接続できません。.*もう一度試す/);
+}
+{
   // 使い始めの日。レジをつなぎ、問屋を足し、1 商品を登録して、仕入れと棚卸しまで終えると、途中のものが無くなる
   const { w, $, click, nav, press, row, put, enter } = await open("#empty");
   const pick = (id, v) => {
@@ -794,9 +839,10 @@ function typeNew({ $, click, nav, row, put, w }) {
   };
   nav("設定");
   press("clist", "見本の場面");
-  press("clist", "レジとのつながり");
-  press("cpane", "Squareにログインする");
-  press("cpane", "この店につなぐ");
+  press("clist", "レジとの接続");
+  put($("cpane").querySelector("[data-key]"), "見本の鍵");
+  press("cpane", "確認");
+  press("cpane", "接続する");
   row("llist", "コットン糸 赤");
   press("lpane", "レジだけに置く");
   row("llist", "はさみ");

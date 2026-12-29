@@ -4,6 +4,10 @@
 
 画面は、下絵 46 を React と TypeScript に移したもの（`src/ui/`）。見た目・言葉・操作の順は `src/ui/next.css` と画面の code が持ち、下絵と同じに動くかは `src/ui/check/port.test.ts` が確かめる。画面を足すときは、`src/ui/Frame.tsx` の表に書く。欄・ボタン・覚える変数を足すときは `src/ui/check/kinds.json` にも書き、足し忘れは `parts.test.ts` が止める。右の枠の幅は、`src/ui/fit.ts` が、この PC の localStorage の `inventory.paneWidth.v1` にだけ覚える（[D-208](decision-log.md)）。見た目を変える PR は、その HEAD から `src/ui/check/overflow.mjs` で書き出した page を Windows の Chrome で開き、欠け・重なり・はみ出しを見る（CI では流さない）。押す字・足すボタン・字の大きさの決まりは [D-220](decision-log.md) で、消す・やめるボタンには `drop` を付ける。画面の書体は同梱の Noto Sans JP（[D-251](decision-log.md)）で、file と作り方は [`src/ui/fonts/`](../src/ui/fonts/README.md) に在る。部品の library・CSS の道具・画面の道筋の library は使わない（[D-200](decision-log.md)）。command は `src/lib/bindings.ts` に生成された関数から呼び、名を文字列で書いて直に呼ばない。command を呼ぶのは `src/ui/data/` だけ（[50](function-design/50-ui-read.md)）。
 
+店の人がすることの在る知らせは、`src/ui/parts.tsx` の `Notice` で、**警告**だと分かる形にする（赤い枠、丸の「!」、1 行目に起きたことの 1 文を赤い太字で、次の行にすること。語の途中では折らない。印は「警告」と読み上げる）。同じ文を 2 か所に出さず、直す道が在れば、その中にボタンを置く。中のボタンの class は `undo` にする（`main` の形は、`.ask` の外では当たらない）。
+
+画面の文は、ふつうの業務サービスの定番の言い方で書き、独自の言い方を作らない（例: 確認してください・再接続・応答がありません。owner の決定、repo 外の回答台帳 TD-2128〜2130）。画面に出す文（知らせ・失敗・断り・問い・結果・説明）は、1 つの画面でしか使わない物も `src/ui/words.ts` に集め、画面からは名で呼ぶ。ボタンの名・見出し・状態の名は、2 か所以上で使う物だけを集め、数や名が入る文は引数を取る関数にする（同 TD-2132。前から在る画面の文は、まだ移していない）。[DOC_STYLE_GUIDE](DOC_STYLE_GUIDE.md) の §7 は文書と返答の決まりで、画面の文には当てない。
+
 ### 6.9 環境変数設計（.env / VITE_ prefix 公開性）
 
 #### セキュリティ前提

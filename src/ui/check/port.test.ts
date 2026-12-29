@@ -112,6 +112,8 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   /* 時刻が読めないときの長い言葉は、狭い枠で「とりません」が切れないように縮める */
   #utime:has([value=""]) { font-size: min(20px, 6cqi); }
   #udlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop { background: #0006; } #udlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go { margin-top: 20px; }
+  /* 貼った鍵の字を見せる、Edge の目のボタンを出さない（UI-LINK-D1） */
+  ::-ms-reveal { display: none; }
 `;
   // 書体の番地だけは、置いてある所からの道が違う。書き替えるのはアプリの側だけで、下絵は書いてあるまま比べる
   const drawn = String(css(fs.readFileSync(mock, "utf8").split("<script>")[0]));
@@ -185,7 +187,7 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
       .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/^(lib.bindings\.ts|ui.check\b.*)$/.test(f))
       .filter((f) => word.test(fs.readFileSync(path.join(src, f), "utf8")));
   expect(uses(call).sort()).toEqual(
-    ["backup", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+    ["backup", "config", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);
 });

@@ -287,6 +287,13 @@ export const commands = {
 	shop: string,
 	problem: LinkProblem | null,
 } | null, CmdError>(__TAURI_INVOKE("get_register_link")),
+	// 今の接続を、Square に 1 回確かめて返す。まだつないでいなければ null
+	checkRegisterLink: () => typedError<{
+	// 事業者の名
+	seller: string,
+	shop: string,
+	problem: LinkProblem | null,
+} | null, CmdError>(__TAURI_INVOKE("check_register_link")),
 	// 今の会計を読む。画面は、前の数字を出したまま待つ
 	readRegisterSales: () => typedError<RegisterSalesRead, CmdError>(__TAURI_INVOKE("read_register_sales")),
 };

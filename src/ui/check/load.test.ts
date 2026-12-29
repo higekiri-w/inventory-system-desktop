@@ -73,6 +73,7 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
       };
     if (cmd === "get_auto_backup_failure") return null;
     if (cmd === "get_effective_backup_dir") return "C:\\b";
+    if (cmd === "check_register_link") return null;
     throw new Error(`呼ばないはずの command: ${cmd}`);
   });
   return { calls, asked, state };
@@ -837,6 +838,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
   await open();
   const n = calls.length;
   const screens: Record<string, string> = {};
+  const settings: string[] = [];
   const buttons = new Set<string>();
   for (const b of document.querySelectorAll("nav button")) {
     click(b);
@@ -846,6 +848,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       await vi.waitFor(() => {
         expect(text($("unow"))).toBe("まだバックアップはありません。");
       });
+    if (m.id === "config") settings.push(text($("cpane")));
     screens[text(b)] = `${text($("trail"))}: ${text(m).slice(0, 7)}`;
     for (const x of document.querySelectorAll("#bar button, main button"))
       if (seen(x)) buttons.add(text(x) || (x.getAttribute("aria-label") ?? ""));
@@ -865,16 +868,21 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
     "並び",
   ]);
   expect([...$("gsort").children].map(text)).toEqual(["名前の順", "在庫が少ない順", "問屋ごと"]);
-  // バックアップの画面は、開いたときに 5 つを読む。書く command は呼ばない
+  // バックアップの画面は、開いたときに 5 つを読む。設定は、「設定」と「文字の大きさ」のどちらで開いても、つながりを確かめる。
+  // 書く command は呼ばない
   expect(calls.slice(n)).toEqual([
     "get_backup_screen_state",
     "get_auto_backup_failure",
     "get_effective_backup_dir",
     "list_backups",
     "list_medium_backups",
+    "check_register_link",
+    "check_register_link",
   ]);
   expect(screens).toMatchObject({ ホーム: "ホーム: まだ使えません", 売上: "売上: まだ使えません" });
-  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(8);
+  expect(Object.values(screens).filter((x) => x.endsWith("まだ使えません"))).toHaveLength(6);
+  // 設定は、つないだ「レジとの接続」だけを一覧に出す
+  expect(settings).toEqual(["レジとの接続確認中です", "まだ使えませんこの設定は準備中です。"]);
   expect([...buttons].sort()).toEqual(
     [
       ...[
@@ -892,6 +900,7 @@ it("D-200: つないでいない画面は「まだ使えません」で、つな
       ...["問屋0", "問屋1", "問屋2", "問屋3", "問屋4", "問屋なし"],
       ...["ほかのメーカーをここへ統合する", "＋ 新しいメーカー"],
       ...["もっと前に戻す", "今すぐバックアップ"], // restore.test.ts
+      "レジとの接続確認中です", // connect.test.ts
       // 商品を直す 4 つ（edit.test.ts）
       ...["売価を変える", "在庫数を直す", "廃棄・破損", "廃番"],
     ].sort(),

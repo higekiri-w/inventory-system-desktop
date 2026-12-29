@@ -1,9 +1,9 @@
 //! CMD-14: レジとの接続（45 §45.5）
 //!
-//! 通信を待つので、3 つとも `off_runtime` を通す。`#[tauri::command(async)]` の同期の関数は async の runtime の
+//! 通信を待つので、4 つとも `off_runtime` を通す。`#[tauri::command(async)]` の同期の関数は async の runtime の
 //! 上で走り、そこで待つと `reqwest` が panic する（45 §45.4 の 4）。
 
-use crate::biz::register_link::{self, LinkError, LinkProblem, LinkState};
+use crate::biz::register_link::{self, LinkError, LinkProblem, LinkState, LinkView};
 use crate::biz::{BizError, DbConnection};
 use crate::cmd::{AppState, CmdError};
 use std::sync::Mutex;
@@ -68,29 +68,39 @@ pub struct RegisterLinkView {
     pub problem: Option<LinkProblem>,
 }
 
+impl From<LinkView> for RegisterLinkView {
+    fn from(link: LinkView) -> Self {
+        Self {
+            seller: link.seller,
+            shop: link.shop,
+            problem: link.problem,
+        }
+    }
+}
+
 impl From<LinkError> for CmdError {
     fn from(error: LinkError) -> Self {
         let refused = |message: &str| BizError::ValidationFailed(message.to_string()).into();
         match error {
             LinkError::KeyUnreadable => refused(
-                "鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください",
+                "アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。",
             ),
             LinkError::NeedsReconnect => refused(
-                "この鍵ではつながりません。Square の画面で「Production」の鍵をコピーしてください",
+                "このアクセストークンでは接続できません。Squareの画面で「Production」のアクセストークンをコピーしてください。",
             ),
             LinkError::AnotherShop => {
-                refused("前につないだ店舗を確認できません。Square で店と営業状態を確かめてください")
+                refused("前回接続した店舗を確認できません。Squareで店舗と営業状態を確認してください。")
             }
             // NotConnected は `open` だけが返し、ここの command からは来ない
             LinkError::NoShop | LinkError::NotConnected => {
-                refused("つなげる店が見つかりません。もう一度「確かめる」を押してください")
+                refused("接続できる店舗が見つかりません。もう一度「確認」を押してください。")
             }
             LinkError::Unreachable => CmdError::internal(
-                "Square につながりません。インターネットを確かめて、もう一度押してください",
+                "Squareに接続できません。インターネット接続を確認して、もう一度お試しください。",
                 "レジにつながらない",
             ),
             LinkError::KeyNotSaved(error) => {
-                CmdError::internal("鍵をこの PC に保存できませんでした", error)
+                CmdError::internal("アクセストークンをこのパソコンに保存できませんでした。もう一度お試しください。", error)
             }
             LinkError::Db(error) => BizError::from(error).into(),
         }
@@ -131,12 +141,14 @@ fn current(
     db: &Mutex<DbConnection>,
     state: &LinkState,
 ) -> Result<Option<RegisterLinkView>, CmdError> {
-    let link = register_link::current(db, state)?;
-    Ok(link.map(|link| RegisterLinkView {
-        seller: link.seller,
-        shop: link.shop,
-        problem: link.problem,
-    }))
+    Ok(register_link::current(db, state)?.map(Into::into))
+}
+
+fn recheck(
+    db: &Mutex<DbConnection>,
+    state: &LinkState,
+) -> Result<Option<RegisterLinkView>, CmdError> {
+    Ok(register_link::recheck(db, state)?.map(Into::into))
 }
 
 /// 通信を待つ仕事を、async の runtime の外の thread で流す
@@ -150,7 +162,7 @@ pub(super) async fn off_runtime<R: tauri::Runtime, T: Send + 'static>(
     .await
     .unwrap_or_else(|error| {
         Err(CmdError::internal(
-            "レジとの接続の処理を終えられませんでした。もう一度お試しください",
+            "レジとの接続処理を完了できませんでした。もう一度お試しください。",
             error,
         ))
     })
@@ -183,6 +195,15 @@ pub async fn get_register_link(
     app: tauri::AppHandle,
 ) -> Result<Option<RegisterLinkView>, CmdError> {
     off_runtime(app, current).await
+}
+
+/// 今の接続を、Square に 1 回確かめて返す。まだつないでいなければ null
+#[tauri::command]
+#[specta::specta]
+pub async fn check_register_link(
+    app: tauri::AppHandle,
+) -> Result<Option<RegisterLinkView>, CmdError> {
+    off_runtime(app, recheck).await
 }
 
 #[cfg(test)]
@@ -242,6 +263,8 @@ mod tests {
             error(401, "UNAUTHORIZED"),
             error(503, "DOWN"),
             seen(),
+            seen(),
+            error(401, "UNAUTHORIZED"),
         ]);
         let state = pc.start(&square);
         let mut said = Vec::new();
@@ -261,11 +284,22 @@ mod tests {
             say(check(&pc.db, &state, &paste(&format!("{KEY} {KEY}"))).map(json));
             say(connect(&pc.db, &state, &choose(NEXT_KEY)).map(json));
             say(current(&pc.db, &state).map(json));
+            say(recheck(&pc.db, &state).map(json));
+            say(recheck(&pc.db, &state).map(json));
+            pc.db
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE app_settings SET value = '{}' WHERE key = 'register_link'",
+                    [],
+                )
+                .unwrap();
+            say(recheck(&pc.db, &state).map(json));
             let conn = pc.db.lock().unwrap();
             crate::mnt::backup::create_backup(&conn, &pc.dir.path().join("backups")).unwrap();
         });
         assert_eq!(pc.key().as_deref(), Some(NEXT_KEY));
-        assert_eq!(square.received().len(), 5);
+        assert_eq!(square.received().len(), 7);
 
         // 断られた回の行を捕まえていること。捕まえていなければ、下の「無い」は何も言っていない
         assert!(
@@ -273,8 +307,13 @@ mod tests {
                 .any(|line| line.contains("/v2/locations") && line.contains("status=401")),
             "{log}"
         );
-        assert_eq!(said.len(), 7);
-        assert!(said[2].contains("この鍵ではつながりません"), "{said:?}");
+        assert_eq!(said.len(), 10);
+        assert!(
+            said[2].contains("このアクセストークンでは接続できません"),
+            "{said:?}"
+        );
+        assert!(said[8].contains("needs_reconnect"), "{said:?}");
+        assert!(said[9].contains("データベースエラー"), "{said:?}");
         let files = files(pc.dir.path());
         let named = |end: &str| {
             files
@@ -325,32 +364,32 @@ mod tests {
             (
                 LinkError::KeyUnreadable,
                 CmdErrorKind::Validation,
-                "鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください",
+                "アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。",
             ),
             (
                 LinkError::NeedsReconnect,
                 CmdErrorKind::Validation,
-                "この鍵ではつながりません。Square の画面で「Production」の鍵をコピーしてください",
+                "このアクセストークンでは接続できません。Squareの画面で「Production」のアクセストークンをコピーしてください。",
             ),
             (
                 LinkError::AnotherShop,
                 CmdErrorKind::Validation,
-                "前につないだ店舗を確認できません。Square で店と営業状態を確かめてください",
+                "前回接続した店舗を確認できません。Squareで店舗と営業状態を確認してください。",
             ),
             (
                 LinkError::NoShop,
                 CmdErrorKind::Validation,
-                "つなげる店が見つかりません。もう一度「確かめる」を押してください",
+                "接続できる店舗が見つかりません。もう一度「確認」を押してください。",
             ),
             (
                 LinkError::Unreachable,
                 CmdErrorKind::Internal,
-                "Square につながりません。インターネットを確かめて、もう一度押してください",
+                "Squareに接続できません。インターネット接続を確認して、もう一度お試しください。",
             ),
             (
                 LinkError::KeyNotSaved(std::io::Error::other("合成の失敗")),
                 CmdErrorKind::Internal,
-                "鍵をこの PC に保存できませんでした",
+                "アクセストークンをこのパソコンに保存できませんでした。もう一度お試しください。",
             ),
             (
                 LinkError::Db(DbError::QueryFailed("合成の失敗".into())),
@@ -388,6 +427,13 @@ mod tests {
         off_runtime(app, current).await
     }
 
+    #[tauri::command]
+    async fn mock_recheck(
+        app: tauri::AppHandle<MockRuntime>,
+    ) -> Result<Option<RegisterLinkView>, CmdError> {
+        off_runtime(app, recheck).await
+    }
+
     #[test]
     #[serial(clipboard)]
     fn test_req905_link_commands_run_over_ipc() {
@@ -396,6 +442,7 @@ mod tests {
         let square = FakeSquare::start(vec![
             shops(&[("L1", "ACTIVE")]),
             shops(&[("L1", "ACTIVE")]),
+            error(401, "UNAUTHORIZED"),
             error(401, "UNAUTHORIZED"),
         ]);
         let path = pc.dir.path().join("test.db");
@@ -407,7 +454,8 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 mock_check,
                 mock_connect,
-                mock_current
+                mock_current,
+                mock_recheck
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -464,5 +512,12 @@ mod tests {
         );
         let refused = invoke("mock_connect", request).unwrap_err();
         assert_eq!(refused["kind"], "validation");
+        // 断られた鍵を確かめ直した結果は、command の失敗ではなく、今の状態として返る
+        assert_eq!(
+            invoke("mock_recheck", serde_json::json!({})),
+            Ok(serde_json::json!({
+                "seller": "L1 の事業者", "shop": "L1 の店", "problem": "needs_reconnect",
+            }))
+        );
     }
 }

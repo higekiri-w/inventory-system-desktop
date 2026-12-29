@@ -1,5 +1,44 @@
-// 設定とバックアップ、レジとのつながり
+// 設定とバックアップ、レジとの接続
+import { commands, type CmdError, type RegisterShop } from "../../lib/bindings";
+import { COMMON, LINK } from "../words";
 import type { Backup } from "./types";
+export type { RegisterLinkView, RegisterShop } from "../../lib/bindings";
+
+// レジとの接続（58）。検査の見本はその場で返事をするので、await を使わず .then でつなぐ
+type Asked<T> = Promise<{ status: "ok"; data: T } | { status: "error"; error: CmdError | string }>;
+type Told<T> = { v: T; no?: undefined } | { v?: undefined; no: string };
+/** 裏側が決めた文だけを通す。文字だけの返事と例外は、中に鍵が入りうるので出さない（UI-LINK-D1） */
+const told = <T>(asked: Asked<T>, no = COMMON.noReply): Promise<Told<T>> => {
+  const lost = { no };
+  return asked.then(
+    (r) => {
+      if (r.status === "ok") return { v: r.data };
+      if (typeof r.error === "string") return lost;
+      return { no: r.error.message + (r.error.error_id ? `（${r.error.error_id}）` : "") };
+    },
+    () => lost,
+  );
+};
+/** 今の接続を、Square に 1 回確かめる */
+export const askNow = () => told(commands.checkRegisterLink(), LINK.noReply);
+/** no 断られた訳 / shops 選べる店 / shop つないだ店 */
+export type Joined =
+  | { no: string; shops?: undefined; shop?: undefined }
+  | { no?: undefined; shops: RegisterShop[]; shop?: undefined }
+  | { no?: undefined; shops?: undefined; shop: RegisterShop; left: boolean };
+const connect = (key: string, shop: RegisterShop): Promise<Joined> =>
+  told(commands.connectRegister({ key, shop_id: shop.id })).then((r) =>
+    r.no === undefined ? { shop, left: r.v.key_left_in_clipboard } : { no: r.no },
+  );
+/** shop を渡せばつなぐ。渡さなければ鍵を確かめ、前と同じ店なら、聞かずに続けてつなぐ（UI-LINK-D3） */
+export const askJoin = (key: string, shop?: RegisterShop): Promise<Joined> =>
+  shop
+    ? connect(key, shop)
+    : told(commands.checkRegisterKey({ key })).then((r): Joined | Promise<Joined> => {
+        if (r.no !== undefined) return { no: r.no };
+        const { connected_before, shops } = r.v;
+        return connected_before && shops[0] ? connect(key, shops[0]) : { shops };
+      });
 
 export const DEPTS: string[] = [];
 export const addDept = (name: string) => {

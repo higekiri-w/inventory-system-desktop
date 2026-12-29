@@ -8,7 +8,7 @@ import { arrive as fileAt, File, ipaint } from "./screens/file";
 import { arrive as salesAt, Sales, spaint } from "./screens/sales";
 import { arrive as registAt, Regist, rpaint } from "./screens/regist";
 import { arrive as vendorAt, Vendor, vpaint } from "./screens/vendor";
-import { arrive as configAt, Config, cpaint } from "./screens/config";
+import { arrive as configAt, back as configBack, Config } from "./screens/config";
 import { arrive as repriceAt, Pickdlg, Reprice, xpaint } from "./screens/reprice";
 import { arrive as histAt, Hist, wpaint } from "./screens/hist";
 import { arrive as bulkAt, Bulk, kdraw } from "./screens/bulk";
@@ -56,7 +56,7 @@ const ROUTES: Record<Go, Route> = {
     nav: ADD,
   },
   vendor: { title: "取引先", View: Vendor, arrive: vendorAt, back: vpaint },
-  config: { title: "設定", View: Config, arrive: configAt, back: cpaint },
+  config: { title: "設定", View: Config, arrive: configAt, back: configBack },
   reprice: { title: "売価の一括変更", View: Reprice, arrive: repriceAt, back: xpaint },
   hist: { title: "在庫の履歴", View: Hist, arrive: histAt, back: wpaint },
   bulk: {

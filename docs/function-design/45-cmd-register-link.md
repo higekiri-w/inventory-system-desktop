@@ -2,13 +2,13 @@
 
 > **親文書**: [FUNCTION_DESIGN.md](../FUNCTION_DESIGN.md)
 > **決めた理由**: [Square の ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D1・D10、[D-216](../decision-log.md)
-> **状態**: 実装済み。画面は 2 本目でつなぐ（貼る欄が出るまで、店では使えない）
+> **状態**: 実装済み。画面は [58](58-ui-register-link.md)
 >
 > 対応仕様: REQ-905
 
 ## 45.1 持つもの
 
-店の PC のアプリが、店の Square の 1 つの店舗につながり続けるための部品。商品を送る処理（L3）と会計を読む処理（L4b）は、この部品だけを通して Square と話す。
+店の PC のアプリが、店の Square の 1 つの店舗につながり続けるための部品。商品を送る処理（L3）と会計を読む処理（L4b）は、この部品だけを通して Square と話す。この文書の「鍵」は、Square の Access Token のことで、画面と手順書では「アクセストークン」と書く。
 
 | 置き場（`src-tauri/src/` から） | 責任 |
 |---|---|
@@ -16,7 +16,7 @@
 | `io/clipboard.rs` | コピーの中身が貼った鍵と同じなら空にする |
 | `io/square_api.rs` | Square の宛先・版・認証の header・送れる操作・送り直し・失敗の分け方。DB を知らない |
 | `biz/register_link.rs` | つないだ店舗の記録、鍵と店舗の確かめ、L3・L4b に渡す `Link` |
-| `cmd/register_link_cmd.rs` | 画面の 3 つの command |
+| `cmd/register_link_cmd.rs` | 画面の 4 つの command |
 
 ## 45.2 決まり
 
@@ -80,7 +80,7 @@
 - 鍵はブラウザーからコピーして貼る。`connect` が成功した後、コピーの中身（クリップボード）の文字が貼った鍵と同じときだけ空にする。違う物が入っていれば触らない。比べるときは、前後の空白を除く。
 - クリップボードを開いたまま、読む・比べる・空にするを続けて行う。その間はほかのアプリが中身を替えられないので、別の物を消すことは無い。画面の側の `navigator.clipboard` では、読むのと消すのが別々になる。
 - ほかのアプリが開いていれば、50 ミリ秒ずつあけて 5 回まで試す。空にできなくても、つながったことは変えず、鍵が残ったかもしれないことを画面へ返す。そのときだけ、画面が別の文字をコピーするよう案内する。
-- Windows のコピーの履歴（Win+V）と、ほかの PC との共有に入った分は消えない。[配布の手順書](../msi-distribution-runbook.md)の「Square につなぐ」が、共有を先に切り、つながらなかったときは別の文字をコピーし、終わりに履歴を消す。
+- Windows のコピーの履歴（Win+V）と、ほかの PC との共有に入った分は消えない。[配布の手順書](../msi-distribution-runbook.md)の「Square に接続する」が、共有を先に切り、別の文字をコピーし、終わりに履歴を消す。
 
 ## 45.3 関数
 
@@ -102,6 +102,7 @@ fn LinkState::new(release: bool) -> LinkState   // default() は new(!cfg!(debug
 fn check_key(db: &Mutex<DbConnection>, state: &LinkState, key: &str) -> Result<KeyShops, LinkError>
 fn connect(db: &Mutex<DbConnection>, state: &LinkState, key: &str, shop_id: &str) -> Result<bool, LinkError>  // コピーの中身に鍵が残ったかもしれなければ true
 fn current(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Option<LinkView>, LinkError>
+fn recheck(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Option<LinkView>, LinkError>
 fn open(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Link, LinkError>
 ```
 
@@ -109,13 +110,15 @@ fn open(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Link, LinkError>
 
 DB の Mutex は、記録を読む間と書く間だけ取り、通信の間は放す。
 
-**check_key**: 何も保存しない。鍵の形を見て、店舗の一覧を読み、営業中の店舗だけを選ぶ。記録が在ればその店舗だけを返し、選んだ中に無ければ「前につないだ店舗を確認できない」として断る。違う店の鍵のときも、その店舗が営業中でないときも、これに当たる。記録が無ければ、選んだ店舗を全部返し、1 つも無ければ断る。
+**check_key**: 何も保存しない。鍵の形を見て、店舗の一覧を読み、営業中の店舗だけを選ぶ。記録が在ればその店舗だけを返し、選んだ中に無ければ「前につないだ店舗を確認できない」として断る。違う店の鍵のときも、その店舗が営業中でないときも、これに当たる。記録が無ければ、選んだ店舗から、事業者と店舗の名がどちらも空の物を除いて返し、1 つも無ければ断る。名が無いと、店の人が自分の店かを確かめられず、つなぐと後から替えられないためだ。
 
 **connect**: `check_key` と同じことをもう一度行い、`shop_id` が返る店舗の中に在ることを確かめる。次に DB の lock を取り、その中で記録を読み直す。通信の前と後で店舗の記録が替わっていれば、鍵も記録も書かずに断る。見るのは記録だけで、同じなら、確かめた店舗をそのまま書いてよい。鍵を資格情報に、続けて記録を DB に書き、lock を放す。終わりに `problem` とコピーの中身を空にする（SPEC-LINK-D7）。鍵を書けなければ、記録を書かずに失敗を返す。記録を書けなければ、店舗の記録は前のまま残る。初めてなら「まだつないでいない」ままで、もう一度貼れば続けられる。復元の時に、つなぐ途中の要求そのものを止めるのは L8 が持つ。
 
 **current**: 通信しない。記録が無ければ `None`。鍵が無ければ `needs_reconnect`、鍵の置き場を読めなければ `unreachable`、在れば `problem` の値を添えて返す。
 
-**open**: 記録と鍵を読み、店舗の一覧を 1 回読む。`problem` を書くのは `open` と `connect` だけ。仕事の途中で鍵が使えなくなったときは、次の `open` で画面の状態が替わる。
+**recheck**: 設定の画面が、開いた時の本当の状態を見せるために使う。`current` だけだと、起動の後に 1 度も確かめていない間も「問題なし」になる。記録を 1 回だけ読み、`open` と同じ確かめをして、その回の結果を返事の `problem` にする。`open` と `current` を続けて呼ぶ形にはしない。`open` が記録を読めずに終わり、`current` が読めると、確かめていないのに「問題なし」と返すためだ。記録が無ければ `None`、鍵が無ければ `needs_reconnect` で、どちらも通信しない。DB の失敗は、そのまま返す。
+
+**open**: 記録と鍵を読み、店舗の一覧を 1 回読む。`problem` を書くのは、`open` と `recheck` が使う同じ確かめと、`connect` だけ。仕事の途中で鍵が使えなくなったときは、次の `open` で画面の状態が替わる。
 
 | 結果 | 返す値 | `problem` |
 |---|---|---|
@@ -146,14 +149,15 @@ fn with_db<T>(db: &Mutex<DbConnection>, link: &Link, work: impl FnOnce(&mut DbCo
 
 ## 45.5 command
 
-**処理ステップ**: 3 つとも `register_link_cmd.rs` に置く。45.3 の同じ役の関数を 1 つ呼び、結果を下の型と文に直すところまでを、同期の関数 1 つにする。`async fn` は、それを `spawn_blocking` に渡すだけにする。
+**処理ステップ**: 4 つとも `register_link_cmd.rs` に置く。45.3 の同じ役の関数を 1 つ呼び、結果を下の型と文に直すところまでを、同期の関数 1 つにする。`async fn` は、それを `spawn_blocking` に渡すだけにする。
 
 **シグネチャ**:
 
 ```text
 async fn check_register_key(request: CheckRegisterKeyRequest) -> Result<RegisterKeyShops, CmdError>
 async fn connect_register(request: ConnectRegisterRequest) -> Result<ConnectRegisterResult, CmdError>
-async fn get_register_link() -> Result<Option<RegisterLinkView>, CmdError>
+async fn get_register_link() -> Result<Option<RegisterLinkView>, CmdError>     // current。通信しない
+async fn check_register_link() -> Result<Option<RegisterLinkView>, CmdError>   // recheck。Square に 1 回確かめる
 ```
 
 - 受ける: `CheckRegisterKeyRequest { key }`、`ConnectRegisterRequest { key, shop_id }`。どちらも `Debug` で鍵を出さない。
@@ -161,14 +165,14 @@ async fn get_register_link() -> Result<Option<RegisterLinkView>, CmdError>
 
 | 失敗 | `kind` | 文 |
 |---|---|---|
-| 鍵の形が違う | `validation` | 鍵を読み取れませんでした。Square の画面で、もう一度コピーして貼ってください |
-| 401・403 | `validation` | この鍵ではつながりません。Square の画面で「Production」の鍵をコピーしてください |
-| 記録の店舗が、営業中の店舗の中に無い（違う店の鍵を含む） | `validation` | 前につないだ店舗を確認できません。Square で店と営業状態を確かめてください |
-| 記録が無く営業中の店舗も無い、`shop_id` が一覧に無い、確かめた後に記録が変わった | `validation` | つなげる店が見つかりません。もう一度「確かめる」を押してください |
-| ほかの通信の失敗の全部 | `internal` | Square につながりません。インターネットを確かめて、もう一度押してください |
-| 資格情報に書けない | `internal` | 鍵をこの PC に保存できませんでした |
+| 鍵の形が違う | `validation` | アクセストークンを読み取れませんでした。Squareの画面で、もう一度コピーして貼り付けてください。 |
+| 401・403 | `validation` | このアクセストークンでは接続できません。Squareの画面で「Production」のアクセストークンをコピーしてください。 |
+| 記録の店舗が、営業中の店舗の中に無い（違う店の鍵を含む） | `validation` | 前回接続した店舗を確認できません。Squareで店舗と営業状態を確認してください。 |
+| 記録が無く、名の在る営業中の店舗も無い、`shop_id` が一覧に無い、確かめた後に記録が変わった | `validation` | 接続できる店舗が見つかりません。もう一度「確認」を押してください。 |
+| ほかの通信の失敗の全部 | `internal` | Squareに接続できません。インターネット接続を確認して、もう一度お試しください。 |
+| 資格情報に書けない | `internal` | アクセストークンをこのパソコンに保存できませんでした。もう一度お試しください。 |
 | DB の失敗、記録を読めない | `internal` | ほかの command の DB の失敗と同じ文 |
-| 処理が途中で落ちた | `internal` | レジとの接続の処理を終えられませんでした。もう一度お試しください |
+| 処理が途中で落ちた | `internal` | レジとの接続処理を完了できませんでした。もう一度お試しください。 |
 
 ## 45.6 やらないこと
 

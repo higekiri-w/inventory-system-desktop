@@ -42,7 +42,7 @@ pub(crate) enum LinkError {
     NeedsReconnect,
     /// 前につないだ店舗が、貼られた鍵で見えない
     AnotherShop,
-    /// 営業中の店舗が無い、選んだ店舗が無い、確かめている間に記録が替わった
+    /// 名の在る営業中の店舗が無い、選んだ店舗が無い、確かめている間に記録が替わった
     NoShop,
     Unreachable,
     KeyNotSaved(std::io::Error),
@@ -73,7 +73,7 @@ pub(crate) struct LinkState {
     host: String,
     key_name: String,
     waits: Waits,
-    /// memory だけに置く。書くのは `open` と `connect` だけ
+    /// memory だけに置く。書くのは `check_shop`（`open` と `recheck`）と `connect` だけ
     problem: Mutex<Option<LinkProblem>>,
 }
 
@@ -145,6 +145,9 @@ fn verify(
         if shops.is_empty() {
             return Err(LinkError::AnotherShop);
         }
+    } else {
+        // 名が無いと自分の店か確かめられず、つなぐと後から替えられない
+        shops.retain(|shop| !(shop.seller.trim().is_empty() && shop.name.trim().is_empty()));
     }
     if shops.is_empty() {
         return Err(LinkError::NoShop);
@@ -219,6 +222,23 @@ pub(crate) fn current(
     }))
 }
 
+/// 今の接続を、Square に 1 回確かめてから返す。記録か鍵が無ければ通信しない。
+/// `open` と `current` を続けて呼ばないのは、前だけが DB で失敗すると、確かめずに「問題なし」と返すため（45 §45.3）
+pub(crate) fn recheck(
+    db: &Mutex<DbConnection>,
+    state: &LinkState,
+) -> Result<Option<LinkView>, LinkError> {
+    let Some(record) = read_record(&*lock(db)?)? else {
+        return Ok(None);
+    };
+    let (_, problem) = check_shop(state, record.location_id);
+    Ok(Some(LinkView {
+        seller: record.seller,
+        shop: record.shop,
+        problem,
+    }))
+}
+
 fn read_key(state: &LinkState) -> Result<Secret, LinkError> {
     secret_store::load(&state.key_name)
         .map_err(|error| {
@@ -231,13 +251,22 @@ fn read_key(state: &LinkState) -> Result<Secret, LinkError> {
 /// 仕事のひとまとまりごとに呼び、鍵と店舗を確かめてから通信の口を渡す
 pub(crate) fn open(db: &Mutex<DbConnection>, state: &LinkState) -> Result<Link, LinkError> {
     let record = read_record(&*lock(db)?)?.ok_or(LinkError::NotConnected)?;
-    let opened = open_shop(state, record.location_id);
-    *state.problem() = match &opened {
+    check_shop(state, record.location_id).0
+}
+
+/// 記録の店舗を確かめ、その回の結果を `problem` にも置く
+fn check_shop(
+    state: &LinkState,
+    location_id: String,
+) -> (Result<Link, LinkError>, Option<LinkProblem>) {
+    let opened = open_shop(state, location_id);
+    let problem = match &opened {
         Ok(_) => None,
         Err(LinkError::NeedsReconnect) => Some(LinkProblem::NeedsReconnect),
         Err(_) => Some(LinkProblem::Unreachable),
     };
-    opened
+    *state.problem() = problem;
+    (opened, problem)
 }
 
 fn open_shop(state: &LinkState, location_id: String) -> Result<Link, LinkError> {
@@ -365,7 +394,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::Pc;
     use super::*;
-    use crate::io::square_api::fake::{error, shops, FakeSquare, Reply};
+    use crate::io::square_api::fake::{error, shops, status, FakeSquare, Reply};
     use serial_test::serial;
     use std::sync::{mpsc, Arc};
 
@@ -536,6 +565,55 @@ mod tests {
     }
 
     #[test]
+    #[serial(clipboard)]
+    fn test_req905_link_first_time_needs_a_shop_name() {
+        // REQ-905 / 45 §45.3: 初めてなら、事業者と店舗の名がどちらも空の店舗を出さず、つながない
+        let seen = |shops: &[(&str, &str, &str)]| {
+            let locations: Vec<_> = shops
+                .iter()
+                .map(|(id, seller, name)| {
+                    serde_json::json!({"id": id, "business_name": seller, "name": name, "status": "ACTIVE"})
+                })
+                .collect();
+            serde_json::json!({ "locations": locations }).to_string()
+        };
+        let pc = Pc::new();
+        for body in [
+            r#"{"locations":[{"id":"L1","status":"ACTIVE"}]}"#.to_string(),
+            seen(&[("L1", " ", "\u{3000}")]),
+        ] {
+            let square = FakeSquare::start(vec![status(200, &body), status(200, &body)]);
+            let state = pc.start(&square);
+            let checked = check_key(&pc.db, &state, KEY);
+            assert!(matches!(checked, Err(LinkError::NoShop)), "{checked:?}");
+            let joined = connect(&pc.db, &state, KEY, "L1");
+            assert!(matches!(joined, Err(LinkError::NoShop)), "{joined:?}");
+            assert_eq!((pc.record(), pc.key()), (None, None));
+        }
+
+        // 片方の名が在れば選べる
+        let body = seen(&[("L1", "", ""), ("L2", "事業者", ""), ("L3", "", "店")]);
+        let square = FakeSquare::start(vec![status(200, &body), status(200, &body)]);
+        let state = pc.start(&square);
+        let found = check_key(&pc.db, &state, KEY).unwrap();
+        let ids: Vec<_> = found.shops.iter().map(|shop| shop.id.as_str()).collect();
+        assert_eq!(ids, ["L2", "L3"]);
+        connect(&pc.db, &state, KEY, "L3").unwrap();
+        assert_eq!(pc.key().as_deref(), Some(KEY));
+
+        // つなぎ直しは、記録の店舗だけを見るので、名が空でも通る
+        let pc = connected();
+        let body = seen(&[("L1", "", "")]);
+        let square = FakeSquare::start(vec![status(200, &body), status(200, &body)]);
+        let state = pc.start(&square);
+        let found = check_key(&pc.db, &state, NEXT_KEY).unwrap();
+        assert!(found.connected_before);
+        assert_eq!(found.shops[0].id, "L1");
+        connect(&pc.db, &state, NEXT_KEY, "L1").unwrap();
+        assert_eq!(pc.key().as_deref(), Some(NEXT_KEY));
+    }
+
+    #[test]
     fn test_req905_link_refuses_before_and_after_calling() {
         // REQ-905 / 45 §45.5: 鍵の形と読めない記録は、通信の前に断る。断られた鍵と、つながらないことを分ける
         let pc = Pc::new();
@@ -616,7 +694,7 @@ mod tests {
         // REQ-905 / 45 §45.3: 鍵を書けなければ、記録も書かない
         for pc in [Pc::new(), connected()] {
             // 名が変わった店舗。記録を先に書くと、ここが替わる
-            let renamed: Reply = crate::io::square_api::fake::status(
+            let renamed: Reply = status(
                 200,
                 r#"{"locations":[{"id":"L1","name":"新しい名","business_name":"新しい名","status":"ACTIVE"}]}"#,
             );
@@ -633,8 +711,151 @@ mod tests {
 
     #[test]
     #[serial(clipboard)]
+    fn test_req905_link_record_save_failure_can_be_retried() {
+        // REQ-905 / 45 §45.3: 店舗を書けなければ、つながったと言わず、コピーの中身も消さない。もう一度貼れば続けられる
+        for pc in [Pc::new(), connected()] {
+            // 名が変わった店舗。書けたら、記録がここで替わる
+            let renamed = || {
+                status(
+                    200,
+                    r#"{"locations":[{"id":"L1","name":"新しい名","business_name":"新しい名","status":"ACTIVE"}]}"#,
+                )
+            };
+            let before = pc.record();
+            let square = FakeSquare::start(vec![renamed(), renamed()]);
+            let state = pc.start(&square);
+            let sql = |sql: &str| pc.db.lock().unwrap().execute_batch(sql).unwrap();
+            sql("CREATE TRIGGER refuse_link BEFORE INSERT ON app_settings
+                 WHEN NEW.key = 'register_link' BEGIN SELECT RAISE(ABORT, '合成の失敗'); END");
+            clipboard::put(NEXT_KEY);
+            let failed = connect(&pc.db, &state, NEXT_KEY, "L1");
+            assert!(matches!(failed, Err(LinkError::Db(_))), "{failed:?}");
+            assert_eq!(pc.record(), before);
+            assert_eq!(clipboard::text(), NEXT_KEY);
+            if before.is_none() {
+                assert_eq!(current(&pc.db, &state).unwrap(), None);
+            }
+
+            sql("DROP TRIGGER refuse_link");
+            assert!(!connect(&pc.db, &state, NEXT_KEY, "L1").unwrap());
+            assert!(pc.record().unwrap().contains("新しい名"));
+            assert_eq!(pc.key().as_deref(), Some(NEXT_KEY));
+            assert_eq!(clipboard::text(), "");
+        }
+    }
+
+    #[test]
+    #[serial(clipboard)]
+    fn test_req905_link_misshaped_shops_are_unreachable() {
+        // REQ-905 / 45 SPEC-LINK-D6: 読めない成功の応答を「店が無い」と取り違え、鍵が悪いと案内しない
+        let pc = connected();
+        for body in [
+            r#"{"locations":{}}"#,
+            r#"{"locations":[{"name":"店"}]}"#,
+            r#"{"locations":null}"#,
+            r#""店""#,
+        ] {
+            let square = FakeSquare::start((0..3).map(|_| status(200, body)).collect());
+            let state = pc.start(&square);
+            let checked = check_key(&pc.db, &state, NEXT_KEY);
+            assert!(
+                matches!(checked, Err(LinkError::Unreachable)),
+                "{body}: {checked:?}"
+            );
+            let joined = connect(&pc.db, &state, NEXT_KEY, "L1");
+            assert!(
+                matches!(joined, Err(LinkError::Unreachable)),
+                "{body}: {joined:?}"
+            );
+            let opened = open_error(&pc, &state);
+            assert!(
+                matches!(opened, LinkError::Unreachable),
+                "{body}: {opened:?}"
+            );
+            let problem = current(&pc.db, &state).unwrap().unwrap().problem;
+            assert_eq!(problem, Some(LinkProblem::Unreachable), "{body}");
+            assert_eq!(pc.record().as_deref(), Some(L1));
+            assert_eq!(pc.key().as_deref(), Some(KEY));
+        }
+
+        // Square は、無い欄を省く。`{}` だけは 0 件
+        let pc = Pc::new();
+        let square = FakeSquare::start(vec![status(200, "{}")]);
+        let none = check_key(&pc.db, &pc.start(&square), KEY).unwrap_err();
+        assert!(matches!(none, LinkError::NoShop), "{none:?}");
+    }
+
+    /// 次の 1 回の読取りだけを断つ
+    fn interrupt_next_read(db: &Mutex<DbConnection>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static CUT: AtomicBool = AtomicBool::new(false);
+        unsafe extern "C" fn cut_once(_: *mut std::ffi::c_void) -> std::ffi::c_int {
+            CUT.swap(false, Ordering::SeqCst).into()
+        }
+        CUT.store(true, Ordering::SeqCst);
+        let conn = db.lock().unwrap();
+        // SAFETY: `conn` は開いている。渡す関数は 'static で、引数の pointer を使わない
+        unsafe {
+            rusqlite::ffi::sqlite3_progress_handler(
+                conn.handle(),
+                1,
+                Some(cut_once),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+
+    #[test]
+    #[serial(clipboard)]
+    fn test_req905_link_recheck_asks_square() {
+        // REQ-905 / 45 §45.3: 起動の直後でも、覚えている状態でなく、Square に確かめた今の結果を返す
+        let pc = connected();
+        let square = FakeSquare::start(vec![
+            active("L1"),
+            error(401, "UNAUTHORIZED"),
+            error(503, "DOWN"),
+        ]);
+        let state = pc.start(&square);
+        for problem in [
+            None,
+            Some(LinkProblem::NeedsReconnect),
+            Some(LinkProblem::Unreachable),
+        ] {
+            let seen = recheck(&pc.db, &state).unwrap();
+            let expected = LinkView {
+                seller: "L1 の事業者".to_string(),
+                shop: "L1 の店".to_string(),
+                problem,
+            };
+            assert_eq!(seen, Some(expected));
+            // `open` と同じく、続く `current` も同じ答えになる
+            assert_eq!(current(&pc.db, &state).unwrap(), seen);
+        }
+        assert_eq!(square.received().len(), 3);
+
+        // 鍵が在り、問題が空のまま、記録の読取りだけが失敗した。確かめていないので「問題なし」と言わない
+        let square = FakeSquare::start(vec![active("L1")]);
+        let state = pc.start(&square);
+        interrupt_next_read(&pc.db);
+        let failed = recheck(&pc.db, &state);
+        assert!(matches!(failed, Err(LinkError::Db(_))), "{failed:?}");
+        assert_eq!(recheck(&pc.db, &state).unwrap().unwrap().problem, None);
+
+        // 記録か鍵が無ければ、通信しない
+        let pc = Pc::new();
+        let square = FakeSquare::start(vec![active("L1")]);
+        let state = pc.start(&square);
+        assert_eq!(recheck(&pc.db, &state).unwrap(), None);
+        set_record(&pc.db, Some(L1));
+        let seen = recheck(&pc.db, &state).unwrap().unwrap();
+        assert_eq!(seen.problem, Some(LinkProblem::NeedsReconnect));
+        assert_eq!(square.received().len(), 0);
+    }
+
+    #[test]
+    #[serial(clipboard)]
     fn test_req905_link_problem_follows_open() {
-        // REQ-905 / 45 §45.3: `problem` を書くのは `open` と `connect` だけ
+        // REQ-905 / 45 §45.3: `problem` を書くのは、`open`・`recheck` の確かめと `connect` だけ
         let pc = connected();
         let square = FakeSquare::start(vec![
             error(401, "UNAUTHORIZED"),
@@ -748,7 +969,7 @@ mod tests {
         // REQ-905 / ADR SPEC-SQ-D1: 通信の間、DB の Mutex を持たない
         let pc = Pc::new();
         let (tell, told) = mpsc::channel();
-        let replies = (0..3)
+        let replies = (0..4)
             .map(|_| {
                 let (db, tell) = (Arc::clone(&pc.db), tell.clone());
                 after(
@@ -762,9 +983,10 @@ mod tests {
         check_key(&pc.db, &state, KEY).unwrap();
         connect(&pc.db, &state, KEY, "L1").unwrap();
         open(&pc.db, &state).unwrap();
+        recheck(&pc.db, &state).unwrap();
         drop(tell);
         let free: Vec<bool> = told.try_iter().collect();
-        assert_eq!(free, [true, true, true]);
+        assert_eq!(free, [true; 4]);
     }
 
     #[test]

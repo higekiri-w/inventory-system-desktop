@@ -361,6 +361,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::register_link_cmd::check_register_key,
         cmd::register_link_cmd::connect_register,
         cmd::register_link_cmd::get_register_link,
+        cmd::register_link_cmd::check_register_link,
         // CMD-15: 会計の読取り
         cmd::register_sales_cmd::read_register_sales,
     ]);
@@ -1814,6 +1815,7 @@ pub fn run() {
             cmd::register_link_cmd::check_register_key,
             cmd::register_link_cmd::connect_register,
             cmd::register_link_cmd::get_register_link,
+            cmd::register_link_cmd::check_register_link,
             // CMD-15: 会計の読取り
             cmd::register_sales_cmd::read_register_sales,
         ])
