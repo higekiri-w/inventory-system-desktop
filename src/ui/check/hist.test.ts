@@ -169,7 +169,9 @@ const back: Record<string, (a: never) => unknown> = {
     // eslint-disable-next-line @typescript-eslint/only-throw-error -- 裏側は CmdError をそのまま投げる
     if (r.business_date !== day()) throw { ...err("validation"), message: LATE };
     const id = ++made;
-    world.rows.unshift(ct("adjusted", r.product_code, id, r.count_value));
+    world.rows.unshift(
+      ct("adjusted", r.product_code, id, r.count_value, { date: r.business_date }),
+    );
     goodOf(r.product_code).stock_quantity = r.count_value;
     return { id, stock: r.count_value };
   },
@@ -1572,17 +1574,23 @@ const COUNTED = (n: number, date: string) => [
   { request: { product_code: "K-1", count_value: n, business_date: date } },
 ];
 const MOVED = (date: string) => query({ product_codes: ["K-1"], date_from: date });
-it.each(["決める", "失敗した後の「もう一度保存」", "離れて戻ってから決める"])(
-  "REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 日をまたいだ打ちかけの数は、今日の数にしない。出入りを読み直し、打ち直せば決められる（%s）",
-  async (way) => {
+it.each<[string, How | ""]>([
+  ["決める", ""],
+  ["離れて戻ってから決める", ""],
+  ["失敗した後の「もう一度保存」", "broken"],
+  ["書けずに返事を失った後の「もう一度保存」", "gone"],
+  ["書けたのに返事を失った後の「もう一度保存」", "wrote"],
+])(
+  "REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 日をまたいだ打ちかけの数は、今日の数にしない。商品と出入りを読み直し、打ち直せば決められる（%s）",
+  async (way, how) => {
     world.rows = [mv("disposed", "K-1", 2, -1, 9, { ref: 1 })];
     await open();
     await goodsRow(1);
     await press("gpane", "在庫数を直す");
     await type(job(), "5");
     expect([note(), ggo()]).toEqual(["今日、1玉捨てました。", true]);
-    if (way.startsWith("失敗")) {
-      next = [["save_stock_count", "broken"]];
+    if (how) {
+      next = [["save_stock_count", how]];
       await click($("ggo"));
     }
     if (way.startsWith("離れて")) {
@@ -1595,9 +1603,9 @@ it.each(["決める", "失敗した後の「もう一度保存」", "離れて�
     }
     took();
     hold = ["list_stock_history"];
-    await click($(way.startsWith("失敗") ? "lostdo" : "ggo"), way.startsWith("離れて") ? 0 : DAY);
-    // 打った日のまま送るので、裏側が断る。出入りは、今日の分を読む
-    expect(took()).toEqual([COUNTED(5, TODAY), MOVED(NEXT)]);
+    await click($(how ? "lostdo" : "ggo"), way.startsWith("離れて") ? 0 : DAY);
+    // 打った日のまま送るので、裏側が断る。前の日に書けていたかもしれないので、商品も読む。出入りは、今日の分
+    expect(took()).toEqual([COUNTED(5, TODAY), PRODUCT("K-1"), MOVED(NEXT)]);
     expect([alert(), job()?.value, note(), ggo()]).toEqual([LATE, "5", "", false]);
     await free();
     hold = [];
@@ -1605,11 +1613,15 @@ it.each(["決める", "失敗した後の「もう一度保存」", "離れて�
     enter(job());
     await click($("ggo"));
     expect([alert(), note(), ggo(), names()]).toEqual([LATE, "", false, []]);
-    await type(job(), "4");
+    // 書けていたら、棚に在る 9 へ直す。今の数と同じとは言わない
+    const [was, n] = how === "wrote" ? [5, 9] : [9, 4];
+    await type(job(), String(n));
     expect([alert(), ggo()]).toEqual(["", true]);
     await click($("ggo"));
-    expect(took()[0]).toEqual(COUNTED(4, NEXT));
-    expect(text($("gpane").querySelector(".big"))).toBe("前9→後4玉");
+    expect(took()[0]).toEqual(COUNTED(n, NEXT));
+    expect(text($("gpane").querySelector(".big"))).toBe(`前${was}→後${n}玉`);
+    expect(goodOf("K-1").stock_quantity).toBe(n);
+    expect([recent()[0], marks()]).toEqual([`今日 数を直した${n}玉${UN}`, [true, false]]);
   },
 );
 it("REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 開いたまま日が替わり、替わった後に打った数は、出入りを読み直してから、今日の数として決められる", async () => {

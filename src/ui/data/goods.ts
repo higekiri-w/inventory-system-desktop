@@ -219,8 +219,7 @@ export const askCount = (i: Item, whole: number, date: string) => {
 };
 export const askUncount = <N = Partial<Item>>(i: Item, id: number, read?: Read<N>) =>
   then(i, commands.cancelStockCount(id), read);
-/** 数の取り消しの返事を失った時。その日の動きに、まだ在れば null。
- *  ponytail: 1 商品の 1 日の動きは 200 件までとみなす。越える商品が出たら、件数も見る */
+/** 数の取り消しの返事を失った時。その日の動きに、まだ在れば null */
 export const lookUncount = (i: Item, id: number, date: string) =>
   commands
     .listStockHistory({

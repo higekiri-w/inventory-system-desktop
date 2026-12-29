@@ -1490,19 +1490,20 @@ function write(
       shownAgain();
     },
     refused: (why) => {
-      if (S.job) {
-        nextDay(S.job);
+      const mine = !!S.job;
+      if (S.job && !nextDay(S.job)) {
         shownAgain(why, true);
         return;
       }
-      // もう取り消してあるときも断られる。今の値にすれば、前の値も、動きの行も消える
+      // もう取り消してあるときも断られる。今の値にすれば、前の値も、動きの行も消える。
+      // 日が替わって数を断られた時も読む。返事を失った前の日の数が、書けていることがある
       send<Partial<Item>>({
         read: true,
         ask: () => askNow(i),
         done: (now) => {
           saveItem(i, now);
           S.said = "";
-          shownAgain(why);
+          shownAgain(why, mine);
         },
         refused: () => undefined,
       });
