@@ -311,7 +311,7 @@
   .tiles button { font-size: 16px; } #slist .item, #shead th:nth-child(2) { padding-left: 12px; } #slist.gs .item { padding-left: 10px; } #sspan { margin-left: auto !important; } #ssum { margin-left: auto; } #ssum:not([hidden]) + #sspan { margin-left: 0 !important; } #ssum[aria-pressed="true"] { background: var(--ink) !important; color: #fff; }
   #ktable thead th { padding-left: 4px !important; padding-right: 4px !important; } #ktable thead .num { padding-right: 10px !important; }
   #xlist td { font-size: 18px; padding-right: 8px; } #xlist td:nth-child(8) { padding: 0; } #xlist td:nth-child(4) { padding-right: 10px; }
-  #wlist td { font-size: 18px; white-space: nowrap; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist td:nth-child(4) { white-space: normal; word-break: auto-phrase; } #wlist .pick { font-size: 18px !important; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+  #wlist td { font-size: 18px; white-space: nowrap; } #wlist td[colspan] { white-space: normal; overflow-wrap: anywhere; } #wlist td:nth-child(3) { padding-left: 8px; } #wlist td:nth-child(4) { white-space: normal; word-break: auto-phrase; } #wlist .pick { font-size: 18px !important; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
   .pane .ask button.sub2 { background: #fff; border: 1px solid var(--line); } .pane .ask button.sub2:hover { background: #e6edf4; } #vpane input { text-align: left !important; width: 100% !important; font-size: 20px !important; height: 46px !important; } #dlg, #pickdlg { border: 0; border-radius: 10px; box-shadow: 0 12px 40px #0005; }
   /* ホーム */
   .home ul { border-top: 1px solid var(--line); } .home li { gap: 18px; padding: 16px 4px; border-bottom-color: var(--rule); } #todo svg { width: 28px; height: 28px; flex: none; margin-top: 2px; color: #444; }
@@ -422,7 +422,7 @@
   col.x1 { width: 112px; } col.x2 { width: 88px; } col.x3 { width: 104px; } col.x4 { width: 104px; } col.x5 { width: 102px; } col.x6 { width: 96px; } col.x7 { width: 44px; }
   col.q1 { width: 100px; } col.q3 { width: 104px; } col.q4 { width: 76px; } col.q5 { width: 112px; } col.q6 { width: 120px; } col.q7 { width: 144px; }
   col.j2 { width: 164px; } col.j3 { width: 104px; } col.j4 { width: 76px; } col.j5 { width: 74px; } col.j6 { width: 142px; }
-  col.w1 { width: 102px; } col.w2 { width: 90px; } col.w4 { width: 112px; } col.w5 { width: 96px; } col.w6 { width: 108px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
+  col.w1 { width: 102px; } col.w2 { width: 90px; } col.w4 { width: 112px; } col.w5 { width: 108px; } col.w6 { width: 108px; } col.h1 { width: 108px; } col.h2 { width: 156px; }
   #list td.num { white-space: normal; }  /* 9999セット と 〜99,999円 は、となりに重ねずに折る */
   @container list (max-width: 860px) { col.g1, col.b1, col.t1 { width: 124px; } col.g5, col.b3 { width: 76px; } col.b2 { width: 96px; } col.t3 { width: 100px; } }
   @container list (max-width: 940px) { #cal { padding: 14px 12px 16px !important; } #cal .grid:not(.yr) > * { padding: 4px 2px 4px 0; } #cal .grid:not(.yr) i { padding-left: 4px; } }  /* 1 日 5 桁の額が入る。6 桁は約束しない。測った大きさ（check/tour.mjs の SIZES）では、窓 960 だけ、となりの額に 7px 掛かる */

@@ -234,6 +234,16 @@ function look() {
       // 在庫の履歴の日付。となりの時刻に左の余白が無いので、太い字で数えても 2px は空ける
       for (const e of main.querySelectorAll("#wlist tr td:first-child"))
         see("#wlist の日付", e.textContent, style(e).fontSize, inner(e) - 2);
+      // 同じく増減。m の商品の、いちばん長い数。同梱の書体で入ればよい（控えの書体は、読めなかったときだけ）
+      for (const e of main.querySelectorAll("#wlist td:nth-child(5) b"))
+        for (const t of ["＋9999.99", "−9999.99"]) {
+          const need = sum([...t].map(NOTO)) * px(style(e).fontSize);
+          const room = inner(e.parentElement);
+          assert.ok(
+            need <= room,
+            `履歴の増減「${t}」（${need.toFixed(1)}px）が、${room}px に入らない`,
+          );
+        }
       // 毎日とる時刻の、出る言葉の全部。24 は、browser が「▼」に使う幅の見込み
       for (const o of main.querySelectorAll("#utime option")) {
         const e = o.parentElement;
@@ -400,6 +410,10 @@ assert.match($("list").textContent, /900×600mm赤/);
 look();
 go("hist");
 look();
+// 読めない訳や、探した長い字は、1 行に入らないので折る。折れないと、一覧が横に動く
+put($("wq"), "見本に無い字".repeat(9));
+const { whiteSpace, overflowWrap } = x.w.getComputedStyle(one("#wlist td[colspan]"));
+assert.deepEqual([whiteSpace, overflowWrap], ["normal", "anywhere"], "履歴の一覧の文が折れない");
 // 取り消した後の、入れ直す数
 go("goods");
 see(`#gpane ${act("loss")}`);
