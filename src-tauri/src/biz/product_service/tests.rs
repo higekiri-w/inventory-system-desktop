@@ -1950,6 +1950,186 @@ fn test_wholesaler_req108_name_and_cutoff_validation() {
     assert_eq!(names, ["問屋 A2", "問屋 B", "問屋 C"]);
 }
 
+/// 種類・見出し・中身・保存後の行（名と、問屋か境）・書込み
+type PartnerWrite = (
+    &'static str,
+    &'static str,
+    serde_json::Value,
+    serde_json::Value,
+    fn(&DbConnection) -> Result<(), BizError>,
+);
+
+/// `partner_db` への書込み。取引先の画面がふだん送る形を全部入れる
+fn partner_writes() -> [PartnerWrite; 9] {
+    use serde_json::json;
+    [
+        (
+            "supplier_create",
+            "取引先を追加しました: 乙",
+            json!({ "supplier_id": 3 }),
+            json!(["乙", 1]),
+            |c| create_supplier(c, " 乙 ".into(), Some(1)).map(drop),
+        ),
+        (
+            "supplier_create",
+            "取引先を追加しました: 乙",
+            json!({ "supplier_id": 3 }),
+            json!(["乙", null]),
+            |c| create_supplier(c, "乙".into(), None).map(drop),
+        ),
+        (
+            "wholesaler_create",
+            "問屋を追加しました: 東",
+            json!({ "wholesaler_id": 3 }),
+            json!(["東", "12-31"]),
+            |c| create_wholesaler(c, " 東 ", Some("12-31")).map(drop),
+        ),
+        (
+            "wholesaler_update",
+            "問屋を変更しました: 北店",
+            json!({ "wholesaler_id": 1, "old_name": "北", "new_name": "北店", "old_year_end_cutoff": "12-20", "new_year_end_cutoff": "12-20" }),
+            json!(["北店", "12-20"]),
+            |c| update_wholesaler(c, 1, "北店", Some("12-20")).map(drop),
+        ),
+        (
+            "wholesaler_update",
+            "問屋を変更しました: 北",
+            json!({ "wholesaler_id": 1, "old_name": "北", "new_name": "北", "old_year_end_cutoff": "12-20", "new_year_end_cutoff": "12-31" }),
+            json!(["北", "12-31"]),
+            |c| update_wholesaler(c, 1, "北", Some("12-31")).map(drop),
+        ),
+        (
+            "wholesaler_update",
+            "問屋を変更しました: 北",
+            json!({ "wholesaler_id": 1, "old_name": "北", "new_name": "北", "old_year_end_cutoff": "12-20", "new_year_end_cutoff": null }),
+            json!(["北", null]),
+            |c| update_wholesaler(c, 1, "北", None).map(drop),
+        ),
+        (
+            "supplier_wholesaler_update",
+            "取引先の問屋を変更しました: 甲",
+            json!({ "supplier_id": 1, "old_wholesaler_id": 1, "new_wholesaler_id": 2 }),
+            json!(["甲", 2]),
+            |c| set_supplier_default_wholesaler(c, 1, Some(2)),
+        ),
+        (
+            "supplier_wholesaler_update",
+            "取引先の問屋を変更しました: 甲",
+            json!({ "supplier_id": 1, "old_wholesaler_id": 1, "new_wholesaler_id": null }),
+            json!(["甲", null]),
+            |c| set_supplier_default_wholesaler(c, 1, None),
+        ),
+        (
+            "supplier_wholesaler_update",
+            "取引先の問屋を変更しました: 丙",
+            json!({ "supplier_id": 2, "old_wholesaler_id": null, "new_wholesaler_id": 1 }),
+            json!(["丙", 1]),
+            |c| set_supplier_default_wholesaler(c, 2, Some(1)),
+        ),
+    ]
+}
+
+/// 問屋「北」（1、12-20）・「南」（2）と、北に結んだメーカー「甲」（1）・問屋の無い「丙」（2）が在る DB
+fn partner_db() -> (tempfile::TempDir, DbConnection) {
+    let (dir, conn) = setup_test_db();
+    conn.execute_batch(
+        "INSERT INTO wholesalers (name, year_end_cutoff, created_at) VALUES
+           ('北', '12-20', '2026-12-01T09:00:00'), ('南', NULL, '2026-12-01T09:00:00');
+         INSERT INTO suppliers (name, created_at, default_wholesaler_id) VALUES
+           ('甲', '2026-12-01T09:00:00', 1), ('丙', '2026-12-01T09:00:00', NULL);
+         DELETE FROM operation_logs;",
+    )
+    .unwrap();
+    (dir, conn)
+}
+
+fn partner_state(conn: &DbConnection) -> Vec<Vec<rusqlite::types::Value>> {
+    ["suppliers", "wholesalers", "operation_logs"]
+        .iter()
+        .flat_map(|t| {
+            crate::db::test_support::dump(conn, &format!("SELECT * FROM {t} ORDER BY id"))
+        })
+        .collect()
+}
+
+#[test]
+fn test_partner_write_logs_once_with_before_and_after_req106_req107_req108() {
+    // REQ-106・107・108・901 / 30 §4.7.8（SPEC-SUP-D9）・71 §71.12: 1 回の書込みに記録が 1 行。「最後の記録」が進む
+    for (kind, summary, detail, saved, write) in partner_writes() {
+        let (_dir, conn) = partner_db();
+        assert_eq!(crate::mnt::backup::last_operation_at(&conn).unwrap(), None);
+        write(&conn).unwrap();
+        let logs: Vec<(String, String, String)> = conn
+            .prepare("SELECT operation_type, summary, detail_json FROM operation_logs")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(logs.len(), 1, "{summary}");
+        assert_eq!((logs[0].0.as_str(), logs[0].1.as_str()), (kind, summary));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&logs[0].2).unwrap(),
+            detail
+        );
+        let (table, id, column) = if kind.starts_with("supplier") {
+            ("suppliers", &detail["supplier_id"], "default_wholesaler_id")
+        } else {
+            ("wholesalers", &detail["wholesaler_id"], "year_end_cutoff")
+        };
+        let row: String = conn
+            .query_row(
+                &format!("SELECT json_array(name, {column}) FROM {table} WHERE id = {id}"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(row, saved.to_string(), "{summary}");
+        assert!(crate::mnt::backup::last_operation_at(&conn)
+            .unwrap()
+            .is_some());
+    }
+}
+
+#[test]
+fn test_partner_write_without_change_logs_nothing_req106_req107_req108() {
+    // REQ-106・107・108 / 30 §4.7.8: 値が変わらないときと断ったときは、何も書かない
+    let (_dir, conn) = partner_db();
+    let before = partner_state(&conn);
+    assert_eq!(
+        create_supplier(&conn, " 甲 ".into(), Some(2)).unwrap().id,
+        1
+    );
+    update_wholesaler(&conn, 1, " 北 ", Some(" 12-20 ")).unwrap();
+    set_supplier_default_wholesaler(&conn, 1, Some(1)).unwrap();
+    assert!(create_wholesaler(&conn, "北", None).is_err());
+    assert!(update_wholesaler(&conn, 2, "北", None).is_err());
+    assert!(update_wholesaler(&conn, 9, "西", None).is_err());
+    assert!(create_supplier(&conn, "乙".into(), Some(9)).is_err());
+    assert!(set_supplier_default_wholesaler(&conn, 1, Some(9)).is_err());
+    assert!(set_supplier_default_wholesaler(&conn, 9, None).is_err());
+    assert_eq!(partner_state(&conn), before);
+}
+
+#[test]
+fn test_partner_write_rolls_back_when_the_log_fails_req106_req107_req108() {
+    // REQ-106・107・108 / 30 §4.7.8: 記録を書けなければ、変更も戻す
+    for (_, summary, _, _, write) in partner_writes() {
+        let (_dir, conn) = partner_db();
+        let before = partner_state(&conn);
+        conn.execute_batch(
+            "CREATE TRIGGER fail_log BEFORE INSERT ON operation_logs
+             BEGIN SELECT RAISE(ABORT, 'fail'); END;",
+        )
+        .unwrap();
+        assert!(
+            matches!(write(&conn), Err(BizError::DatabaseError(_))),
+            "{summary}"
+        );
+        assert_eq!(partner_state(&conn), before, "{summary}");
+    }
+}
+
 #[test]
 fn test_rename_supplier_trims_and_rejects_empty_req107() {
     let (_dir, mut conn) = setup_test_db();

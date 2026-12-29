@@ -23,6 +23,24 @@ pub fn list_suppliers(conn: &DbConnection) -> Result<Vec<product_repo::Supplier>
     product_repo::list_suppliers(conn).map_err(BizError::from)
 }
 
+/// 足す・替えるときの操作ログを、書込みと同じ TX に書く（30 §4.7.8）。
+/// 呼ぶ 4 つは `&DbConnection` を受けるので、`unchecked_transaction` で始める。TX の中からは呼ばない
+fn write_log(
+    tx: &DbConnection,
+    operation_type: &str,
+    summary: String,
+    detail: serde_json::Value,
+) -> Result<(), DbError> {
+    system_repo::insert_operation_log(
+        tx,
+        &NewOperationLog {
+            operation_type: operation_type.to_string(),
+            summary,
+            detail_json: Some(detail.to_string()),
+        },
+    )
+}
+
 fn check_wholesaler(conn: &DbConnection, id: Option<i64>) -> Result<(), BizError> {
     if let Some(id) = id {
         product_repo::find_wholesaler_by_id(conn, id)?
@@ -31,7 +49,7 @@ fn check_wholesaler(conn: &DbConnection, id: Option<i64>) -> Result<(), BizError
     Ok(())
 }
 
-/// 取引先名を正規化し、同名がなければ、いつもの問屋つきで作成する。同名があれば変えずに返す。
+/// 取引先名を正規化し、同名がなければ、いつもの問屋つきで作成して操作ログを書く（30 §4.7.8）。同名があれば変えずに返す。
 pub fn create_supplier(
     conn: &DbConnection,
     name: String,
@@ -44,8 +62,22 @@ pub fn create_supplier(
         ));
     }
     check_wholesaler(conn, default_wholesaler_id)?;
-    product_repo::find_or_create_supplier(conn, trimmed, default_wholesaler_id)
-        .map_err(BizError::from)
+    if let Some(known) = product_repo::list_suppliers(conn)?
+        .into_iter()
+        .find(|supplier| supplier.name == trimmed)
+    {
+        return Ok(known);
+    }
+    let tx = conn.unchecked_transaction().map_err(DbError::from)?;
+    let made = product_repo::find_or_create_supplier(&tx, trimmed, default_wholesaler_id)?;
+    write_log(
+        &tx,
+        "supplier_create",
+        format!("取引先を追加しました: {}", made.name),
+        serde_json::json!({ "supplier_id": made.id }),
+    )?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(made)
 }
 
 /// 取引先名を改名し、同一 transaction で監査ログを記録する。
@@ -150,17 +182,26 @@ fn normalize_wholesaler(
     Ok((name.to_string(), cutoff.map(str::to_string)))
 }
 
-/// 問屋を作る（30 §4.7.7）
+/// 問屋を作り、操作ログを書く（30 §4.7.7・§4.7.8）
 pub fn create_wholesaler(
     conn: &DbConnection,
     name: &str,
     year_end_cutoff: Option<&str>,
 ) -> Result<product_repo::Wholesaler, BizError> {
     let (name, cutoff) = normalize_wholesaler(conn, None, name, year_end_cutoff)?;
-    product_repo::insert_wholesaler(conn, &name, cutoff.as_deref()).map_err(BizError::from)
+    let tx = conn.unchecked_transaction().map_err(DbError::from)?;
+    let made = product_repo::insert_wholesaler(&tx, &name, cutoff.as_deref())?;
+    write_log(
+        &tx,
+        "wholesaler_create",
+        format!("問屋を追加しました: {}", made.name),
+        serde_json::json!({ "wholesaler_id": made.id }),
+    )?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(made)
 }
 
-/// 問屋の名前と年内の境を変える（同値は書かない。30 §4.7.7）
+/// 問屋の名前と年内の境を変え、操作ログを書く（同値は書かない。30 §4.7.7・§4.7.8）
 pub fn update_wholesaler(
     conn: &DbConnection,
     wholesaler_id: i64,
@@ -176,12 +217,26 @@ pub fn update_wholesaler(
         year_end_cutoff: cutoff,
     };
     if updated != existing {
+        let tx = conn.unchecked_transaction().map_err(DbError::from)?;
         product_repo::update_wholesaler(
-            conn,
+            &tx,
             wholesaler_id,
             &updated.name,
             updated.year_end_cutoff.as_deref(),
         )?;
+        write_log(
+            &tx,
+            "wholesaler_update",
+            format!("問屋を変更しました: {}", updated.name),
+            serde_json::json!({
+                "wholesaler_id": wholesaler_id,
+                "old_name": existing.name,
+                "new_name": updated.name,
+                "old_year_end_cutoff": existing.year_end_cutoff,
+                "new_year_end_cutoff": updated.year_end_cutoff,
+            }),
+        )?;
+        tx.commit().map_err(DbError::from)?;
     }
     Ok(updated)
 }
@@ -257,15 +312,32 @@ pub fn list_suppliers_with_usage(conn: &DbConnection) -> Result<Vec<SupplierWith
         .collect())
 }
 
-/// いつもの問屋を決める。None は直接（30 §4.7.6）
+/// いつもの問屋を決め、操作ログを書く（同じ問屋なら書かない）。None は直接（30 §4.7.6・§4.7.8）
 pub fn set_supplier_default_wholesaler(
     conn: &DbConnection,
     supplier_id: i64,
     wholesaler_id: Option<i64>,
 ) -> Result<(), BizError> {
     check_wholesaler(conn, wholesaler_id)?;
-    if !product_repo::set_supplier_default_wholesaler(conn, supplier_id, wholesaler_id)? {
-        return Err(BizError::NotFound("取引先が見つかりません".to_string()));
+    let before = product_repo::list_suppliers_with_usage(conn)?
+        .into_iter()
+        .find(|row| row.supplier.id == supplier_id)
+        .ok_or_else(|| BizError::NotFound("取引先が見つかりません".to_string()))?;
+    if before.default_wholesaler_id == wholesaler_id {
+        return Ok(());
     }
+    let tx = conn.unchecked_transaction().map_err(DbError::from)?;
+    product_repo::set_supplier_default_wholesaler(&tx, supplier_id, wholesaler_id)?;
+    write_log(
+        &tx,
+        "supplier_wholesaler_update",
+        format!("取引先の問屋を変更しました: {}", before.supplier.name),
+        serde_json::json!({
+            "supplier_id": supplier_id,
+            "old_wholesaler_id": before.default_wholesaler_id,
+            "new_wholesaler_id": wholesaler_id,
+        }),
+    )?;
+    tx.commit().map_err(DbError::from)?;
     Ok(())
 }
