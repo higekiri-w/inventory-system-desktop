@@ -5,6 +5,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StockHistoryGroup, StockHistoryQuery, StockHistoryRow } from "../../lib/bindings";
 import { todayText } from "../data/hist";
+import { poke } from "./mouse";
 
 const good = (key: string, name: string, o: object = {}) => ({
   ...{ product_code: key, name, jan_code: null as string | null, instore_code: null },
@@ -1005,17 +1006,18 @@ it("UI-WRITE-D7・UI-HIST-D6: 入れ直す数の欄は、入った時も、マ�
   const b = redoBox();
   if (!b) throw new Error("数の欄が無い");
   const range = () => [b.selectionStart, b.selectionEnd];
-  b.focus();
-  expect(range()).toEqual([0, 1]);
-  b.blur();
-  // browser は、押した時と離した時に、選んだ範囲を外してカーソルを置く
-  b.focus();
-  b.setSelectionRange(1, 1);
-  await click(b);
-  expect(range()).toEqual([0, 1]);
-  b.setSelectionRange(1, 1);
-  await click(b);
-  expect(range()).toEqual([1, 1]);
+  // code から入った後に押した時と、ほかの所から押して入った時
+  for (const code of [true, false]) {
+    b.blur();
+    if (code) {
+      b.focus();
+      expect(range()).toEqual([0, 1]);
+    }
+    await poke(b, click);
+    expect(range()).toEqual([0, 1]);
+    await poke(b, click);
+    expect(range()).toEqual([1, 1]);
+  }
 });
 it("UI-WRITE-D7・UI-HIST-D6: 入れ直す数は、0 から減らしても動かない。＋ で動かした数は選んであり、一覧の返事をはさんでも、続けて打てば置き換わる", async () => {
   await disposed({}, [10, 8]);

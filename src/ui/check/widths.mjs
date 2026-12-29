@@ -338,7 +338,7 @@ for (const t of [
   "#slist の升 2", // 商品ごとの番号
 ])
   assert.ok(did.has(t), `計算していない所: ${t}`);
-// 商品（在庫数・廃棄、知らせる数、ばらす数）・仕入れ・売上・設定・登録
+// 商品（在庫数・廃棄、知らせる数、ばらす数）・仕入れ・売上・設定・登録・履歴
 assert.deepEqual(
   [...ringed],
   [
@@ -350,6 +350,7 @@ assert.deepEqual(
     "#spane [data-shelf]",
     "#cpane [data-low]",
     "#rqty",
+    "#wpane [data-redo][data-u][data-max]",
   ],
   "輪を見た欄",
 );
