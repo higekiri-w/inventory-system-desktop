@@ -1071,7 +1071,8 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
     <Ask title={ask}>
       <div>
         {type === "price" ? (
-          <label>
+          // label で囲まない。囲むと、「円」を押した時に、mousedown の無い click だけが欄へ届き、pickAll が選べない
+          <span>
             <input
               className={cls}
               {...pickAll}
@@ -1081,7 +1082,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
               aria-label={ask}
             />{" "}
             円
-          </label>
+          </span>
         ) : (
           <Stepper>
             <Field

@@ -1487,3 +1487,49 @@ it("UI-WRITE-D7: 変換の途中の欄を押しても、browser の動きを止�
     2,
   ]);
 });
+
+// 直しの確かめ（c2686）
+/** 「円」の字を押す。browser は、押した時に欄の焦点を外す。label の中の字なら、click の後で欄へ焦点を移し、click だけを送る */
+const pokeYen = () => {
+  const at = [...$("gpane").querySelectorAll(".ask *")].find((e) =>
+    [...e.childNodes].some((x) => x.nodeType === 3 && x.textContent?.trim() === "円"),
+  );
+  if (!at) throw new Error("「円」が無い");
+  at.closest("label")?.addEventListener(
+    "click",
+    () => {
+      box()?.focus();
+    },
+    { once: true }, // 欄へ click を送るのは、happy-dom がする
+  );
+  const mouse = (t: string) => at.dispatchEvent(new MouseEvent(t, { bubbles: true, detail: 1 }));
+  mouse("mousedown");
+  (document.activeElement as HTMLElement | null)?.blur();
+  mouse("mouseup");
+  click(at);
+};
+it("UI-WRITE-D7・D8、REQ-205: 打ちかけの売価の横の「円」を押しても、続けて打った数が後ろにつながらない", async () => {
+  await open();
+  pick(1);
+  job("在庫数を直す", "9");
+  took();
+  set("K-2", { stock_quantity: 9 });
+  await ok({ id: 1, stock: 9 });
+  pick(0);
+  press("売価を変える");
+  type(box(), "7");
+  back(1);
+  took();
+  set("K-2", { stock_quantity: 8 });
+  await ok();
+  expect(document.activeElement === box()).toBe(true); // 取り消した後は、アプリが焦点を戻す
+  pokeYen();
+  if (document.activeElement === box()) type(box(), "800"); // 欄に焦点が無ければ、打った字はどこにも入らない
+  expect(box()?.value).toBe("7");
+  // 欄そのものを押せば、置き換わる
+  poke(box() ?? $("q"));
+  type(box(), "800");
+  click($("ggo"));
+  expect(took()).toEqual([price("K-1", 800)]);
+  await no(denied);
+});

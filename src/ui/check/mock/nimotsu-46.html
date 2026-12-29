@@ -1040,7 +1040,7 @@ function gpane(keep = begun()) {  // keep なら、欄と訳を作り直さな�
   }
   const typed = keep && $("gpane").querySelector(".ask");
   $("gpane").innerHTML = `<h2 tabindex="-1">${headOf(i)}</h2>${i.supplier ? `<p class="quiet">${esc(i.supplier)}</p>` : ""}<p class="label">${(job?.type ?? still(i)?.at) === "price" ? "売価" : "店の在庫"}</p><p class="big ${(job?.type ?? still(i)?.at) === "price" ? "yen" : ""}">${big()}</p>${still(i) ? `<p class="un1"><span>${still(i).at === "gone" ? `✓ 廃番 ${still(i).a} → ${still(i).b}` : "✓"}</span>${unb(i)}</p>` : ""}`
-    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<div><label><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</label></div>` : `<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" && have(i) >= 0 ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
+    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<div><span><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</span></div>` : `<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" && have(i) >= 0 ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
       : noteEdit ? `<div class="ask"><strong style="font-size:20px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo drop")}</div>` : lowEdit ? lowPane(i) : recent(i) + slim2([[i.unit === "m" ? "1mの売価" : "売価", `${i.price}円`], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["元の原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ...(i.supplier ? [["問屋", dealer(i.supplier)]] : []), [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.code ? [["品番", esc(i.code)]] : []), ...(i.note ? [["備考", esc(i.note)]] : [])])
       + (!listed() ? "" : (i.tagWait ? `<div class="ask"><strong>値札を <span style="margin-left:6px">${mark(`${i.price}円に替える`)}</span></strong>${btn("tagged", "替えた", "main")}</div>` : "")
       + (onceDue(i) ? ask("原価を戻しますか", btn("oncego", `元の${i.once.cost}円に戻す`, "main"), btn("oncekeep", `${i.cost}円のままにする`, "sub2")) : "")
@@ -2490,7 +2490,7 @@ $("ugo").addEventListener("click", () => { if (rl) { rl = null; usaid = ""; upai
 
 // エラーは打った欄のすぐ下に出す。下の帯には、合計と結果だけを出す。
 function err(input, text) {
-  const at = input.closest(".form") ? input.closest(".step") ?? input : input.closest(".two") ?? input.closest(".step") ?? input.closest(".named") ?? input.closest("label") ?? input;
+  const at = input.closest(".form") ? input.closest(".step") ?? input : input.closest(".two") ?? input.closest(".step") ?? input.closest(".named") ?? input.closest("label, .ask div > span") ?? input;
   if (at.nextElementSibling?.className === "err") at.nextElementSibling.remove();
   input.classList.toggle("bad", !!text);
   if (text) { at.insertAdjacentHTML("afterend", `<p class="err" role="alert"><span class="ng">${text}</span></p>`); input.focus(); }
