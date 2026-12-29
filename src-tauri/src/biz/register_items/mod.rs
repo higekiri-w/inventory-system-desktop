@@ -64,7 +64,7 @@ fn old_tag(product: &RegisterProduct) -> Option<i64> {
         .filter(|old| *old > 0 && product.most_stock > 0)
 }
 
-/// 「値札がまだ」。棚の札が分からない時も、今の売価の札はまだ貼っていない（D3）
+/// 「値札がまだ」。棚の札が今の売価と同じか分からない時も知らせる（D3）
 fn tag_waits(product: &RegisterProduct) -> bool {
     let unsure = product.old_tag_price == Some(TAG_UNSURE) && product.selling_price > 0;
     old_tag(product).is_some() || (unsure && product.most_stock > 0)

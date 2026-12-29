@@ -860,10 +860,20 @@ fn test_old_tag_price_req402_cancelled_first_price_is_not_sent() {
     w.rest();
     assert_eq!((w.at("v001"), w.tag("p")), (Some(500), Some(500)));
 
-    // 初めて付けた印は、消した額として返さない
+    // 初めて付けた印は、消した額として返さず、取り消しでも受けない
     let mut w = start(0, 5);
     w.reprice("p", 500);
     assert_eq!(tag_replaced(&mut w.conn, "p", 500).unwrap(), None);
+    let undone = undo_tag_replaced(&mut w.conn, "p", TAG_FIRST, 500);
+    assert!(undone.is_err(), "返していない印を戻した");
+    // 控えを戻しても、初めて付けた印は残り、取り消した額を送らない
+    let mut w = start(0, 5);
+    w.reprice("p", 500);
+    let old = w.backup();
+    w.restore(&old);
+    w.reprice("p", 0);
+    w.calm(1);
+    assert_eq!((w.live().len(), w.state("p").as_str()), (0, "zero"));
 
     // 在庫が 0 の間に付けても、取り消しても同じ。知らせは、数えた後に出る
     let mut w = start(0, 0);
