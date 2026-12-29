@@ -1347,6 +1347,9 @@ function typeNew({ $, click, nav, row, put, w }) {
     ["cut", "cutstop", 2],
   ]) {
     act(a);
+    // 「やめる」は、欄の横でなく、欄の下の行に置く
+    if (stop === "stop")
+      assert.equal(pane.querySelector("[data-act=stop]").previousElementSibling.tagName, "DIV", a);
     const boxes = [...pane.querySelectorAll("input")];
     assert.equal(boxes.length, count, a);
     for (const e of boxes) {

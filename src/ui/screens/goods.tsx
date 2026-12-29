@@ -1067,11 +1067,10 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
   const { ask } = jobs[type];
   const bad = errs[""];
   const cls = useMark(!!bad, "bad");
-  const err = bad && <Err>{bad}</Err>;
   return (
     <Ask title={ask}>
-      {type === "price" ? (
-        <>
+      <div>
+        {type === "price" ? (
           <label>
             <input
               className={cls}
@@ -1083,10 +1082,7 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
             />{" "}
             円
           </label>
-          {err}
-        </>
-      ) : (
-        <div>
+        ) : (
           <Stepper>
             <Field
               {...pickAll}
@@ -1099,9 +1095,9 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
               aria-label={ask}
             />
           </Stepper>
-          {err}
-        </div>
-      )}
+        )}
+        {bad && <Err>{bad}</Err>}
+      </div>
       <Btn act="stop" cls="undo drop">
         やめる
       </Btn>
