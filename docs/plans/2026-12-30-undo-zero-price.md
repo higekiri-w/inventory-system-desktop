@@ -54,7 +54,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | `db/product_repo.rs` | `ProductUpdates` の `old_tag_price` の説明だけ。意味は 37 の D3 を指す |
 | `biz/register_items/tests.rs` | 試験を 1 つ足す（T1）。今ある試験は変えない |
 | `biz/register_items/tests/world.rs` | 乱数の試験の世界に、アプリが持つはずの印（`marks`）を、製品の列とは別に持たせる。初めて付けた間は貼ったとみなし、0 円へ戻した後は、札が分からないとする。空の棚への入荷と「替えた」で消し、控えと一緒に戻す。送る売価と「値札がまだ」が、世界の札と合うかの確かめを足す |
-| `docs/function-design/37-biz-register-items.md`・`20-io-product-repo.md`・`30-biz-product-service.md`、`docs/db-design/master-tables.md` | この計画と一緒に直した。20 と 30 は、列の説明を繰り返さず、37 の D3 を指す |
+| `docs/function-design/37-biz-register-items.md`・`20-io-product-repo.md`・`30-biz-product-service.md`、`docs/db-design/master-tables.md`、`docs/adr/2026-12-18-square-register.md` | この計画と一緒に直した。20 と 30 は、列の説明を繰り返さず、37 の D3 を指す。ADR は、SPEC-SQ-D3 の「値札と売価」に例外を 1 文足した |
 | `docs/function-design/90-traceability.md` | 試験の名から作り直す（生成） |
 
 売価を書く道は、商品の画面・レジの値に合わせる処理（`update_product_in`）と、まとめての価格改定・商品 CSV・仕入れの差額の承諾（`revise_price_in`）の 2 つで、どちらも `old_tag_after` を通る。`apply_stock_change` は、値を見ずに消すので変えない。列・索引・起点の版・command・`bindings.ts`・画面・依存も変えない。
@@ -121,8 +121,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Design Readiness
 
-- 引用する設計正本: [37](../function-design/37-biz-register-items.md) の SPEC-RITEM-D2・D3・D5・D7・D8 と「受け入れる穴」、[20](../function-design/20-io-product-repo.md) の `ProductUpdates`、[30](../function-design/30-biz-product-service.md) §4.4・§4.4.1、[31](../function-design/31-biz-inventory-service.md) §12.2、[52](../function-design/52-ui-write.md) の UI-WRITE-D8、[商品の表](../db-design/master-tables.md)。
-- 必要な設計成果物: 37 の D3・「受け入れる穴」・「L3c に渡すこと」、商品の表の `old_tag_price`、20・30 の列の説明をこの PR で直した。31・52 は、決め方を 37 に任せているので足りる。
+- 引用する設計正本: [37](../function-design/37-biz-register-items.md) の SPEC-RITEM-D2・D3・D5・D7・D8 と「受け入れる穴」、[20](../function-design/20-io-product-repo.md) の `ProductUpdates`、[30](../function-design/30-biz-product-service.md) §4.4・§4.4.1、[31](../function-design/31-biz-inventory-service.md) §12.2、[52](../function-design/52-ui-write.md) の UI-WRITE-D8、[商品の表](../db-design/master-tables.md)、[ADR](../adr/2026-12-18-square-register.md) の SPEC-SQ-D3。
+- 必要な設計成果物: 37 の D3・「受け入れる穴」・「L3c に渡すこと」、商品の表の `old_tag_price`、20・30 の列の説明、ADR の SPEC-SQ-D3 の例外をこの PR で直した。31・52 は、決め方を 37 に任せているので足りる。
 - plan にしかない durable な判断の昇格先: 採った形と、採らなかった形の訳は、37 の D3 に書いた。
 - 確かめた前提: 負の数は今まで書かれず、印と取り違える値は無い（売価は 0 円以上で、`old_tag_after` は売価からだけ作り、`undo_tag_replaced` は 0 円以下を断る）。列に CHECK は無い。値の意味を読む製品の code は、`product_service.rs` と `register_items/mod.rs` だけ（`rg old_tag src-tauri/src`。ほかは渡すか、NULL を書くだけ）。決まりは、棚の札を別に持つ計算で、値付け・取り消し・札を貼る・「替えた」とその取り消し・売り切れ・入荷・数え直し・控えの復元を総当たりした。今より悪くなるのは、下の「owner に見せる物」の 2 つの形だけだった。隔離した写しに製品の code と試験を入れ、`cargo slot test --lib` が全部通った（2026-12-30）。
 - 時計の版 `77b06272`: 送る額は同じ `values_of` から取り、`old_tags` を読む所は `differences` のほかに無い。確かめる商品の数（`to_look`）にも、「値札がまだ」は入らない。だから、時計の側で直す物は無い。ぶつかるのは、`differences` の `old_tags` の行、`world.rs` の `restore` の頭、37 の「関数」の `tag_replaced` の行（どれも、時計が隣の行を直している）。写しに当てて両方の直しを残すと、値札・乱数・時計の試験が通った（2026-12-30）。後に入る側が、両方を残す。
@@ -142,6 +142,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | SPEC-RITEM-D3（「値札がまだ」） | 37 | `tag_waits`・`differences` | T1、乱数の試験 | 非対象（同上） |
 | SPEC-RITEM-D3（「替えた」と、その取り消し） | 37 | `tag_replaced`・`undo_tag_replaced` | T1、今ある `test_old_tag_price_req402_refuses_an_outdated_price`・`test_old_tag_price_req402_undo_sends_the_old_price_again` | 非対象（ボタンは L3c） |
 | SPEC-RITEM-D3（売り切れの後の入荷で消す） | 37、31 §12.2 | 変えない（`apply_stock_change`） | T1、今ある `test_old_tag_price_req402_waits_until_the_tag_is_replaced` | 非対象 |
+| SPEC-SQ-D3（値札を替えた品から送る。一度取り消した品は例外） | ADR | `old_tag_after`・`old_tag`・`tag_waits` | T1、今ある `test_old_tag_price_req402_waits_until_the_tag_is_replaced` | 非対象（同上） |
 | SPEC-RITEM-D2（0 円は送らない） | 37 | 変えない（`judge`） | T1 | 非対象 |
 | SPEC-RITEM-D5（返事を失った登録は、同じ中身で送り直す） | 37 | 変えない（`next`） | 今ある `test_register_items_req402_lost_reply_never_creates_twice` | 非対象 |
 | SPEC-RITEM-D7（レジに合わせる） | 37 | 変えない | 乱数の試験 | 非対象 |
