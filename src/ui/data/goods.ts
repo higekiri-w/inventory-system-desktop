@@ -282,7 +282,7 @@ export const cancelAsk = <T>(
         if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
         const r = v.status === "ok" && take();
         // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる
-        if (!r) throw new Error("取り消した後を確かめられない");
+        if (!r) throw new Error("取り消した後の状態を確認できない");
         return r;
       });
     });
