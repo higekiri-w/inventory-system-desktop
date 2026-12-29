@@ -178,6 +178,7 @@ it("REQ-905: 初めて: 確かめると店が出て、名を見て選んだ店�
   expect(took()).toEqual([]);
   click(pick("別の事業者", "二号店"));
   expect(took()).toEqual([join("L2")]);
+  expect(pane()).toContain("つないでいます");
   expect(boxLive()).toBe(false);
   const old = box();
   await ok({ key_left_in_clipboard: false });
@@ -249,6 +250,8 @@ it("REQ-905: 鍵が古い: 前と同じ店なら、聞かずにつなぐ。コ�
   press("鍵を貼り直す");
   expect(document.activeElement === box()).toBe(true);
   paste(KEY);
+  press("つなぎ直す", 400); // 続け押し
+  expect(took()).toEqual([]);
   press("つなぎ直す");
   expect(took()).toEqual([check()]);
   await no(err("internal", "Square につながりません。"));

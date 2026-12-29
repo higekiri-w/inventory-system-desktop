@@ -18,7 +18,8 @@ export async function open(scene = "", edit = (js) => js, width = 1024, store) {
   if (store) Object.defineProperty(w, "localStorage", { value: store });
   w.document.write(html.replace(script[0], ""));
   w.print = () => {};
-  new Function("window", "document", edit(script[1]))(w, w.document);
+  const later = w.setTimeout.bind(w); // 閉じた後に動かない
+  new Function("window", "document", "setTimeout", edit(script[1]))(w, w.document, later);
   const d = w.document;
   const $ = (id) => d.getElementById(id);
   const click = (e, detail = 1) => {
