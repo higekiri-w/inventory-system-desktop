@@ -848,6 +848,8 @@ fn test_old_tag_price_req402_cancelled_first_price_is_not_sent() {
     assert_eq!((zero.at("v001"), zero.found().old_tags), (Some(600), 1));
     // 「替えた」の取り消しでも戻る。送る額は変わらない
     w.replace("p");
+    let cleared = w.pressed.get("p").map(|(_, old, _)| *old);
+    assert_eq!(cleared, Some(TAG_UNSURE), "消した印を返す");
     assert_eq!(w.state("p"), "");
     w.undo("p");
     w.rest();
