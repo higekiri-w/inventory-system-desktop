@@ -229,35 +229,32 @@ const again = (l: Line) =>
 // ---- 右の欄
 function Entry({
   box,
-  label,
   unit,
   children,
 }: {
   box: string;
-  label?: boolean;
   unit?: string;
   children: (cls: string | undefined) => ReactNode;
 }) {
   const ng = bad?.box === box ? bad.text : undefined;
   const field = children(ng && "bad");
-  const err = ng && <Err>{ng}</Err>;
-  return label ? (
-    <>
-      <label>
-        {field}
-        {unit}
-      </label>
-      {err}
-    </>
-  ) : (
+  return (
     <div>
-      <Stepper>{field}</Stepper>
-      {err}
+      {unit ? (
+        // label で囲まない（goods.tsx の JobAsk と同じ）
+        <span>
+          {field}
+          {unit}
+        </span>
+      ) : (
+        <Stepper>{field}</Stepper>
+      )}
+      {ng && <Err>{ng}</Err>}
     </div>
   );
 }
 const PriceBox = ({ l }: { l: Line }) => (
-  <Entry box="price" label unit=" 円">
+  <Entry box="price" unit=" 円">
     {(c) => (
       <input
         {...pickAll}
@@ -303,7 +300,7 @@ function Asks({ l }: { l: Line }) {
   if (edit === "cost")
     return (
       <Ask title="原価（税抜）">
-        <Entry box="cost" label unit=" 円">
+        <Entry box="cost" unit=" 円">
           {(c) => (
             <input
               {...pickAll}

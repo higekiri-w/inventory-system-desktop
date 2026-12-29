@@ -16,6 +16,7 @@ const ZIP = "ファスナー";
   row("blist", HOUSE);
   row("rows", ZIP);
   press("pane", "売価を変える");
+  assert.ok(!$("pane").querySelector(".ask label"), "「円」を押すと、売価の欄に入る");
   put($("pane").querySelector("[data-price]"), "");
   press("pane", "原価が違う");
   put($("pane").querySelector("[data-cost]"), 100);

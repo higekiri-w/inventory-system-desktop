@@ -832,11 +832,11 @@ const btn = (act, label, cls = "") => `<button type="button" data-act="${act}" c
 const undo = (act = "undo") => btn(act, "選び直す", "undo");
 const ask = (title, ...rest) => `<div class="ask"><strong>${mark(title)}</strong>${rest.join("")}</div>`;
 const told = (text, act) => `<div class="ask"><p>${text}</p>${act ?? ""}</div>`;
-const priceBox = l => `<label><input data-price inputmode="numeric" value="${priceOf(l) ?? ""}" aria-label="${l.i.name}の売価"> 円</label>`;
+const priceBox = l => `<div><span><input data-price inputmode="numeric" value="${priceOf(l) ?? ""}" aria-label="${l.i.name}の売価"> 円</span></div>`;
 function asks(l) {
   const i = l.i, u = i.unit, out = [], s = `${short(l)}${u}`, o = `${over(l)}${u}`;
   if (edit === "slip") return ask("伝票の数", `<div>${stepper(`<input data-slip data-u="${u}" inputmode="decimal" value="${l.slip ?? l.arrived ?? ""}" aria-label="伝票の数">`)}</div>`, btn("slipok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
-  if (edit === "cost") return ask("原価（税抜）", `<label><input data-cost inputmode="decimal" value="${i.cost}" aria-label="原価（税抜）"> 円</label>`, btn("costok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
+  if (edit === "cost") return ask("原価（税抜）", `<div><span><input data-cost inputmode="decimal" value="${i.cost}" aria-label="原価（税抜）"> 円</span></div>`, btn("costok", "決める", "main"), btn("noedit", "やめる", "undo drop"));
   if (edit === "price") return ask("新しい売価", priceBox(l), btn("priceok", "決める", "main"));
   if (short(l)) out.push(
     l.settled ? told(`足りない${s}は、伝票を直しました。`, undo()) :
