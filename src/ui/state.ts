@@ -41,8 +41,8 @@ export interface State {
   nshow: boolean;
   /** 選んでいるまとまり */
   ser: string | null;
-  /** whole は、裏側へ送る整数（m は cm） */
-  job: { type: string; v: number | null; whole: number } | null;
+  /** whole は、裏側へ送る整数（m は cm）。date は、数を打った日 */
+  job: { type: string; v: number | null; whole: number; date: string } | null;
   split: {
     n: number | null;
     to: { i: Item; n: number | null; per?: number; bad?: boolean }[];

@@ -1477,7 +1477,14 @@ function openRow(d: Delivery) {
 }
 /** 入れた 1 件を、記録の番号だけで読んで開く。一覧の 200 件より古くてもよい */
 export const openRecord = (id: number, what: string) => {
-  send({ read: true, what, ask: () => askRecord(id), done: openBox });
+  send({
+    read: true,
+    what,
+    ask: () => askRecord(id),
+    done: (d) => {
+      openBox(d);
+    },
+  });
 };
 /** 途中の 1 件を読んで開く。今在る物の中身を替える。物を 2 つにすると、道筋に残った古いほうを開いて直せる。
  *  名が替わった行は、今の名に替えて積む */

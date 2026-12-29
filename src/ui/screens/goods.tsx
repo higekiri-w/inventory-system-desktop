@@ -21,6 +21,9 @@ import {
   askPrice,
   askUncount,
   askUnloss,
+  lookUncount,
+  refuse,
+  unlossJob,
   deptName,
   finds,
   items,
@@ -197,7 +200,7 @@ function ready() {
   const v = S.job?.v ?? null;
   if (!S.job || v === null) return null;
   const { type } = S.job;
-  return jobs[type].ok(S.pick, v) ? { ...jobs[type], type, v, whole: S.job.whole } : null;
+  return jobs[type].ok(S.pick, v) ? { ...jobs[type], ...S.job, v } : null;
 }
 
 type Split = NonNullable<State["split"]>;
@@ -460,6 +463,13 @@ export function leave(): void {
   todays.stop();
   today = null;
   S.said = "";
+}
+/** 数を打った日と、出入りを読んだ日は、同じ 1 つの日（SPEC-STK-CNT-D5）。日が替わっていたら、打ってある数を捨て、出入りも次に読み直させる */
+function nextDay(job: NonNullable<State["job"]>) {
+  if (job.type !== "count" || job.date === now()) return false;
+  Object.assign(job, { v: null, date: now() });
+  today = null;
+  return true;
 }
 /** 数を決めてよい */
 const may = () => S.job?.type !== "count" || !!today?.ok;
@@ -1437,6 +1447,7 @@ function typed(box: HTMLInputElement) {
   const { job, split } = S;
   if (split) cutTyped(box, split);
   else if (job) {
+    if (nextDay(job)) readMoves();
     const { n, whole, why } = typedIn(box);
     Object.assign(job, { v: why ? null : n, whole });
     err(box, why || (job.v !== null && !ready() ? jobs[job.type].bad(job.v) : ""));
@@ -1460,16 +1471,16 @@ function paneKey(e: KeyboardEvent) {
   } else if (S.job?.v === null && !box.value.trim()) err(box, "数を打つ");
 }
 // ---- 書いて、直した行に前の値を残す（D-217）
-/** 送って、裏側の値に替える。keep は、書けた後に、前の値を残すか消す */
+/** 送って、裏側の値に替える。keep は、書けた後に、前の値を残すか消す。look は、返事を失った時に、書けたかを見る */
 function write(
   i: Item,
   ask: () => Promise<Reply<Wrote<unknown>>>,
   said: () => string,
   keep?: () => void,
+  look?: () => Promise<Reply<Wrote<unknown> | null>>,
 ) {
   send<Wrote<unknown>>({
-    what: i.name,
-    ask,
+    ...{ what: i.name, ask, look },
     done: ({ now }) => {
       saveItem(i, now);
       keep?.();
@@ -1480,6 +1491,7 @@ function write(
     },
     refused: (why) => {
       if (S.job) {
+        nextDay(S.job);
         shownAgain(why, true);
         return;
       }
@@ -1529,11 +1541,11 @@ const setGone = (i: Item, gone = !i.gone) => {
   );
 };
 /** 廃棄か、数え直し */
-const setStock = (i: Item, loss: boolean, whole: number) => {
+const setStock = (i: Item, loss: boolean, whole: number, date: string) => {
   const a = TEXT.stock(i);
   write(
     i,
-    loss ? askLoss(i, { whole }) : askCount(i, whole),
+    loss ? askLoss(i, { whole }) : askCount(i, whole, date),
     () => `${i.name}は、${TEXT.stock(i)}になりました。`,
     () => {
       note(i, "stock", a);
@@ -1554,21 +1566,20 @@ const unprice = (i: Item) => {
 };
 /** 前の数を書くのでなく、その行の記録を取り消す */
 const unrecord = (i: Item, e: Happened) => {
-  if (!own(e)) {
-    S.said = "";
-    shownAgain(
-      "日付が変わったため、取り消しませんでした。「在庫の履歴を見る」から取り消してください。",
-    );
-    return;
-  }
   const id = e.record ?? 0;
+  const loss = e.group === "disposed";
+  const past = refuse(
+    "日付が変わったため、取り消しませんでした。「在庫の履歴を見る」から取り消してください。",
+  );
   write(
     i,
-    () => (e.group === "disposed" ? askUnloss(i, id) : askUncount(i, id)),
+    // 送るたびに見る。日が替わった後の「もう一度保存」でも、前の日の記録は取り消さない
+    () => (!own(e) ? Promise.resolve(past) : loss ? askUnloss(i, id) : askUncount(i, id)),
     () => `${i.name}は、${TEXT.stock(i)}に戻りました。`,
     () => {
       forget(i, "stock");
     },
+    loss ? unlossJob(i, id).look : () => lookUncount(i, id, e.date),
   );
 };
 /** 打った数で知らせる。数が使えなければ、欄の下に出して false */
@@ -1676,7 +1687,7 @@ function press(act: string) {
   }
   if (act === "lowone" && !saveLow([i], i.name)) return;
   if (act === "lowname" && !saveLow(mates(i), serName(i))) return;
-  if (act in jobs) S.job = { type: act, v: null, whole: 0 };
+  if (act in jobs) S.job = { type: act, v: null, whole: 0, date: now() };
   today = null;
   ACTS[act]?.(i);
   if (act.startsWith("low") && act !== "lowedit") lowEdit = false;
@@ -1725,7 +1736,7 @@ function go() {
   if (S.split) cutrun(S.split);
   else if (r) {
     if (r.type === "price") setPrice(i, r.v);
-    else setStock(i, r.type === "loss", r.whole);
+    else setStock(i, r.type === "loss", r.whole, r.date);
     return;
   } else {
     const w = tagWin();

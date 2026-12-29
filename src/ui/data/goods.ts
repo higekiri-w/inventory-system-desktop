@@ -7,7 +7,7 @@ import {
 } from "../../lib/bindings";
 import { R2, noOf, seek, today } from "../shared";
 import { on } from "../state";
-import type { Job, Reply } from "./send";
+import type { Reply } from "./send";
 import type { Item, Move } from "./types";
 
 export { MAX_SELLING_PRICE } from "../../lib/bindings";
@@ -199,30 +199,39 @@ export interface Wrote<T, N = Partial<Item>> {
   now: N;
 }
 type Read<N> = (i: Item) => Promise<Reply<N>>;
-const then = <T, N = Partial<Item>>(
-  i: Item,
-  wrote: Promise<Reply<T>>,
-  read = askNow as unknown as Read<N>,
-) =>
-  wrote.then((r): Reply<Wrote<T, N>> | Promise<Reply<Wrote<T, N>>> =>
-    r.status === "error"
-      ? r
-      : read(i).then((p) =>
-          p.status === "error" ? p : { status: "ok", data: { v: r.data, now: p.data } },
-        ),
+/** 書けた返事 v に、読み直した商品を付ける */
+const after = <T, N = Partial<Item>>(i: Item, v: T, read = askNow as unknown as Read<N>) =>
+  read(i).then(
+    (p): Reply<Wrote<T, N>> =>
+      p.status === "error" ? p : { status: "ok", data: { v, now: p.data } },
   );
+const then = <T, N = Partial<Item>>(i: Item, wrote: Promise<Reply<T>>, read?: Read<N>) =>
+  wrote.then((r) => (r.status === "error" ? r : after(i, r.data, read)));
 export const askPrice = (i: Item, price: number) => {
   const req: ProductUpdateRequest_Deserialize = { selling_price: price };
   return then(i, commands.updateProduct(key(i), req));
 };
 export const askGone = (i: Item, gone: boolean) => then(i, commands.setDiscontinued(key(i), gone));
-/** 日付は、打った時の物。日をまたいで送り直すと、裏側が断る。whole は、m の商品なら cm */
-export const askCount = (i: Item, whole: number) => {
-  const req = { product_code: key(i), count_value: whole, business_date: today() };
+/** date は、数を打った日。日をまたいで送ると、裏側が断る（SPEC-STK-CNT-D5）。whole は、m の商品なら cm */
+export const askCount = (i: Item, whole: number, date: string) => {
+  const req = { product_code: key(i), count_value: whole, business_date: date };
   return () => then(i, commands.saveStockCount(req));
 };
 export const askUncount = <N = Partial<Item>>(i: Item, id: number, read?: Read<N>) =>
   then(i, commands.cancelStockCount(id), read);
+/** 数の取り消しの返事を失った時。その日の動きに、まだ在れば null。
+ *  ponytail: 1 商品の 1 日の動きは 200 件までとみなす。越える商品が出たら、件数も見る */
+export const lookUncount = (i: Item, id: number, date: string) =>
+  commands
+    .listStockHistory({
+      ...{ product_codes: [key(i)], group: null, date_from: date, date_to: date },
+      ...{ page: 1, per_page: 200 },
+    })
+    .then((r): Reply<Wrote<null> | null> | Promise<Reply<Wrote<null>>> => {
+      if (r.status === "error") return r;
+      const still = r.data.items.some((x) => x.item.count?.id === id);
+      return still ? { status: "ok", data: null } : after(i, null);
+    });
 /** 廃棄の 1 件。cost は 1/100円、whole は裏側の整数 */
 export interface Lost {
   date: string;
@@ -244,15 +253,47 @@ export const askLoss = <N = Partial<Item>>(
 };
 export const askUnloss = (i: Item, id: number) =>
   then(i, commands.cancelInventoryRecord("disposal_record", id));
-type Undone = Wrote<Lost, Partial<Item> | null>;
-/** 履歴から廃棄を取り消す（UI-HIST-D6）。入れ直すときの中身を、先に読んで持つ。読めなければ取り消さない。
- *  取り消したかは、いつも記録の canceled_at で決める。もう取り消してあれば、書けたときと同じに答える */
-export const unlossJob = (i: Item, id: number): Pick<Job<Undone>, "ask" | "look"> => {
-  let v: Lost;
-  const wrote = () =>
-    peek(i).then(
-      (p): Reply<Undone> => (p.status === "error" ? p : { status: "ok", data: { v, now: p.data } }),
-    );
+/** 裏側へ送らずに断る。画面は、裏側が断った時と同じに出す */
+export const refuse = (message: string): Reply<never> => ({
+  status: "error",
+  error: { kind: "validation", message, field: null, error_id: null, stocktake_recovery: null },
+});
+/** 業務の記録を 1 度だけ取り消す ask（UI-WRITE-D11 の 5）。look は、取り消してあるかを読み直し、まだなら null。wrote は、書けた返事の後に読む物。
+ *  断りか失敗の返事は、後の読取りより先に持つ。その読取りの返事を失っても、送り直さず、まだ取り消していないと分かってから出す。
+ *  await にしないのは、検査の見本が、その場で返事をするため */
+export const cancelAsk = <T>(
+  type: "disposal_record" | "receiving_record",
+  id: number,
+  look: () => Promise<Reply<T | null>>,
+  wrote = look,
+) => {
+  let no: Extract<Reply<never>, { status: "error" }> | null = null;
+  const take = () => {
+    const r = no;
+    no = null;
+    return r;
+  };
+  return (): Promise<Reply<T>> => {
+    const was = take();
+    if (was) return Promise.resolve(was);
+    return commands.cancelInventoryRecord(type, id).then((r) => {
+      if (r.status === "error") no = r;
+      return (no ? look() : wrote()).then((v): Reply<T> => {
+        if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
+        const r = v.status === "ok" && take();
+        // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる
+        if (!r) throw new Error("取り消した後を確かめられない");
+        return r;
+      });
+    });
+  };
+};
+/** 廃棄を取り消す。取り消したかは、いつも記録の canceled_at で決める。もう取り消してあれば、書けたときと同じに答える。
+ *  ask は、履歴の物。入れ直すときの中身を先に読んで持ち、読めなければ取り消さない（UI-HIST-D6） */
+export const unlossJob = <N = Partial<Item>>(i: Item, id: number, read?: Read<N>) => {
+  type Undone = Wrote<Lost | null, N>;
+  let v: Lost | null = null;
+  const wrote = () => after(i, v, read);
   const look = () =>
     commands.getDisposalRecord(id).then((r): Reply<Undone | null> | Promise<Reply<Undone>> => {
       if (r.status === "error") return r;
@@ -260,20 +301,13 @@ export const unlossJob = (i: Item, id: number): Pick<Job<Undone>, "ask" | "look"
       v = { date: r.data.disposal_date, cost: x.cost_price_centi, whole: x.quantity };
       return r.data.canceled_at === null ? { status: "ok", data: null } : wrote();
     });
+  const cancel = cancelAsk("disposal_record", id, look, wrote);
   const ask = () =>
-    look().then((r): Reply<Undone> | Promise<Reply<Undone>> => {
-      if (r.status === "error") return r;
-      if (r.data) return { status: "ok", data: r.data };
-      return commands
-        .cancelInventoryRecord("disposal_record", id)
-        .then((c): Reply<Undone> | Promise<Reply<Undone>> => {
-          if (c.status === "ok") return wrote();
-          if (typeof c.error === "string" || c.error.kind === "internal") return c;
-          return look().then(
-            (x): Reply<Undone> =>
-              x.status === "error" ? x : x.data ? { status: "ok", data: x.data } : c,
-          );
+    v
+      ? cancel()
+      : look().then((r): Reply<Undone> | Promise<Reply<Undone>> => {
+          if (r.status === "error") return r;
+          return r.data ? { status: "ok", data: r.data } : cancel();
         });
-    });
   return { ask, look };
 };

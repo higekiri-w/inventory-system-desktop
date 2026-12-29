@@ -23,6 +23,10 @@ interface Opt {
   ref?: number | null;
 }
 const TODAY = "2026-12-28";
+const NEXT = "2026-12-29";
+/** 時計の今日 */
+const day = () => (new Date().getDate() === 28 ? TODAY : NEXT);
+const LATE = "日付が変わりました。棚を見て、もう一度数を打ってください";
 /** 動き。n と after は、裏側の整数 */
 const mv = (
   group: StockHistoryGroup,
@@ -74,8 +78,8 @@ let world: {
 };
 let sent: [string, unknown][] = [];
 let checked = 0;
-/** 次の 1 回だけの返事。wrote は、書けたのに返事だけを失う */
-type How = "broken" | "denied" | "gone" | "wrote";
+/** 次の 1 回だけの返事。wrote は、書けたのに返事だけを失う。ok は、いつもの返事（後の回だけを替えるとき） */
+type How = "broken" | "denied" | "gone" | "wrote" | "ok";
 let next: [string, How][] = [];
 let hold: string[] = [];
 let waiting: (() => void)[] = [];
@@ -159,8 +163,11 @@ const back: Record<string, (a: never) => unknown> = {
   save_stock_count: ({
     request: r,
   }: {
-    request: { product_code: string; count_value: number };
+    request: { product_code: string; count_value: number; business_date: string };
   }) => {
+    // 裏側は、この PC の今日でない数を断る（35 の「計数の保存」）
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- 裏側は CmdError をそのまま投げる
+    if (r.business_date !== day()) throw { ...err("validation"), message: LATE };
     const id = ++made;
     world.rows.unshift(ct("adjusted", r.product_code, id, r.count_value));
     goodOf(r.product_code).stock_quantity = r.count_value;
@@ -294,7 +301,7 @@ beforeEach(() => {
       if (how === "broken") return fail("internal");
       if (how === "denied") return fail("validation");
       const v = how === "gone" ? null : run();
-      if (how) throw new Error("返事なし");
+      if (how && how !== "ok") throw new Error("返事なし");
       return v;
     };
     const done = Promise.resolve().then(go); // 中身は、頼まれた時の物
@@ -611,6 +618,14 @@ it("REQ-303 / UI-HIST-D3: 読む間・読めない・0 件を、別に見せる"
   }
 });
 
+/** 同じ窓で、もう一度開く */
+async function reopen() {
+  vi.useRealTimers();
+  vi.resetModules();
+  document.body.innerHTML = '<div id="root"></div>';
+  await Promise.resolve();
+}
+
 /** 廃棄 1 件の行を選んだ所まで */
 async function disposed(d: Partial<Disposal>, stock: (typeof world)["stock"], p: object = {}) {
   const lost = { key: "K-1", date: TODAY, cost: 31050, n: 1, ...d };
@@ -769,6 +784,74 @@ it("REQ-208 / UI-HIST-D6: 入れ直す中身を読めなければ取り消さな
   expect(all).toEqual([once, once, once, PRODUCT("K-1"), query()]);
   expect([new Set(keys).size, keys[0].length]).toEqual([1, 36]);
   expect(pane()).toBe("廃棄・破損の1玉を入れ直しました糸1店の在庫前10→後9玉");
+});
+it("REQ-208 / UI-HIST-D6・UI-WRITE-D1: 元の記録を読む間と、入れ直しを書く間に続けて押しても、送るのは 1 回ずつ", async () => {
+  await disposed({}, [10, 9]);
+  hold = ["get_disposal_record", "create_disposal"];
+  const twice = async (t: string) => {
+    await press("wpane", t);
+    await press("wpane", t);
+    await free();
+    return names();
+  };
+  const read = ["get_product", "list_stock_history"];
+  expect(await twice(CANCEL)).toEqual(["get_disposal_record", "cancel_inventory_record", ...read]);
+  expect(await twice(AGAIN)).toEqual(["create_disposal", ...read]);
+  expect(pane()).toBe("廃棄・破損の1玉を入れ直しました糸1店の在庫前10→後9玉");
+});
+const tries = (v: string[]) => v.filter((c) => c.startsWith("cancel_")).length;
+it.each<[How, How]>([
+  ["denied", "gone"],
+  ["denied", "broken"],
+  ["broken", "gone"],
+  ["broken", "broken"],
+])(
+  "REQ-208 / UI-HIST-D6・UI-WRITE-D11 の 5: 取り消しの返事が %s で、後の確かめも %s なら、取り消しを自動では送り直さず、初めの返事を出す",
+  async (how, then) => {
+    for (const times of [1, 2]) {
+      await disposed({}, [10]);
+      next = [
+        ["get_disposal_record", "ok"],
+        ["cancel_inventory_record", how],
+        ...Array<(typeof next)[0]>(times).fill(["get_disposal_record", then]),
+      ];
+      await press("wpane", CANCEL);
+      const all = names();
+      if (times > 1) {
+        expect(lostBar()).toContain("糸1を保存できたか分かりません。");
+        await click($("lostdo")); // 続きを読むだけ
+        all.push(...names());
+      }
+      expect([tries(all), world.lost[5].gone]).toEqual([1, undefined]);
+      expect([
+        pane().startsWith("糸1断る訳"),
+        lostBar().includes("保存できませんでした。"),
+      ]).toEqual([how === "denied", how === "broken"]);
+      // 押し直せば、送り直す。帯の「もう一度保存」も同じ
+      if (how === "denied") await press("wpane", CANCEL);
+      else await click($("lostdo"));
+      expect([tries(names()), world.lost[5].gone, lostBar()]).toEqual([1, true, ""]);
+      expect(pane()).toBe(`廃棄・破損の1玉を取り消しました糸1店の在庫前9→後10玉${BOX}`);
+      goodOf("K-1").stock_quantity = 9;
+      if (times < 2) await reopen();
+    }
+  },
+);
+it("REQ-208 / UI-HIST-D3・D6: 書けた後は、読み直すまで一覧を空にする。同じ所をもう一度押しても、入れ直す所は消えない", async () => {
+  await disposed({}, [10, 9]);
+  hold = ["list_stock_history"];
+  for (const [act, says] of [
+    [CANCEL, `廃棄・破損の1玉を取り消しました糸1店の在庫前9→後10玉${BOX}`],
+    [AGAIN, "廃棄・破損の1玉を入れ直しました糸1店の在庫前10→後9玉"],
+  ]) {
+    const was = trs()[0].querySelector(".pick");
+    await press("wpane", act);
+    expect([act, trs().length]).toEqual([act, 0]);
+    await click(was, 120);
+    expect(pane()).toBe(says);
+    await free();
+    expect([act, pane(), trs().length]).toEqual([act, says, act === CANCEL ? 1 : 2]);
+  }
 });
 it("REQ-208 / UI-HIST-D6: 入れ直しを断られたら、訳を題の下に出し、欄とボタンは残す。続けて押しても、次の鍵で送り直せる", async () => {
   await disposed({}, [10, 9]);
@@ -1268,6 +1351,21 @@ it("REQ-303 / UI-HIST-D7: 最近の動きは、選んでいる商品の新しい
   expect(buttons("gpane")).toContain("売価を変える");
 });
 const DAY = 86_400_000;
+const PAST =
+  "日付が変わったため、取り消しませんでした。「在庫の履歴を見る」から取り消してください。";
+const alert = () => text($("gpane").querySelector("[role=alert]"));
+/** 糸1 の数を打って決める */
+async function recount(n: number) {
+  await press("gpane", "在庫数を直す");
+  await type(job(), String(n));
+  await click($("ggo"));
+}
+/** 数の記録がまだ在るかを、その日の動きで見る */
+const THAT_DAY = query({ product_codes: ["K-1"], date_from: TODAY, date_to: TODAY });
+/** 最近の動きの行ごとに、「取り消す」が在るか */
+const marks = () => [recent()].flat().map((t) => t.endsWith(UN));
+/** 一覧に、前の在庫が残っている行の数 */
+const olds = () => $("list").querySelectorAll(".stock .ex").length;
 const CUT = (recordId: number) => [
   "cancel_inventory_record",
   { recordType: "disposal_record", recordId },
@@ -1292,18 +1390,73 @@ it("REQ-208 / UI-HIST-D7: 最近の動きの今日の廃棄と数だけを、そ
   next = [["cancel_inventory_record", "denied"]];
   await undo(0);
   expect(took()).toEqual([CUT(two ?? 0), PRODUCT("K-1"), RECENT("K-1")]);
-  const alert = () => text($("gpane").querySelector("[role=alert]"));
   expect([alert(), recent(), said()]).toEqual(["断る訳", [`今日 廃棄・破損−2${UN}`], "3商品"]);
   // 出したまま日が替わったら、送らずに読み直す
   await undo(0, DAY);
-  expect(took()).toEqual([RECENT("K-1")]);
-  expect([alert(), recent()]).toEqual([
-    "日付が変わったため、取り消しませんでした。「在庫の履歴を見る」から取り消してください。",
-    ["12月28日 廃棄・破損−2"],
-  ]);
+  expect(took()).toEqual([PRODUCT("K-1"), RECENT("K-1")]);
+  expect([alert(), recent()]).toEqual([PAST, ["12月28日 廃棄・破損−2"]]);
   expect(document.activeElement).toBe($("gpane").querySelector("h2"));
   expect(world.lost[two ?? 0].gone).toBeUndefined();
 });
+it.each([0, 1])(
+  "REQ-208 / UI-HIST-D7・UI-WRITE-D11 の 5: 最近の動きの %i 行目を取り消した返事を失っても、書けていれば送り直さず、前の在庫も消す",
+  async (k) => {
+    await open();
+    for (const how of ["", "読めない", "保存しない"]) {
+      goodOf("K-1").stock_quantity = 9;
+      world.rows = [];
+      await lose(3);
+      await recount(5);
+      expect([marks(), olds()]).toEqual([[true, true], 1]);
+      const row = world.rows[k];
+      const id = row.item.count?.id ?? refOf(row) ?? 0;
+      const [cut, look] = k
+        ? [CUT(id), ["get_disposal_record", { recordId: id }]]
+        : [["cancel_stock_count", { countId: id }], THAT_DAY];
+      took();
+      world.stock = [5]; // どちらを取り消しても、在庫は 5 のまま
+      next = [[cut[0] as string, "wrote"]];
+      if (how) next.push([look[0] as string, "gone"]);
+      await undo(k);
+      if (how) {
+        expect(took()).toEqual([cut, look]);
+        expect(lostBar()).toContain("糸1を保存できたか分かりません。");
+        await click($(how === "読めない" ? "lostdo" : "lostgo"));
+        expect(took()).toEqual([look, PRODUCT("K-1"), RECENT("K-1")]);
+      } else expect(took()).toEqual([cut, look, PRODUCT("K-1"), RECENT("K-1")]);
+      expect([how, olds(), said(), lostBar()]).toEqual([how, 0, "糸1は、5玉に戻りました。", ""]);
+      expect(recent()).toHaveLength(1);
+    }
+  },
+);
+it.each([0, 1])(
+  "REQ-208 / UI-HIST-D7: %i 行目の取り消しが失敗して、日が替わってから「もう一度保存」を押しても、前の日の記録を取り消さない",
+  async (k) => {
+    await open();
+    await lose(3);
+    await recount(5);
+    const was = world.rows;
+    const [cmd, look] = k
+      ? ["cancel_inventory_record", "get_disposal_record"]
+      : ["cancel_stock_count", "list_stock_history"];
+    // 失敗と、書けたか分からない時
+    for (const how of ["broken", "gone"] as const) {
+      vi.setSystemTime(new Date(2026, 11, 28, 14, 5));
+      await goodsRow(0);
+      await goodsRow(1);
+      took();
+      next = [[cmd, how]];
+      if (how === "gone") next.push([look, "gone"]);
+      await undo(k);
+      expect([tries(names()), !!lostBar()]).toEqual([1, true]);
+      await click($("lostdo"), DAY);
+      const again = how === "gone" ? [look] : [];
+      expect(names()).toEqual([...again, "get_product", "list_stock_history"]);
+      expect([alert(), lostBar(), world.rows]).toEqual([PAST, "", was]);
+      expect(marks()).toEqual([false, false]);
+    }
+  },
+);
 it("REQ-208 / UI-HIST-D7: 今日の廃棄と数を直した行のほかには、「取り消す」を出さない", async () => {
   await open();
   for (const [r, un] of [
@@ -1407,6 +1560,71 @@ it.each<[string, StockHistoryRow[], How | "many" | "", string]>([
   expect(document.activeElement).toBe($("ggo"));
   await click($("ggo"));
   expect(names()).toEqual(["save_stock_count", "get_product", "list_stock_history"]);
+});
+const COUNTED = (n: number, date: string) => [
+  "save_stock_count",
+  { request: { product_code: "K-1", count_value: n, business_date: date } },
+];
+const MOVED = (date: string) => query({ product_codes: ["K-1"], date_from: date });
+it.each(["決める", "失敗した後の「もう一度保存」", "離れて戻ってから決める"])(
+  "REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 日をまたいだ打ちかけの数は、今日の数にしない。出入りを読み直し、打ち直せば決められる（%s）",
+  async (way) => {
+    world.rows = [mv("disposed", "K-1", 2, -1, 9, { ref: 1 })];
+    await open();
+    await goodsRow(1);
+    await press("gpane", "在庫数を直す");
+    await type(job(), "5");
+    expect([note(), ggo()]).toEqual(["今日、1玉捨てました。", true]);
+    if (way.startsWith("失敗")) {
+      next = [["save_stock_count", "broken"]];
+      await click($("ggo"));
+    }
+    if (way.startsWith("離れて")) {
+      const { routes } = await import("../Frame");
+      routes.goods.leave?.();
+      vi.setSystemTime(Date.now() + DAY);
+      routes.goods.back?.();
+      await settle();
+      expect([job()?.value, note(), alert()]).toEqual(["5", "", ""]);
+    }
+    took();
+    hold = ["list_stock_history"];
+    await click($(way.startsWith("失敗") ? "lostdo" : "ggo"), way.startsWith("離れて") ? 0 : DAY);
+    // 打った日のまま送るので、裏側が断る。出入りは、今日の分を読む
+    expect(took()).toEqual([COUNTED(5, TODAY), MOVED(NEXT)]);
+    expect([alert(), job()?.value, note(), ggo()]).toEqual([LATE, "5", "", false]);
+    await free();
+    hold = [];
+    // 読み終えても、打ち直すまでは決められない
+    enter(job());
+    await click($("ggo"));
+    expect([alert(), note(), ggo(), names()]).toEqual([LATE, "", false, []]);
+    await type(job(), "4");
+    expect([alert(), ggo()]).toEqual(["", true]);
+    await click($("ggo"));
+    expect(took()[0]).toEqual(COUNTED(4, NEXT));
+    expect(text($("gpane").querySelector(".big"))).toBe("前9→後4玉");
+  },
+);
+it("REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 開いたまま日が替わり、替わった後に打った数は、出入りを読み直してから、今日の数として決められる", async () => {
+  world.rows = [mv("disposed", "K-1", 2, -1, 9, { ref: 1 })];
+  await open();
+  await goodsRow(1);
+  await press("gpane", "在庫数を直す");
+  vi.setSystemTime(Date.now() + DAY);
+  hold = ["list_stock_history"];
+  took();
+  const box = job();
+  box?.focus();
+  await type(box, "5");
+  expect([took(), note(), ggo()]).toEqual([[MOVED(NEXT)], "", false]);
+  await free();
+  hold = [];
+  await type(box, "6"); // 同じ日のうちは、読み直さない
+  expect([names(), ggo(), alert()]).toEqual([[], true, ""]);
+  expect([job() === box, document.activeElement === box]).toEqual([true, true]);
+  await click($("ggo"));
+  expect(took()[0]).toEqual(COUNTED(6, NEXT));
 });
 it("REQ-303 / UI-HIST-D7: m の商品の出入りと、前の商品の遅れた返事", async () => {
   world.rows = [

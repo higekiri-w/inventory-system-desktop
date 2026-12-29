@@ -434,6 +434,7 @@ function wrote(f: Omit<Face, "b">, now: Partial<Item> | null) {
   S.wpick = null;
   S.back = null;
   denied = bad = "";
+  rows = []; // 書く前の行を押すと、この面が消える（UI-HIST-D3）
   paint();
   load();
   paneView.redraw();
@@ -456,7 +457,7 @@ function cancel({ i, n, after, group, what, record }: Happened) {
     stay: `${loss ? "この後に数えた記録があるため、" : ""}在庫は変わりません。`,
   };
   const job: Pick<Job<{ v: unknown; now: Partial<Item> | null }>, "ask" | "look"> = loss
-    ? unlossJob(i, id)
+    ? unlossJob(i, id, peek)
     : { ask: () => askUncount(i, id, peek) };
   send<{ v: unknown; now: Partial<Item> | null }>({
     ...job,

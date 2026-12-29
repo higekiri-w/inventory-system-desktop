@@ -12,7 +12,18 @@ import {
 import { R2, amount, dayName, have, today, ymd } from "../shared";
 import { on } from "../state";
 import type { Win } from "../confirm";
-import { UNIT, all, askItem, askNow, key, moveStock, newItem, saveItem } from "./goods";
+import {
+  UNIT,
+  all,
+  askItem,
+  askNow,
+  cancelAsk,
+  key,
+  moveStock,
+  newItem,
+  refuse,
+  saveItem,
+} from "./goods";
 import { sends } from "./price";
 import { brands, houses } from "./regist";
 import type { Job, Reply } from "./send";
@@ -389,8 +400,6 @@ export const commitJob = (
   const cut = yearOf(d).cut;
   const id = idOf(d);
   const no = blockOf(d);
-  // 裏側へ送らずに断る。画面は、裏側が断った時と同じに出す
-  const error = { field: null, error_id: null, stocktake_recovery: null };
   const req = {
     draft_id: id,
     revision: rev,
@@ -406,13 +415,7 @@ export const commitJob = (
   return {
     to: id,
     what: whatOf(d),
-    ask: () =>
-      no
-        ? Promise.resolve({
-            status: "error",
-            error: { kind: "validation", message: no.why, ...error },
-          })
-        : commands.commitReceivingDraft(req),
+    ask: () => (no ? Promise.resolve(refuse(no.why)) : commands.commitReceivingDraft(req)),
     look: async () => {
       const r = await commands.getReceivingDraft(id);
       return r.status === "error" ? r : { status: "ok", data: r.data.result ?? null };
@@ -492,25 +495,10 @@ export const cancelJob = (d: Delivery, to: Delivery, done: () => void): Job<numb
     );
     return read.status === "error" ? read : wrote;
   };
-  /** 取り消しの、断りか失敗の返事。まだ取り消していないと分かって、出すまで持つ */
-  let no: Extract<Reply<never>, { status: "error" }> | null = null;
   return {
     to: id,
     what: `${whatOf(d)}の取り消し`,
-    ask: async () => {
-      // もう返事が在るのは、look で、まだ取り消していないと分かった時。送り直さずに出す
-      if (!no) {
-        const r = await commands.cancelInventoryRecord("receiving_record", record);
-        if (r.status === "error") no = r; // 後の読取りが例外で終わっても残るように、先に持つ
-        const v = await finish();
-        if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
-        // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる（UI-WRITE-D11 の 5）
-        if (v.status === "error" || !no) throw new Error("取り消した後を確かめられない");
-      }
-      const r = no;
-      no = null;
-      return r;
-    },
+    ask: cancelAsk("receiving_record", record, finish),
     look: finish,
     done: (rev) => {
       to.rev = rev;
