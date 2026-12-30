@@ -218,6 +218,19 @@ function look() {
         e.className = was;
         for (const v of values.get(name)) see(name, v, style(e).fontSize, Math.min(...rooms));
       }
+      // 番号も入れる探す欄（D-252 の 6）。横に物が並ぶ欄は、overflow.mjs が描いて見る。同梱の書体で入ればよい
+      for (const name of 欄.探す言葉.番号も入れる) {
+        const e = [...main.querySelectorAll("input")].find((x) => shown(x) && nameOf(x) === name);
+        if (!e) continue;
+        const room = inner(e);
+        if (Number.isNaN(room)) continue;
+        did.add(name);
+        const need = sum([..."2900000000017"].map(MEDIUM.em)) * px(style(e).fontSize);
+        assert.ok(
+          need <= room,
+          `探す欄 ${name} に、13 桁の番号（${need.toFixed(1)}px）が入らない。${room.toFixed(1)}px（窓 ${win}・枠 ${side}・${z}）`,
+        );
+      }
       for (const e of main.querySelectorAll("tbody td")) {
         const t = e.textContent.trim();
         if (!t || !shown(e) || style(e).display === "none" || e.querySelector("input")) continue;
@@ -289,18 +302,20 @@ function folds() {
   let ST;
   const sides = (e, all = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"]) =>
     sum(all.map((k) => px(ST(e)[k])));
-  /** 並べる物の、折らない時の幅と、いちばん狭い幅 */
+  /** 右の側の、折らない時の幅と、いちばん狭い幅。押せる行は、値と「›」（18px と、空き 4px から、右へ出る 4px を引いた分）。折れるのは wbr の所だけ */
   const right = (e) => {
-    if (e.matches("button")) return [w(e) + sides(e), w(e) + sides(e)];
     const act = e.matches(".act") ? e : e.querySelector(".act");
-    const all = [...(act ?? e).childNodes].map((n) => {
-      if (n.nodeType === 1) return right(n);
-      const one = ST(act ?? e).whiteSpace === "nowrap" ? [n.data] : n.data.split(" ");
-      return [w(e, n.data), Math.max(...one.map((t) => w(e, t)))];
-    });
-    const full =
-      sum(all.map((v) => v[0])) + px(ST(act ?? e).columnGap || "10px") * (all.length - 1);
-    return [full, act && ST(act).flexWrap === "wrap" ? Math.max(...all.map((v) => v[1])) : full];
+    if (!act) return [w(e) + sides(e), w(e) + sides(e)];
+    const mark = act.querySelector("svg") ? 18 : 0;
+    const value = act.querySelector("span");
+    const words = value.children.length ? [...value.querySelectorAll(".nw")] : [value];
+    assert.ok(
+      words.every((x) => [x, x.parentElement].some((y) => ST(y).whiteSpace === "nowrap")),
+      `「${act.textContent}」が、途中で折れてよい決まりになっている`,
+    );
+    const all = words.map((x) => w(act, x.textContent));
+    const folds = value.querySelector("wbr") && ST(value).whiteSpace !== "nowrap";
+    return [sum(all) + mark, (folds ? Math.max(...all) : sum(all)) + mark];
   };
   /** left の言葉が、right の横か、次の行に、途中で折れずに入るか */
   const fit = (row, left, end, room) => {
@@ -318,6 +333,7 @@ function folds() {
     }
     assert.ok(least <= room, `右の枠の行「${row.textContent}」の右の側が入らない`);
   };
+  const own1 = main.querySelector(".mv2 .rowb");
   for (const [win, side] of [
     [960, 280],
     [1366, 360],
@@ -333,22 +349,29 @@ function folds() {
     const [title, link] = main.querySelector(".mv").children;
     fit(title.parentElement, title, link, room);
     const price = main.querySelector(".slim:not(.mv2) > div");
-    assert.match(price.textContent, /^売価\d{5} → \d{5}円取り消す$/);
+    assert.match(price.textContent, /^売価\d{5} → \d{5}円$/);
     fit(price, ...price.children, room);
     const row = main.querySelector(".mv2 > div");
     const [dt, dd] = row.children;
     assert.equal(style(title).fontSize, style(dt).fontSize, "見出しと中身の字の大きさ");
     assert.equal(style(title).color, style(box.querySelector("h2")).color, "見出しの色");
-    const undo = dd.querySelector("button");
     for (const [day, own] of [
       ["今日", true],
       ["2025年12月21日", false],
     ])
       for (const what of ["廃棄・破損", "数を直した", "棚卸しで数えた", "登録したときの数"])
-        for (const n of ["−1", "−1000", "9999本", "1998.75m"]) {
+        for (const n of [
+          ["−1"],
+          ["−1000"],
+          ["9999本", "（−9999本）"],
+          ["1998.75m", "（−1998.75m）"],
+        ]) {
           dt.children[0].textContent = day;
           dt.children[1].textContent = what;
-          dd.replaceChildren(d.createTextNode(n), ...(own ? [undo] : []));
+          const value = d.createElement("span");
+          value.innerHTML = n.map((x) => `<span class="nw">${x}</span>`).join("<wbr>");
+          if (own) own1.querySelector("span").replaceWith(value);
+          dd.replaceChildren(own ? own1 : value);
           fit(row, dt, dd, room);
         }
   }
@@ -392,6 +415,7 @@ const see = (...all) => {
 };
 const act = (name) => `[data-act=${name}]`;
 
+look(); // ホーム
 go("goods");
 see("#nopen", "#nclose");
 for (const [name, stop] of [["price"], ["count"], ["loss"], ["lowedit", "lowstop"]]) {
@@ -400,13 +424,13 @@ for (const [name, stop] of [["price"], ["count"], ["loss"], ["lowedit", "lowstop
 }
 see('#list [data-name="Dカン 15mm 10個入り"] td', `#gpane ${act("cut")}`);
 click(one(`#gpane ${act("cutstop")}`));
-// 売価を直し、廃棄を引いて、右の面に「取り消す」を並べる。DOM の字を替えて見るので、別の画面を開く前に、商品を選び直す
+// 売価を直し、廃棄を引いて、右の面に押せる行を並べる。DOM の字を替えて見るので、別の画面を開く前に、商品を選び直す
 see('#list [data-name="Dカン 15mm 10個入り"] td', `#gpane ${act("price")}`);
 put(one("#gpane [data-job]"), 99998);
 see("#ggo", `#gpane ${act("loss")}`);
 put(one("#gpane [data-job]"), 1);
 see("#ggo");
-assert.equal(d.querySelectorAll("#gpane .unb").length, 2);
+assert.equal(d.querySelectorAll("#gpane .rowb").length, 2);
 folds();
 go("boxes");
 see("#blist [data-d] td", `#pane ${act("costedit")}`);
@@ -442,7 +466,7 @@ go("goods");
 see(`#gpane ${act("loss")}`);
 put(one("#gpane [data-job]"), 1);
 click($("ggo"));
-see("#gpane [data-go=hist]", `#wpane ${act("wcancel")}`);
+see("#gpane [data-go=hist]", `#wpane ${act("wcancel")}`, "#ago");
 // 売価を変えた結果の、「前」と「新しい」
 go("reprice");
 put($("xq"), "ファスナー 20cm 紺");
@@ -485,6 +509,7 @@ assert.deepEqual(
   "計算していない欄",
 );
 for (const t of [
+  ...["#hq", "#xq"], // 横に物が並ばない、番号の探す欄
   "#wlist の升 5",
   "#cal の 1 日",
   "#xdone table.res の升 2",

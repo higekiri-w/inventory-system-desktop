@@ -129,8 +129,9 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   expect(look.match(/.*UDGothic.*/g)).toEqual([
     '  :is(#paper, #ppaper) .jan { font-family: "BIZ UDGothic", "BIZ UDゴシック", monospace; }',
   ]);
-  // 消す・やめるは、赤い字と薄い赤の枠
-  expect(look).toContain("\n  .drop:not(#_) { color: #b3261e; border-color: #d9a39e; }");
+  // 消す・やめるは、赤い字と薄い赤の枠。赤と、注意の黄色は、変数に 1 つずつ
+  expect(look).toContain("\n  .drop:not(#_) { color: var(--red); border-color: #d9a39e; }");
+  expect(look).toMatch(/\n {2}:root \{[^}]* --red: #b3261e; --care: #ffc800; --pale: #fffbea;/);
   // ふつうの字は太さ 500 の file、太字は 700 の file（D-251）。build.mjs は書体の番地を書き替えて戻すので、組み立てる前の字も見る
   for (const text of [look, fs.readFileSync(path.join(root, "src/ui/next.css"), "utf8")])
     expect(text.match(/@font-face \{.*\}/g)).toEqual([
@@ -163,8 +164,6 @@ it("CSS は、足した所を除いて下絵のまま", () => {
   expect(look.match(/col\.r2/g)).toHaveLength(1);
   expect(Number(col?.[2])).toBeGreaterThan(5.13);
   expect(Number(col?.[3])).toBeGreaterThanOrEqual(6);
-  // 直した所の「取り消す」にも、消すボタンの枠が見える（D-220 の 2）
-  expect(look).toMatch(/\n {2}\.unb \{[^}]* border: 1px solid;/);
   // 一覧の文は、左の端に付けない（TD-1956）
   expect(look).toContain("\n  .left tbody td[colspan] { padding-left: 10px; }");
   // 売上の上の帯。窓 960 でも、「12月22日（火）」から「年」までが 1 行に入る

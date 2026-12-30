@@ -100,11 +100,11 @@ export const into = (box?: HTMLInputElement | null) => {
   return !!box;
 };
 /** 店の在庫 */
-export function have(i: Item) {
+export function have(i: Pick<Item, "base">) {
   return R2(i.base);
 }
 /** 見せる在庫。数え直すまで決まらなければ「3〜5」 */
-export const stock = (i: Item) => i.range?.join("〜") ?? have(i);
+export const stock = (i: Pick<Item, "base" | "range">) => i.range?.join("〜") ?? have(i);
 /** 数と単位の組を足す。m だけは混ぜずに、後ろへ分けて出す */
 export function both(v: [n: number, unit: string][], suffix = "") {
   const sum = (m: boolean) => R2(v.reduce((n, [x, unit]) => n + ((unit === "m") === m ? x : 0), 0));

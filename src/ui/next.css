@@ -2,7 +2,7 @@
   /* 書体（D-251）。同梱の Noto Sans JP。ふつうの字を太さ 500 で出す。読んでいる間は字を出さない。3 秒ほどを超えた時だけ、控えの書体で出し、読み終えたら替わる。作り方は src/ui/fonts/README.md */
   @font-face { font-family: "Bundled Noto Sans JP"; font-weight: 400; src: url(fonts/NotoSansJP-Medium.woff) format("woff"); font-display: block; }
   @font-face { font-family: "Bundled Noto Sans JP"; font-weight: 700; src: url(fonts/NotoSansJP-Bold.woff) format("woff"); font-display: block; }
-  :root { --ink: #111; --sub: #4a4a4a; --rule: #c3cad2; --edge: #767676; --side: #e6ebf1; --paper: #fff; }
+  :root { --ink: #111; --sub: #4a4a4a; --rule: #c3cad2; --edge: #767676; --side: #e6ebf1; --paper: #fff; --red: #b3261e; --care: #ffc800; --pale: #fffbea; --band: #e9eff5; }
   * { box-sizing: border-box; }
   body { --k: 1; --z: 1; zoom: var(--z); } body[data-size="m"] { --k: .75; } body[data-size="s"] { --k: .75; --z: .9; }
   [hidden] { display: none !important; }
@@ -23,10 +23,10 @@
   #bar { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 8px 32px; border-bottom: 1px solid var(--edge); } #trail { display: flex; align-items: baseline; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; white-space: nowrap; } #trail li:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #trail li + li::before { content: "›"; margin: 0 10px; color: var(--sub); } #trail h1 { display: inline; font-size: 24px; } #trail button { background: none; border: 0; font-size: 18px; color: #0067c0; }
   .go { height: 50px; padding: 0 22px; background: #0067c0; color: #fff; border: 0; border-radius: 4px; font-size: 20px; font-weight: 700; white-space: nowrap; } .go:hover { background: #00549d; }
   #dlg { width: 440px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); font: inherit; color: inherit; } #dlg::backdrop { background: #0006; } #dlg h2 { font-size: 24px; margin-bottom: 8px; } #dlg p { margin-top: 18px; font-size: 16px; color: var(--sub); } #dlg .link { margin-top: 16px; }
-  .sbox { display: block; position: relative; flex: 1 1 200px; min-width: 0; } .sbox input { width: 100% !important; padding-right: 46px !important; } .sbox input::-webkit-search-cancel-button { display: none; } .sbox .clr { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 42px; height: auto !important; padding: 0 !important; background: none !important; color: var(--ink) !important; border: 0 !important; font-size: 24px !important; font-weight: 400 !important; line-height: 1; } .sbox .clr:hover { background: var(--side) !important; } .sbox input:placeholder-shown + .clr { display: none; }
+  .sbox { display: block; position: relative; flex: 1 1 230px; min-width: 0; } .sbox input { width: 100% !important; padding-right: 46px !important; } .sbox input::-webkit-search-cancel-button { display: none; } .sbox .clr { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 42px; height: auto !important; padding: 0 !important; background: none !important; color: var(--ink) !important; border: 0 !important; font-size: 24px !important; font-weight: 400 !important; line-height: 1; } .sbox .clr:hover { background: var(--side) !important; } .sbox input:placeholder-shown + .clr { display: none; }
   .hrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   #bdate { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 10px; margin-left: auto; font-size: 18px; white-space: nowrap; } #bdate[hidden] { display: none; } #bdate input { height: 40px; padding: 0 8px; font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; } #bdate .err { flex-basis: 100%; margin: 0; font-size: 16px; text-align: right; } #bmiss { padding: 0 32px 8px; font-size: 18px; overflow-wrap: anywhere; }
-  #pickdlg { width: min(1120px, 94vw); height: min(700px, 90vh); padding: 22px 26px; border: 2px solid var(--ink); font: inherit; color: inherit; } #pickdlg[open] { display: flex; flex-direction: column; } #pickdlg::backdrop { background: #0006; } #pickdlg h2 { font-size: 24px; } .pfind { display: flex; gap: 10px; margin-top: 10px; } .pfind input, .pfind select { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; } .phead, .pfoot { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
+  #pickdlg { width: min(1120px, 94vw); height: min(700px, 90vh); padding: 22px 26px; border: 2px solid var(--ink); font: inherit; color: inherit; } #pickdlg[open] { display: flex; flex-direction: column; } #pickdlg::backdrop { background: #0006; } #pickdlg h2 { font-size: 24px; } .pfind { display: flex; gap: 10px; margin-top: 10px; } .pfind input, .pfind select { font: inherit; padding: 0 12px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; } .phead, .pfoot { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
   #pgrid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); grid-auto-rows: 46px; gap: 4px 10px; align-content: start; border-top: 1px solid var(--edge); border-bottom: 1px solid var(--edge); padding: 8px 2px; } #pgrid button { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 10px; text-align: left; font: inherit; color: inherit; background: none; border: 1px solid var(--rule); } #pgrid button:hover { background: #f4f8fc; } #pgrid button[aria-pressed="true"] { background: #dbe9f8; border-color: #0067c0; } #pgrid button * { pointer-events: none; } #pgrid i { font-style: normal; font-weight: 700; color: #0067c0; } #pgrid span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pgrid small { font-size: 16px; color: var(--sub); }
   .hit { display: block; font-size: 16px; color: var(--sub); font-weight: 400; }
   nav { display: flex; flex-direction: column; overflow: auto; background: var(--side); padding: 20px 0 12px; }
@@ -68,7 +68,7 @@
   #rows td { font-size: 20px; } #rows .was, #rows .stock, #box th.was, #box th.stock { padding-right: 12px; } #rows td:first-child { padding-left: 10px; font-weight: 700; }
   #box .word { padding-left: 14px; }
   .backl { display: block; }
-  #box .find { display: flex; gap: 10px; padding-top: 4px; } #box .find input { flex: 1; min-width: 0; } #box .find button { height: 50px; padding: 0 16px; font: inherit; background: var(--side); color: inherit; border: 0; border-radius: 4px; white-space: nowrap; } #box .find button:hover { background: #d5dde6; } #box .find input { height: 50px; font-size: 20px; }
+  #box .find { display: flex; gap: 10px; padding-top: 4px; } #box .find input { flex: 1; min-width: 0; } #box .find button { padding: 0 16px; font: inherit; background: var(--side); color: inherit; border: 0; border-radius: 4px; white-space: nowrap; } #box .find button:hover { background: #d5dde6; }
   #blist td { font-size: 20px; } #blist td:first-child { padding-left: 10px; } #blist .part td, #xlist .part td, #list .part td { height: 40px; cursor: auto; font-size: 16px; font-weight: 700; color: #0067c0; vertical-align: bottom; background: none; }
   .pick2 { display: block; width: 100%; text-align: left; border: 0; border-radius: 4px; background: var(--side); padding: 10px 14px; margin-top: 10px; font: inherit; font-size: 20px; color: inherit; } .pick2:hover { background: #d5dde6; } .pick2 * { pointer-events: none; } .pick2 small { display: block; font-size: 16px; color: var(--sub); }
   .from { color: var(--sub); font-size: 18px; }
@@ -112,7 +112,7 @@
   .none { padding: 28px 36px; font-size: 20px; }
 
   .find { padding: 14px 32px 14px; }
-  .find input { width: 100%; height: 56px; font-size: 24px; padding: 0 16px; border: 2px solid var(--ink); background: var(--paper); }
+  .find input { width: 100%; padding: 0 16px; border: 2px solid var(--ink); background: var(--paper); }
   .find input::placeholder { color: var(--sub); opacity: 1; }
 
   .pick { background: none; border: 0; padding: 0; font-size: 20px; text-align: left; }
@@ -125,7 +125,7 @@
   .ways span { display: block; pointer-events: none; } .ways small { display: block; font-size: 16px; font-weight: 400; }
   .ways .big1 { height: 104px; background: #0067c0; color: #fff; font-size: 24px; font-weight: 700; } .ways .big1:hover { background: #00549d; }
   .ways .mid { height: 78px; background: var(--side); font-size: 20px; font-weight: 700; } .ways .mid:hover { background: #d5dde6; }
-  thead th { background: var(--side) !important; border-bottom: 1px solid var(--edge) !important; color: var(--ink) !important; font-weight: 700 !important; }
+  main thead th { background: var(--side) !important; border-bottom: 1px solid var(--edge) !important; color: var(--ink) !important; font-weight: 700 !important; }  /* 確認の窓の列の見出しは、帯の無い小さい灰色の字のまま（D-252） */
   thead th:first-child { padding-left: 10px !important; } tbody th { padding-left: 10px !important; } .vs th, .vs thead th { padding-left: 0 !important; } .vs thead th { background: none !important; }
   tbody tr:hover td { background: #f4f8fc; }
   .pane .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -144,17 +144,17 @@
   #take .now { display: inline; font-size: 20px; }
   #take .now em { font-size: calc(40px * max(var(--k), .85)); line-height: 48px; }
   #take .find { display: flex; gap: 10px; padding: 8px 32px 12px; }
-  #take .find input { flex: 1; min-width: 0; height: 50px; font-size: 20px; }
-  #take .find select, #take .find button { height: 50px; font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 12px; }
+  #take .find input { flex: 1; min-width: 0; }
+  #take .find select, #take .find button { font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 12px; }
   #take .find button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
-  #take .find button { white-space: nowrap; font-size: 16px; }
+  #take .find button { white-space: nowrap; }
   #goods .find { display: flex; gap: 10px; }
-  #goods .find select { height: 56px; font: inherit; color: inherit; border: 1px solid var(--edge); background: var(--paper); padding: 0 8px; }
-  #goods .find input { flex: 1; min-width: 0; } #goods .find { flex-wrap: wrap; } #goods .find #q { flex: 1 1 300px; } #goods .find #nopen { background: var(--side); color: var(--ink); font-size: 18px; font-weight: 400; padding: 0 16px; } #goods .find #nopen:hover { background: #d5dde6; } #goods .find #nopen[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  #goods .find select { font: inherit; color: inherit; border: 1px solid var(--edge); background: var(--paper); padding: 0 8px; }
+  #goods .find input { flex: 1; min-width: 0; } #goods .find { flex-wrap: wrap; } #goods .find #q { flex: 1 1 300px; } #goods .find #nopen { background: var(--side); color: var(--ink); font-weight: 400; padding: 0 16px; } #goods .find #nopen:hover { background: #d5dde6; } #goods .find #nopen[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   #nchips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; font-size: 16px; color: var(--sub); } #goods #nchips button { height: 36px; padding: 0 12px; font-size: 16px; font-weight: 400; background: #dbe9f8; color: var(--ink); border: 1px solid #0067c0; } #goods #nchips button.drop { background: #fff; color: #b3261e; border-color: #d9a39e; }
-  #npane label { display: block; font-size: 16px; color: var(--sub); margin-top: 12px; } #npane select, #npane input { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 10px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; } .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #npane .on { border: 2px solid #0067c0; background: #dbe9f8; } #npane .sort { margin-top: 18px; padding-top: 14px; border-top: 2px solid var(--ink); }
+  #npane label { display: block; font-size: 16px; color: var(--sub); margin-top: 12px; } #npane select, #npane input { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 10px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); } .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #npane .on { border: 2px solid #0067c0; background: #dbe9f8; } #npane .sort { margin-top: 18px; padding-top: 14px; border-top: 2px solid var(--ink); }
   .gone { margin-left: 8px; padding: 0 6px; border: 1px solid var(--edge); font-size: 16px; font-weight: 400; white-space: nowrap; }
-  #goods .find button { flex: none; height: 50px; padding: 0 24px; background: #0067c0; color: #fff; border: 0; border-radius: 4px; font-size: 20px; font-weight: 700; } #goods .find button:hover { background: #00549d; }
+  #goods .find button { flex: none; padding: 0 24px; background: #0067c0; color: #fff; border: 0; border-radius: 4px; font-weight: 700; } #goods .find button:hover { background: #00549d; }
   .mates { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; margin-top: 14px; border-top: 2px solid var(--ink); } .mates button { display: flex; justify-content: space-between; height: 44px; align-items: center; background: none; border: 0; border-bottom: 1px solid var(--rule); padding: 0 4px; font: inherit; color: inherit; } .mates button:hover { background: #f4f8fc; } .mates button * { pointer-events: none; } .mates b { font-size: 20px; }
 
   .vs { margin: 8px 0 0; table-layout: fixed; }
@@ -197,9 +197,9 @@
   footer .back:hover { background: #333; }
   @page { size: A4 portrait; margin: 14mm; }
   #sales .find { display: flex; gap: 10px; padding: 8px 32px 12px; }
-  #sales .find input { flex: 1; min-width: 0; height: 50px; font-size: 20px; }
-  #sales .find button { height: 50px; padding: 0 18px; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--ink); white-space: nowrap; }
-  #sales .find select { height: 50px; font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; } #sspan { margin-left: auto; } #sales .seg button { padding: 0 14px; background: var(--paper); border: 1px solid var(--ink); border-radius: 0; font-size: 18px; } #sales .seg button + button { border-left: 0; } #sales .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; } #sales .find select { font-size: 18px; } #slist .word { padding-left: 10px; font-size: 18px; } #slist td.sub { border-top: 0; } #slist .item { font-size: 18px; } #slist.gs td:last-child, #shead.gs th:last-child { padding-right: 10px; }
+  #sales .find input { flex: 1; min-width: 0; }
+  #sales .find button { padding: 0 18px; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--ink); white-space: nowrap; }
+  #sales .find select { font: inherit; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; } #sspan { margin-left: auto; } #sales .seg button { padding: 0 14px; background: var(--paper); border: 1px solid var(--ink); border-radius: 0; } #sales .seg button + button { border-left: 0; } #sales .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; } #slist .word { padding-left: 10px; font-size: 18px; } #slist td.sub { border-top: 0; } #slist .item { font-size: 18px; } #slist.gs td:last-child, #shead.gs th:last-child { padding-right: 10px; }
   #sales .find button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
   .days { display: flex; align-items: center; gap: 12px; } #stitle, #ptitle { margin: 0; font-size: 24px; min-width: 190px; text-align: center; white-space: nowrap; }
   .days button { height: 44px; padding: 0 14px; font: inherit; color: inherit; background: var(--side); border: 0; border-radius: 4px; white-space: nowrap; } .days button:hover:enabled { background: #d5dde6; } .days button:disabled { color: #8a8a8a; cursor: default; }
@@ -227,8 +227,8 @@
   .step button, .pane .ask .step button { width: auto; height: auto; min-height: 46px; margin: 0; padding: 0; font: inherit; font-size: 24px; font-weight: 700; line-height: 1; background: var(--side); color: var(--ink); border: 1px solid var(--edge); } .step button:hover { background: #d5dde6; }
   .form .cap { font-size: 16px; color: var(--sub); display: block; }
   .form .pickbox { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 12px; text-align: left; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); } .form .pickbox:hover { background: #f4f8fc; } .form .pickbox.on { border: 2px solid #0067c0; background: #dbe9f8; }
-  #rpane .search, #vpane .search { width: 100%; height: 46px; font: inherit; font-size: 20px; padding: 0 12px; margin-top: 12px; border: 2px solid var(--ink); }
-  #vendor .find { display: flex; gap: 10px; } #vendor .find input { flex: 1; min-width: 0; } #vendor .seg button { height: 56px; padding: 0 20px; font: inherit; background: var(--paper); color: inherit; border: 1px solid var(--ink); } #vendor .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
+  #rpane .search, #vpane .search { width: 100%; padding: 0 12px; margin-top: 12px; } #vpane .search { border: 2px solid var(--ink); }
+  #vendor .find { display: flex; gap: 10px; } #vendor .find input { flex: 1; min-width: 0; } #vendor .seg button { padding: 0 20px; font: inherit; background: var(--paper); color: inherit; border: 1px solid var(--ink); } #vendor .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); font-weight: 700; }
   #clist h2 { font-size: 16px; font-weight: 700; color: #0067c0; margin: 14px 0 2px 14px; } #clist h2:first-child { margin-top: 0; }
   #clist button { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 72px; padding: 8px 14px; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid var(--rule); } #clist button:hover { background: #f4f8fc; } #clist button.on { background: #dbe9f8; } #clist button * { pointer-events: none; }
   #clist b { display: block; font-size: 20px; } #clist span { display: block; } #clist small { display: block; font-size: 16px; color: var(--sub); } #clist svg { width: 28px; height: 28px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -244,8 +244,8 @@
   #tlist td { font-size: 20px; } #tlist td:first-child { padding-left: 10px; font-weight: 700; } #tlist .chk { width: 78px; height: 42px; font: inherit; font-size: 24px; font-weight: 700; background: var(--paper); border: 2px solid var(--ink); color: #0067c0; } #tlist .chk[aria-pressed="true"] { background: #dbe9f8; border-color: #0067c0; } #tlist .chk * { pointer-events: none; } #tlist .word { padding-left: 16px; font-size: 18px; white-space: normal; word-break: auto-phrase; line-height: 1.25; } #take .find select { max-width: 230px; }
   td.arrived input[readonly] { border-color: transparent; background: none; }
 
-  .split.one { grid-template-columns: minmax(0, 1fr); } .two2 { display: flex; gap: 10px; } .two2 input { flex: 1 1 200px; min-width: 0; } .two2 input, .two2 select { height: 50px !important; font-size: 20px !important; } .two2 select { font: inherit; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; }
-  #xlist button { background: none; border: 0; padding: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { height: 48px; font: inherit; font-size: 20px; padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td:first-child { padding-left: 10px; font-weight: 700; }
+  .split.one { grid-template-columns: minmax(0, 1fr); } .two2 { display: flex; gap: 10px; } .two2 input { flex: 1 1 200px; min-width: 0; } .two2 select { font: inherit; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; padding: 0 8px; }
+  #xlist button { background: none; border: 0; padding: 4px; } #xlist .del { width: 40px; height: 40px; font-size: 20px; } .xfind { margin-top: 10px; } .xfind input { padding: 0 12px; border: 1px solid var(--ink); } #xhits .pick2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; } #xhits .pick2 b { font-size: 24px; color: #0067c0; } #xlist td:first-child { padding-left: 10px; font-weight: 700; }
 
   th.last, td.last { padding-right: 12px; } #wlist td { height: 46px; } #wlist td:first-child { padding-left: 10px; } #wlist b { font-size: 20px; }
   #ktable { min-width: 1118px; } #kcommon { flex: none; padding-bottom: 6px; } #kcommon .row { max-width: 760px; } col.k3 { width: 80px; } col.k7 { width: 64px; } col.ku { width: 74px; } col.kd { width: 106px; } #ktable thead th { padding-right: 6px; } #klist td { vertical-align: top; padding-bottom: 4px !important; } #klist select { width: 100%; height: 44px; font: inherit; font-size: 16px; padding: 0 2px; border: 1px solid var(--edge); border-radius: 0; background: var(--paper); color: inherit; } #klist .quiet select { color: var(--sub); } #klist .bad { border: 2px solid #b3261e !important; } #klist .ng { display: block; font-size: 16px; line-height: 1.25; } #klist .kx { white-space: nowrap; text-align: right; } #klist .kx i { font-style: normal; font-weight: 700; } #klist td { height: 48px; border-bottom: 0; padding: 0 2px 0 0; } #klist input { width: 100%; height: 44px; font: inherit; font-size: 18px; padding: 0 8px; border: 1px solid var(--edge); background: var(--paper); } #klist input:focus { border: 2px solid #0067c0; } #klist input.bad { border: 2px solid #b3261e; } #klist .n { text-align: right; } #klist button { height: 40px; width: 40px; background: none; border: 0; font-size: 20px; } #klist button:hover { background: var(--side); }
@@ -253,7 +253,7 @@
   col.u1 { width: 240px; } col.u3 { width: 110px; } #ulist td { font-size: 20px; } #ulist td:first-child { padding-left: 10px; } #upane label { display: block; font-size: 16px; color: var(--sub); margin-top: 12px; } #upane select { display: block; width: 100%; height: 46px; margin-top: 2px; padding: 0 10px; font: inherit; font-size: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 0; }
 
   /* 色は、消えても文字だけで通じる所にだけ足す */
-  body[data-color="mark"] .mk, body[data-color="blue"] .mk { display: inline-block; background: #ffc800; color: #111; padding: 0 6px .075em; margin-left: -6px; line-height: 1.17; }  /* 高さは、書体の上下の幅でなく字の大きさで決める。字が少し下に座る分を下に足し、上と下の空きをそろえる（D-251 の 5） */
+  body[data-color="mark"] .mk, body[data-color="blue"] .mk { display: inline-block; background: var(--care); color: #111; padding: 0 6px .075em; margin-left: -6px; line-height: 1.17; }  /* 高さは、書体の上下の幅でなく字の大きさで決める。字が少し下に座る分を下に足し、上と下の空きをそろえる（D-251 の 5） */
   body[data-color="blue"] tr.cur td { background: #dbe9f8; }
   body[data-color="blue"] main :focus-visible:not([tabindex="-1"]) { outline-color: #0067c0; }
   body[data-color="blue"] main .find input:focus, body[data-color="blue"] main td input:focus { border-color: #0067c0; }
@@ -286,20 +286,22 @@
   footer button { border-radius: 6px; }
   .find input, #sales .find input, #take .find input, #goods .find input, .xfind input, .pfind input, .pfind select, .two2 input, #box .find input, .pane input:not([type="date"]), .form input, .form select, #npane select, #npane input, #klist input, #klist select { border: 1px solid #8a8a8a; border-radius: 6px; } td.arrived input { border-radius: 6px; } td.arrived input.blank { border: 2px solid var(--ink); }
   .step { border-radius: 6px; overflow: hidden; border: 1px solid #8a8a8a; } .pane .step input, .step input { border: 0 !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; border-radius: 0 !important; } .step button, .pane .ask .step button { border: 0; border-radius: 0; box-shadow: none; }
+  /* 探す欄の大きさは、ここだけで決める（D-252 の 6）。どれが探す欄かは、check/kinds.json の「探す言葉」が持つ。横に並ぶボタンと選ぶ欄も、同じ高さにそろえる。.sbox の 230 は、番号 13 桁が入る幅で、足りなければ横の物を次の行へ送る */
+  :is(.find:not(.addrow), .pfind) :is(input, select, button), .xfind input, #npane #nmaker, #rpane .search, #spane [data-item] { height: 44px; font-size: 18px; }
   .sbox input { padding-left: 44px !important; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") no-repeat 12px center / 22px !important; }
   .find input:focus, .sbox input:focus, .form input:focus, .form select:focus, td.arrived input:focus { border-color: var(--blue) !important; box-shadow: 0 0 0 2px #0067c04d; outline: 0 !important; }
   /* −＋ の間の欄の輪は、欄の中に描く。外に描くと、枠と「＋」に隠れて、左の端の線だけが見える */
   .step input:focus-visible { outline: 3px solid var(--blue) !important; outline-offset: -3px; box-shadow: none !important; }
   .seg button, #sales .seg button, #vendor .seg button { border: 1px solid var(--line); background: #fff; font-weight: 400; } .seg button:first-child, #sales .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child, #sales .seg button:last-child { border-radius: 0 6px 6px 0; } .seg button[aria-pressed="true"] { background: var(--ink) !important; border-color: var(--ink) !important; color: #fff; }
   /* 一覧 */
-  thead th { background: #e9eff5 !important; font-size: 16px; padding: 7px 0 6px; } tbody th, td { height: 50px; } tbody th { padding-top: 10px; font-size: 18px; } tr.end td, tbody th { border-bottom-color: #c3cad2; }
+  main thead th { background: var(--band) !important; } thead th { font-size: 16px; padding: 7px 0 6px; } tbody th, td { height: 50px; } tbody th { padding-top: 10px; font-size: 18px; } tr.end td, tbody th { border-bottom-color: #c3cad2; }
   td.num, thead .num { padding-right: 10px; } .u { margin-left: 3px; font-size: 16px; color: var(--sub); font-weight: 400; }
   .mk { border-radius: 3px; }
   .wide { display: none; }
   /* 商品の操作 */
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; } .tiles button { display: grid; justify-items: center; align-content: center; gap: 4px; height: 84px; padding: 0; font: inherit; font-weight: 600; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 0 #0000000d; } .tiles button:hover, .menu button:hover { background: #e6edf4; } .tiles svg { width: 26px; height: 26px; } .tiles button *, .menu button * { pointer-events: none; }
-  .tiles svg, .menu svg, #todo svg, .way svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .menu { margin-top: 14px; background: #fff; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; } .menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 46px; padding: 0 14px; font: inherit; font-size: 18px; text-align: left; color: var(--ink); background: none; border: 0; } .menu button + button { border-top: 1px solid var(--rule); } .menu svg { width: 18px; height: 18px; color: #777; flex: none; }
+  .tiles svg, .menu svg, .rowb svg, #todo svg, .way svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .menu { margin-top: 14px; background: #fff; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; } .menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 46px; padding: 0 14px; font: inherit; font-size: 18px; text-align: left; color: var(--ink); background: none; border: 0; } .menu button + button { border-top: 1px solid var(--rule); } :is(.menu, .rowb) svg { width: 18px; height: 18px; color: #777; flex: none; }
   .sw { flex: none; width: 46px; height: 26px; border-radius: 99px; border: 2px solid #6b6b6b; background: #fff; position: relative; } .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #6b6b6b; } [aria-checked="true"] .sw { background: var(--blue); border-color: var(--blue); } [aria-checked="true"] .sw::after { left: 23px; background: #fff; }
   .gone { border: 0; padding: 0; color: var(--sub); } .out { color: var(--ink); font-weight: 700; }
   .tiles button { font-size: 16px; } #slist .item, #shead th:nth-child(2) { padding-left: 12px; } #slist.gs .item { padding-left: 10px; } #sspan { margin-left: auto !important; } #ssum { margin-left: auto; } #ssum:not([hidden]) + #sspan { margin-left: 0 !important; } #ssum[aria-pressed="true"] { background: var(--ink) !important; color: #fff; }
@@ -326,7 +328,7 @@
   [inert] { opacity: .45; transition: opacity 0s .5s; }  /* 押せない所。ふつうの保存は一瞬で済むので、0.5 秒たってから薄くする */
   #blist .part td, #xlist .part td, #list .part td { color: var(--ink); } #list tr.cur th[rowspan="1"] { background: #dbe9f8; }
   #hpaper { margin-top: 12px; font-size: 18px; } #hlink .quiet { margin-right: 8px; }  /* 横に並ぶ .to は、左へ 8px 出る */
-  /* 最近の動き。見出しも、日付と動きの名も、途中で折らない。並ばなければ、青い字か、数と「取り消す」を、次の行の右へ送る */
+  /* 最近の動き。見出しも、日付と動きの名も、途中で折らない。並ばなければ、青い字か数を次の行の右へ送り、それでも入らなければ「（」の前で折る */
   .mv { display: flex; flex-wrap: wrap; align-items: baseline; margin-top: 22px; } .pane .mv h3 { margin: 0; font-size: 18px; color: var(--ink); white-space: nowrap; } .pane .mv + dl.slim { margin-top: 2px; }
   .pane .mv2 div { flex-wrap: wrap; } .mv2 dt { flex: 1 1 min-content; font-size: 18px; } .mv2 dt span { white-space: nowrap; } .mv2 dd { margin-left: auto; }
   #lost { display: flex; align-items: center; gap: 14px; padding-right: 20px; white-space: nowrap; } #lost .ng { font-size: 20px; } body.lost .add { display: none; }
@@ -352,7 +354,7 @@
   .find, .hrow, .days, #steps, .pfind { flex-wrap: wrap; }
 
   /* 足すボタンは、いつも一覧のすぐ上の右端 */
-  :is(#goods, #box, #boxes, #vendor) .find .go.add { flex: none; margin-left: auto; height: 50px; padding: 0 16px; font-size: 20px; font-weight: 700; background: var(--blue) !important; color: #fff !important; border: 1px solid var(--blue) !important; box-shadow: none !important; } .find .go.add:hover { background: #00549d !important; }
+  :is(#goods, #box, #boxes, #vendor) .find .go.add { flex: none; margin-left: auto; padding: 0 16px; font-weight: 700; background: var(--blue) !important; color: #fff !important; border: 1px solid var(--blue) !important; box-shadow: none !important; } .find .go.add:hover { background: #00549d !important; }
   #goods .find #q { flex: 1 1 240px; } #box .find { flex-wrap: nowrap; } .addrow { display: flex; align-items: center; gap: 14px; padding-top: 12px; padding-bottom: 10px; } .addrow p { font-size: 20px; } #boxes .sheet { padding-top: 0; }
 
   /* 一覧の列は、窓でなく一覧そのものの幅で決める。720 より狭いとき（下限 640）は、大事でない列を隠し、残りを中身の入る幅まで詰める */
@@ -374,10 +376,11 @@
     #sales, #sheet, #sheet .left, .desk { display: block; overflow: visible; padding: 0; background: none; } :is(#paper, #ppaper) { width: auto; min-height: 0; padding: 0; margin: 0; }
     tfoot { display: table-row-group; }  /* 合計は、紙ごとに繰り返さず最後にだけ出す */
   }
-  /* ---- 右の面の行に置く「取り消す」。赤い字と枠の色は .drop ---- */
-  .unb { min-height: 44px; padding: 0 6px; font: inherit; font-size: 18px; font-weight: 400; background: #fff; border: 1px solid; border-radius: 6px; white-space: nowrap; }
-  .act { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 10px; } .pane .slim .act { min-height: 44px; } .mv2 .act { flex-wrap: nowrap; white-space: nowrap; }
-  .pane dl.slim div:has(.act) { align-items: center; padding: 2px 0 1px; } .slim:not(.mv2) div:has(.act) dt { white-space: nowrap; }
+  /* ---- 右の面の、押せる行（UI-WRITE-D8・UI-HIST-D7）。ボタンは値と「›」だけで、押せる範囲を行の全部へ広げる ---- */
+  .act { display: flex; align-items: center; justify-content: flex-end; margin-left: auto; } .pane .slim .act { min-height: 44px; }
+  .pane dl.slim div:has(.act) { position: relative; flex-wrap: wrap; align-items: center; padding: 2px 0 1px; } .slim:not(.mv2) div:has(.act) dt { white-space: nowrap; }
+  .rowb { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 0; font: inherit; text-align: right; background: none; border: 0; } .slim:not(.mv2) .rowb { white-space: nowrap; } .rowb * { pointer-events: none; }
+  .rowb::after { content: ""; position: absolute; inset: 0 -6px; border-radius: 6px; } .rowb:hover::after { background: color-mix(in srgb, var(--blue) 8%, transparent); } .rowb:focus-visible { outline: none; } .rowb:focus-visible::after { outline: 3px solid var(--blue); outline-offset: -3px; }
   /* ---- 一覧の直した行に残す、前の値。1 行に入れば、行の高さは変わらない ---- */
   .ex { display: block; font-size: 16px; line-height: 16px; color: var(--sub); font-weight: 400; white-space: normal; overflow-wrap: anywhere; } td.now1 { font-weight: 700; line-height: 1.2; white-space: nowrap; }
   /* ---- 確認の窓。一覧だけが動き、合計とボタンはいつも見える ---- */
@@ -387,11 +390,21 @@
   #cyr { display: flex; align-items: center; gap: 14px; padding: 10px 14px; margin-bottom: 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; } #cyr[hidden] { display: none; } #cyr.need { border: 2px solid #b3261e; background: #fff; } #cdlg .need .seg button { border-color: #b3261e; } #cleft.ng { font-size: 20px; } #cleft.ng::before, #cdlg .need > b::before { content: "!"; display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: #b3261e; color: #fff; font-size: 16px; line-height: 1; } #cdlg .need > b { color: #b3261e; }
   #cdlg .seg button { height: 42px; min-width: 72px; padding: 0 14px; font: inherit; font-size: 18px; }
   #clst { flex: 0 1 auto; min-height: 0; overflow: auto; border-bottom: 1px solid var(--edge); }
-  #cdlg tbody th, #cdlg td { height: 46px; padding-top: 5px; padding-bottom: 5px; font-size: 18px; vertical-align: middle; cursor: auto; border-bottom-color: var(--rule); } #cdlg tbody th { padding-left: 10px; } #cdlg thead th:first-child { padding-left: 10px; } #cdlg tbody tr:hover td { background: none; }
-  #cdlg .part td { height: 38px; font-size: 16px; font-weight: 700; vertical-align: bottom; padding-left: 10px; } #cdlg .was { color: var(--sub); } #cdlg .aft { font-weight: 700; } #cdlg td.why, #cdlg th.why { padding-left: 22px; } #cdlg td.why { font-size: 18px; line-height: 1.4; } #cdlg .why .seg { margin: 6px 0 4px; }
+  #cdlg tbody th, #cdlg td { height: 46px; padding-top: 5px; padding-bottom: 5px; font-size: 18px; vertical-align: middle; cursor: auto; border-bottom-color: var(--rule); } #cdlg tbody th { padding-left: 10px; } #cdlg thead th { border-bottom: 1px solid var(--edge); } #cdlg thead th:first-child { padding-left: 10px; } #cdlg tbody tr:not(.part):hover td { background: none; }
+  /* まとまりの見出しは、薄い帯の中の、行と同じ大きさの太字。前のまとまりとの間を空け、行の名は太くしない（D-252） */
+  #cdlg .part td { height: auto; padding: 6px 10px; font-weight: 700; line-height: 1.4; background: var(--band); border-top: 24px solid var(--paper); border-bottom-color: var(--edge); } #cdlg .part:first-child td { border-top-width: 10px; } #cdlg .part ~ tr > th { font-weight: 400; }
+  #cdlg .was { color: var(--sub); } #cdlg .aft { font-weight: 700; } #cdlg td.why, #cdlg th.why { padding-left: 22px; } #cdlg td.why { font-size: 18px; line-height: 1.4; } #cdlg .why .seg { margin: 6px 0 4px; }
   /* 折らずに出す値は、売価・原価が 999,999円まで、かけ算の金額が 99,999,999円まで。それより長ければ、となりに重ねずに折る */
   #cdlg td.num { white-space: normal; overflow-wrap: anywhere; }
   #cdlg.slim { width: min(760px, 94vw); }
+  /* ---- 取り消す前の小さいダイアログ（UI-WRITE-D12）。題・1 つの表・ボタンを、細い線で区切る。字は、題 24px・後の値 28px・ほか 18px ---- */
+  #adlg { width: min(460px, 90vw); padding: 0; border: 0; border-radius: 10px; box-shadow: 0 12px 40px #0005; font: inherit; color: inherit; } #adlg::backdrop { background: #0006; } #adlg > div { max-height: 90vh; overflow: auto; }
+  #adlg h2 { padding: 20px 24px 14px; font-size: 24px; line-height: 1.35; border-bottom: 1px solid var(--rule); word-break: auto-phrase; text-wrap: balance; }
+  #arows { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr); align-items: baseline; gap: 6px 10px; padding: 16px 24px 18px; } #arows > div { display: contents; } #arows dt { margin-right: 6px; } #arows dd { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; } #arows .all { grid-column: 2 / -1; } #arows .aft { font-size: 28px; line-height: 1.35; font-weight: 700; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* 読み上げにだけ出す字 */
+  .afoot { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 24px 16px; border-top: 1px solid var(--rule); } .afoot button:not(#_) { height: 48px; min-width: 120px; padding: 0 20px; }
+  /* 決めるボタンだけは塗る（D-220 の 2）。#_ は無い id で、.drop と .tlink2 の、載せた時の薄い地に負けないための物 */
+  #ago:not(#_) { background: var(--red); color: var(--paper); border: 0; } #ago:not(#_):hover { filter: brightness(.88); }
   /* 右の枠を 280 まで狭めても、5 桁の額が 3 つ並ぶ。見出しと、切れ目の無い名（品番）は折る */
   .res thead th { white-space: normal; word-break: auto-phrase; text-wrap: balance; } .res td { font-size: min(18px, 5.9cqi); } .res tbody th { overflow-wrap: anywhere; }
   /* 額が 3 つ並ぶ結果。商品の名を上の段、額を下の段に置く */
@@ -440,7 +453,7 @@
   @media (max-width: 1100px) { #cdlg { width: calc(100vw - 24px); } #cdlg:not(.slim) #ccols col:last-child { width: 250px !important; } }
   /* 押す字（D-220）。操作は薄い枠、移動は .to、消す・やめる・取り消すは .drop。足すボタンは .go。#_ は無い id で、上の決まりより強くするための物 */
   :is(.undo, .tlink2, .backl, .tlink, .link):not(#_) { width: auto; min-width: 0; height: auto; min-height: 40px; padding: 0 14px; font: inherit; font-weight: 400; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: none; white-space: nowrap; }
-  .drop:not(#_) { color: #b3261e; border-color: #d9a39e; }
+  .drop:not(#_) { color: var(--red); border-color: #d9a39e; }
   .to:not(#_) { padding: 6px 8px; margin-left: -8px; font-weight: 700; color: var(--blue); background: none; border-color: transparent; } #trail button { padding: 4px 6px; margin: 0 -6px; font-weight: 700; border-radius: 6px; }
   :is(.undo, .tlink2, .backl, .tlink, .link, .to):not(#_):hover, #trail button:hover { background: #dbe9f8; } .drop:not(#_):hover { background: #fbeceb; }
   .pane .tlink:not(#_) { min-height: 32px; padding: 0 10px; margin-left: 8px; } #xlist .undo:not(#_) { display: block; min-height: 28px; padding: 0 4px; font-size: 16px; }
@@ -451,10 +464,10 @@
   #bootbox.wait { animation: late .3s .5s backwards; } @keyframes late { from { opacity: 0; } }  /* 0.5 秒は見せず、薄い所から出す。すぐ読み終えても、文字が光らない */
   #bootbox .ask button.undo { min-width: 0; height: 40px; font-size: 18px; font-weight: 400; color: #b3261e; border-color: #d9a39e; }
   #cyr { flex-wrap: wrap; row-gap: 6px; } #cyr > span:last-child { flex: 1 0 100%; min-height: 1.5em; }  /* 答えの文の場所は先に空け、答えても窓が動かないようにする */
-  /* 名前の欄。まだ決まっていない間は、枠を太く濃くし、地の色も替え、欄の右の端に、元へ戻すボタンを出す */
+  /* 名前の欄。まだ決まっていない間は、枠と地を黄色にし、欄の右の端に、元へ戻すボタンを出す */
   /* 統合のボタンは字が長いので、狭い枠では折り返す */
   #vpane [data-act=vmerge]:not(#_) { white-space: normal; }
-  .named { position: relative; } #vpane .search.half { padding: 0 48px 0 10px; border: 4px solid #5c4000; background: #ffefb0; }
+  .named { position: relative; } #vpane .search.half { padding: 0 48px 0 10px; border: 2px solid var(--care); background: var(--pale); }
   .pane .named button { position: absolute; right: 4px; bottom: 4px; display: grid; place-items: center; width: 38px; height: 38px; margin: 0; padding: 0; background: none; border: 0; border-radius: 6px; box-shadow: none; } .pane .named button:hover { background: #0000001a; }
   .named svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
   /* 統合。なくなるほうは点線と消し線、残るほうは黒い枠 */

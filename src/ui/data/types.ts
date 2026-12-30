@@ -195,6 +195,8 @@ export interface Happened {
   late: string;
   /** 増減。数えた記録は持たない */
   n: number | null;
+  /** 数を直した幅。保存した時に、在庫が動いた数。直前の在庫が範囲だったか、数えた記録でなければ null */
+  by: number | null;
   after: number;
   /** 見本だけ。会計、仕入れ、一緒に動いた分 */
   b?: Bill;

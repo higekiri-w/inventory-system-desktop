@@ -6,7 +6,7 @@ import {
   type StockHistoryQuery,
   type StockHistoryRow,
 } from "../../lib/bindings";
-import { dayName, ymd } from "../shared";
+import { dayName, sign, ymd } from "../shared";
 import { itemOf, now } from "./box";
 import { whyOf } from "./load";
 import type { Happened } from "./types";
@@ -40,10 +40,18 @@ export function toRow(r: StockHistoryRow & { sample?: Partial<Happened> }): Happ
     at: saved === date ? `${+time.slice(0, 2)}時${time.slice(3, 5)}分` : "",
     late: saved && saved !== date ? `${dayName(saved, now())}に入力しました` : "",
     n: m && n(m.quantity),
+    by: count && count.change !== null ? n(count.change) : null,
     after: n(m?.stock_after ?? count?.count_value ?? 0),
     ...r.sample,
   };
 }
+/** 記録の日。今日なら「今日」 */
+export const dayOf = (e: Happened) => (e.date === now() ? "今日" : e.day);
+/** 数えた数と、直した幅「5個」「（＋4個）」。幅が分からなければ、数だけ（UI-HIST-D7） */
+export const counted = ({ i: { unit }, after, by }: Happened) => [
+  `${after}${unit}`,
+  ...(by === null ? [] : [`（${sign(by)}${unit}）`]),
+];
 /** 記録の番号で取り消せる行。廃棄と、終えた棚卸しに使っていない数だけ（UI-HIST-D6） */
 export const undoable = (e: Happened) =>
   e.record !== null && (e.group === "disposed" || e.group === "adjusted");

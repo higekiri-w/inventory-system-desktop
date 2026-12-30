@@ -68,6 +68,17 @@ const back = (id: number) => {
   }
   return reply();
 };
+const stocks = (id: number) =>
+  (moved.get(id) ?? []).map(([i, m]) => {
+    const [before, after] = [i.base, R2(i.base - m.n)].map((n) => ({
+      stock_quantity: Math.round(n * size(i)),
+      ...{ stock_range_low: null, stock_range_high: null },
+    }));
+    // store の場面では、後の在庫が決まらない
+    const [low, high] = [i.base, i.base - m.n].map((n) => Math.round(n * size(i)));
+    const range = SCENE === "store" ? { stock_range_low: low, stock_range_high: high } : {};
+    return { product_code: i.key, before, after: { ...after, ...range } };
+  });
 /** 見本の今日。画面が送るのは、この PC の今日 */
 const dayOf = (date: string) => {
   const [, m, d] = date.split("-");
@@ -210,6 +221,10 @@ export const commands = {
       items: [{ quantity: Math.round(-m.n * size(i)), cost_price_centi: Math.round(i.cost * 100) }],
     });
   },
+  // 取り消す前のダイアログに出す、今と後の在庫
+  previewStockCountCancel: (id: number) => reply("", stocks(id)[0]),
+  previewRecordCancel: (_kind: string, id: number) =>
+    reply("", { stock_warnings: [], stocks: stocks(id) }),
   cancelStockCount: (id: number) => back(id),
   cancelInventoryRecord: (kind: string, id: number) => {
     unboxed ||= kind === "receiving_record";

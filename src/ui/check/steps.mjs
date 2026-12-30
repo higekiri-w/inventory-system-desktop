@@ -666,12 +666,17 @@ function typeNew({ $, click, nav, row, put, w }) {
     said("は、");
   };
   lose();
-  press("gpane", "取り消す");
+  click($("gpane").querySelector("[data-un]"));
+  const named = /^商品かぎ針 9号（(JAN|店内コード) \d+）記録今日\u3000廃棄・破損\u30001/;
+  assert.match($("arows").textContent, named);
+  click($("ago"));
   said("の記録を取り消しました。今の在庫は");
   lose();
   press("gpane", "在庫の履歴を見る");
   assert.deepEqual([$("wq").selectionStart, $("wq").selectionEnd], [0, 6]);
   press("wpane", "この記録を取り消す");
+  assert.match($("arows").textContent, named);
+  click($("ago"));
   assert.match($("wpane").textContent, /取り消しましたかぎ針 9号(JAN|店内コード)\d+店の在庫/);
   // 探す欄で Enter を押すと、次に読む番号で置き換わる（UI-HIST-D2）
   put($("wq"), "かぎ針");
@@ -703,6 +708,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("gpane", "在庫の履歴を見る");
   assert.match($("wpane").textContent, /JAN2900000000777品番KH-90この商品を見る/);
   press("wpane", "この記録を取り消す");
+  click($("ago"));
   assert.match($("wpane").textContent, /かぎ針 9号JAN2900000000777品番KH-90店の在庫/);
   // 番号のある商品を「JANがない」に、番号の無い商品をその逆に直して、CSV と比べる
   nav("商品");
@@ -915,7 +921,9 @@ function typeNew({ $, click, nav, row, put, w }) {
   fix(32);
   press("gpane", "在庫の履歴を見る");
   press("wpane", "この記録を取り消す");
-  assert.match($("wpane").textContent, /^数を直した記録（32本）を取り消しました.*前32→後31本$/);
+  assert.match($("arows").textContent, /数を直した\u300032本（＋1本）在庫今 32本→後 31本/);
+  click($("ago"));
+  assert.match($("wpane").textContent, /^数を直した記録（32本）を取り消しました.*店の在庫31本$/);
   press("trail", "商品");
   assert.doesNotMatch($("gpane").textContent, /32/);
   assert.match($("gwill").textContent, /^\d+商品/); // 取り消す前の「32本になりました」を残さない
@@ -1261,9 +1269,10 @@ function typeNew({ $, click, nav, row, put, w }) {
   press("gpane", "在庫の履歴を見る");
   const qty = () => $("wpane").querySelector("[data-redo]").value;
   const plus = () => click($("wpane").querySelector('[data-step="1"]'));
+  press("wpane", "この記録を取り消す");
   d.addEventListener("twice", () => {
     // この中の操作は、record.mjs の時計が進まない
-    press("wpane", "この記録を取り消す");
+    click($("ago"));
     plus();
     assert.equal(qty(), "1", "続けて押した 2 回目が、入れ直す数の ＋ に届いた");
   });
@@ -1399,7 +1408,11 @@ function typeNew({ $, click, nav, row, put, w }) {
   // 直して絞り込みに合わなくなった商品は、元の所に残り、続けて直せる。取り消しても残り、探し直すと外れる
   const names = () => [...$("list").querySelectorAll("[data-name]")].map((r) => r.dataset.name);
   const choose = (name) => click($("list").querySelector(`[data-name="${name}"] td`));
-  const undo = (of) => click(pane.querySelector(`[data-un="${of}"]`));
+  const row1 = (of) => pane.querySelector(`[data-un="${of}"]`);
+  const undo = (of) => {
+    click(row1(of));
+    click($("ago"));
+  };
   const title = () => pane.querySelector("h2").textContent;
   act("stop");
   put($("q"), "");
@@ -1414,12 +1427,12 @@ function typeNew({ $, click, nav, row, put, w }) {
   act("loss");
   put(box(), 1);
   click($("ggo"));
-  assert.match(pane.querySelector("dl").textContent, /^売価500 → 9000円取り消す/);
+  assert.match(pane.querySelector("dl").textContent, /^売価500 → 9000円/);
   undo("price");
   assert.deepEqual([names(), has("price")], [all, true]);
   undo(0);
   assert.equal(pane.querySelector(".big").textContent, `${was}玉`);
-  // 履歴で取り消して在庫が戻ると、絞り込みで一覧から外れる。その間は、変えるボタンも「取り消す」も出ない
+  // 履歴で取り消して在庫が戻ると、絞り込みで一覧から外れる。その間は、変えるボタンも、押せる行も出ない
   act("price");
   put(box(), 550);
   click($("ggo"));
@@ -1430,6 +1443,7 @@ function typeNew({ $, click, nav, row, put, w }) {
   assert.ok(names().includes("コットン糸 赤"));
   click(pane.querySelector("[data-go=hist]"));
   click($("wpane").querySelector("[data-act=wcancel]"));
+  click($("ago"));
   click($("trail").querySelector("button"));
   assert.ok(!names().includes("コットン糸 赤"));
   assert.equal(title(), "コットン糸 赤");
@@ -1455,16 +1469,35 @@ function typeNew({ $, click, nav, row, put, w }) {
   undo("price");
   change("gsort", "name");
   put($("nmax"), "");
-  // 最近の動きの 1 行目を続けて押しても、上がってきた行は取り消さない
+  // 押せる行を続けて押しても、聞くだけ。やめ方のどれでも、何も変わらず、押した行へ焦点が戻る（UI-WRITE-D12）
   for (const n of [5, 7]) {
     act("count");
     put(box(), n);
     click($("ggo"));
   }
-  atOnce(() => {
-    undo(0);
-    undo(0);
-  });
+  const small = $("adlg");
+  const down = (e) => e.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true }));
+  const quits = [
+    () => click($("astop")),
+    () => small.dispatchEvent(new w.Event("cancel", { cancelable: true })),
+    () => {
+      down(small);
+      click(small);
+    },
+  ];
+  for (const quit of quits) {
+    atOnce(() => {
+      undo(0); // 出てすぐの「取り消す」は受けない
+    });
+    assert.ok(small.open && d.activeElement === $("adlgt"));
+    down($("ago"));
+    click(small); // 中で押し始めて、外で離した
+    assert.ok(small.open);
+    quit();
+    assert.ok(!small.open && d.activeElement === row1(0));
+    assert.equal(pane.querySelectorAll("[data-un]").length, 2);
+  }
+  undo(0);
   assert.equal(pane.querySelectorAll("[data-un]").length, 1);
   undo(0);
   assert.equal(pane.querySelector("[data-un]"), null);

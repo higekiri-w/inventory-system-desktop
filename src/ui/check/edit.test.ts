@@ -39,7 +39,8 @@ const move = ({ key, loss, id, n, date }: (typeof moves)[number]) => {
     ...{ group: loss ? "disposed" : "adjusted", product_code: key, product_name: name, stock_unit },
     item: {
       ...{ kind: loss ? "movement" : "count", business_date: date, saved_at: `${date}T08:00:00` },
-      ...{ movement: loss ? { id, ...m } : null, count: loss ? null : { id, count_value: n } },
+      ...{ movement: loss ? { id, ...m } : null },
+      ...{ count: loss ? null : { id, count_value: n, change: null } },
     },
   };
 };
@@ -135,16 +136,29 @@ const row = (k: number) => [...(rows().at(k)?.querySelectorAll("td") ?? [])].sli
 const names = () => rows().map((r) => text(r.querySelector(".pick")));
 const head = () => text($("gpane").querySelector("h2"));
 const big = () => text($("gpane").querySelector(".big"));
-/** 右の面の行。「取り消す」は、売価の行と、最近の動きの行に出る */
+/** 右の面の行。取り消せるのは、売価の行と、最近の動きの行。押すとダイアログが出る */
 const facts = () => [...$("gpane").querySelectorAll("dl.slim > div")];
 const fact = (t: string) => text(facts().find((e) => text(e.firstElementChild).endsWith(t)));
 const undos = () =>
   facts()
     .filter((e) => e.querySelector("[data-un]"))
     .map((e) => text(e.firstElementChild));
-const undo = (t: string, after?: number) => {
+/** その行を押し、ダイアログの「取り消す」を押す。在庫の行は、先に、その記録の今と後の在庫を読む（UI-WRITE-D12） */
+const undo = async (t: string) => {
   const e = facts().find((x) => text(x.firstElementChild).endsWith(t));
-  click(e?.querySelector("[data-un]"), after);
+  click(e?.querySelector("[data-un]"));
+  if (t !== "売価") {
+    const [[cmd, args]] = took() as [string, { recordId: number; countId: number }][];
+    const loss = cmd === "preview_record_cancel";
+    const id = loss ? args.recordId : args.countId;
+    expect(args).toEqual(loss ? UNLOSS(id)[1] : { countId: id });
+    const now = { stock_quantity: 1, stock_range_low: null, stock_range_high: null };
+    const key = moves.find((m) => m.loss === loss && m.id === id)?.key;
+    const stock = { product_code: key, before: now, after: now };
+    await reply("ok", loss ? { stock_warnings: [], stocks: [stock] } : stock);
+  }
+  expect([$("adlg").hasAttribute("open"), took()]).toEqual([true, []]);
+  click($("ago"));
 };
 const why = () => text($("gpane").querySelector("[role=alert]"));
 const said = () => text($("gwill"));
@@ -260,7 +274,7 @@ const price = (key: string, v: number) => [
   { productCode: key, req: { selling_price: v } },
 ];
 
-it("UI-WRITE-D7・REQ-102: 売価。変えた値だけを送り、行と右の面に前の値と取り消すが残る。取り消すと前の売価を送る", async () => {
+it("UI-WRITE-D7・REQ-102: 売価。変えた値だけを送り、行と右の面に前の値が残る。取り消すと前の売価を送る", async () => {
   await open();
   pick(1); // 同じ名の 2 行目
   job("売価を変える", "700");
@@ -274,11 +288,11 @@ it("UI-WRITE-D7・REQ-102: 売価。変えた値だけを送り、行と右の�
   ]);
   expect([big(), fact("売価"), said()]).toEqual([
     "9玉",
-    "売価510 → 700円取り消す",
+    "売価510 → 700円",
     "糸1を700円にしました。",
   ]);
   expect(document.body.innerHTML).not.toContain("K-2");
-  undo("売価");
+  await undo("売価");
   expect(took()).toEqual([price("K-2", 510)]);
   set("K-2", { selling_price: 510 });
   await ok({ warnings: [] });
@@ -302,9 +316,9 @@ it("UI-WRITE-D7・REQ-205: 在庫数を直す。今日の数を送り、取り�
   ]);
   set("K-3", { stock_range_low: null, stock_range_high: null });
   await ok({ id: 31, stock: 5 });
-  expect([row(2), big()]).toEqual([["3〜5玉→5玉", "500円", ""], "前3〜5→後5玉"]);
-  expect(fact("数を直した")).toBe("今日 数を直した5玉取り消す");
-  undo("数を直した");
+  expect([row(2), big()]).toEqual([["3〜5玉→5玉", "500円", ""], "5玉"]);
+  expect(fact("数を直した")).toBe("今日 数を直した5玉");
+  await undo("数を直した");
   expect(took()).toEqual([["cancel_stock_count", { countId: 31 }]]);
   set("K-3", { stock_range_low: 3, stock_range_high: 5 });
   await ok();
@@ -330,7 +344,7 @@ it("UI-WRITE-D3・D7、REQ-204・REQ-208: 廃棄。m は cm で送る。もう�
   await ok({ record_id: 9 });
   expect(row(3)[0]).toBe("12.5m→11〜12.5m");
   expect(said()).toBe("紐4は、11〜12.5mになりました。棚の数を「在庫数を直す」で打ってください。");
-  undo("廃棄・破損");
+  await undo("廃棄・破損");
   expect(took()).toEqual([UNLOSS(9)]);
   set("K-4", { stock_quantity: 1250, stock_range_low: null, stock_range_high: null });
   await ok({ stock_warnings: [] });
@@ -341,7 +355,7 @@ it("UI-WRITE-D8: 新しい 5 商品だけに残り、売価は後の 1 つだけ
   for (const k of [0, 1, 2, 3, 4, 5]) await reprice(k, `K-${k + 1}`, 900);
   expect(olds()).toEqual([1, 2, 3, 4, 5]);
   await reprice(5, "K-6", 950);
-  undo("売価");
+  await undo("売価");
   expect(took()).toEqual([price("K-6", 900)]);
   set("K-6", { selling_price: 900 });
   await ok({ warnings: [] });
@@ -363,12 +377,12 @@ it("UI-WRITE-D8: 新しい 5 商品だけに残り、売価は後の 1 つだけ
   pick(0);
   expect([olds(), undos()]).toEqual([[0, 3, 4, 5, 6], ["売価"]]);
 });
-it("UI-WRITE-D1・D8: 取り消すを続けて押しても、送るのは 1 回で、ほかの商品も、替わった中身のボタンも動かない", async () => {
+it("UI-WRITE-D1・D8: ダイアログの「取り消す」を続けて押しても、送るのは 1 回で、ほかの商品も、替わった中身のボタンも動かない", async () => {
   await open();
   for (const k of [0, 1]) await reprice(k, `K-${k + 1}`, 900);
   pick(0);
-  undo("売価");
-  undo("売価", 100); // 待つ間は届かない
+  await undo("売価");
+  click($("ago"), 100); // 待つ間は届かない
   expect(took()).toEqual([price("K-1", 500)]);
   set("K-1", { selling_price: 500 });
   await ok({ warnings: [] });
@@ -376,11 +390,11 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、送るのは 1 回�
   expect([took(), box(), undos(), olds()]).toEqual([[], null, [], [1]]);
   expect(document.activeElement).toBe($("gpane").querySelector("h2"));
   pick(1);
-  undo("売価");
+  await undo("売価");
   expect(took()).toEqual([price("K-2", 510)]);
   await no(denied);
 });
-it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も取り消すも残る", async () => {
+it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も押せる行も残る", async () => {
   await open();
   pick(0);
   job("在庫数を直す", "9");
@@ -391,7 +405,7 @@ it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られ�
   took();
   set("K-1", { stock_quantity: 9 });
   await ok({ id: 1, stock: 9 });
-  undo("数を直した");
+  await undo("数を直した");
   expect(took()).toEqual([["cancel_stock_count", { countId: 1 }]]);
   await no(denied);
   expect([head(), why(), row(0)[0], undos(), said()]).toEqual([
@@ -425,7 +439,7 @@ it("UI-WRITE-D7・REQ-204: 廃棄も、日をまたいで、もう一度保存�
   expect(took()).toEqual(first);
   await no(broken);
 });
-it("UI-WRITE-D8: ほかから値が替わると、取り消すが消える。範囲の在庫は、多いほうまで廃棄できる", async () => {
+it("UI-WRITE-D8: ほかから値が替わると、売価の行は押せなくなる。範囲の在庫は、多いほうまで廃棄できる", async () => {
   await open();
   pick(0);
   job("売価を変える", "700");
@@ -443,7 +457,7 @@ it("UI-WRITE-D8: ほかから値が替わると、取り消すが消える。範
   retype(box(), "5");
   expect(why()).toBe("");
 });
-it("UI-WRITE-D1・D8: 右の面のボタンの 2 回目は、替わった中身に当たらない。目次へ移って戻っても、取り消すは残る", async () => {
+it("UI-WRITE-D1・D8: 右の面のボタンの 2 回目は、替わった中身に当たらない。目次へ移って戻っても、売価の行は押せるまま", async () => {
   await open();
   pick(0);
   press("廃番");
@@ -502,8 +516,8 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
   took();
   set("K-1", { stock_quantity: 8 }); // 待つ間に 1 玉売れた
   await ok({ id: 1, stock: 9 });
-  expect([row(0)[0], big(), said()]).toEqual(["3玉→8玉", "前3→後8玉", "糸1は、8玉になりました。"]);
-  undo("数を直した");
+  expect([row(0)[0], big(), said()]).toEqual(["3玉→8玉", "8玉", "糸1は、8玉になりました。"]);
+  await undo("数を直した");
   took();
   set("K-1", { stock_quantity: 2 });
   await ok();
@@ -516,7 +530,7 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
   took();
   set("K-1", { stock_quantity: 1 });
   await ok({ record_id: 5 });
-  undo("廃棄・破損");
+  await undo("廃棄・破損");
   took();
   set("K-1", { stock_quantity: 7 });
   await ok({ stock_warnings: [] });
@@ -533,7 +547,7 @@ it("UI-WRITE-D8: もう取り消してあって断られたら、訳を出し、
   took();
   set("K-1", { stock_quantity: 2 });
   await ok({ record_id: 5 });
-  undo("廃棄・破損");
+  await undo("廃棄・破損");
   took();
   set("K-1", { stock_quantity: 3 }); // 取り消しは済んでいて、返事だけが届いていなかった
   cancel(true, 5);
@@ -672,7 +686,7 @@ it("UI-WRITE-D11 の 4: 取り消しを断られた後の、商品の読取り�
   job("廃棄・破損", "1");
   took();
   await ok({ record_id: 5 });
-  undo("廃棄・破損");
+  await undo("廃棄・破損");
   took();
   unread = "hold";
   await no(denied);
@@ -1052,7 +1066,7 @@ it("UI-WRITE-D7: 在庫が範囲の商品は、売価・廃番を書いた後と
     set("K-3", o);
     await ok({ warnings: [] });
     expect(said()).toBe(`糸3を${first}${ask}`);
-    if (what === "売価") undo("売価");
+    if (what === "売価") await undo("売価");
     else press("廃番");
     took();
     set("K-3", was);
@@ -1233,8 +1247,8 @@ it("UI-WRITE-D7: 打ちかけの売価の横の「円」を押しても、続け
   await no(denied);
 });
 
-// 「取り消す」を右の面へ移した（D-217 の 1〜3）
-it("UI-WRITE-D8・REQ-205: 一覧には前の値だけ、「取り消す」は右の面だけ", async () => {
+// 取り消すのは、右の面の行だけ（D-217 の 1〜3）
+it("UI-WRITE-D8・REQ-205: 一覧には前の値だけ。取り消すのは、右の面の行だけ", async () => {
   await open();
   const plain = () => {
     expect([...$("list").querySelectorAll("button:not(.pick)")]).toEqual([]);
@@ -1245,39 +1259,40 @@ it("UI-WRITE-D8・REQ-205: 一覧には前の値だけ、「取り消す」は�
   await reprice(1, "K-2", 700);
   plain();
   expect([row(1), undos()]).toEqual([["8玉", "510円→700円", ""], ["売価"]]);
-  // 廃棄を引いても、売価の「取り消す」は残る。大きい数は、いつも店の在庫
+  // 廃棄を引いても、売価の行は押せるまま。大きい数は、今の在庫だけ
   const lost = await discard(1, "K-2", 1, 7);
   plain();
   expect([row(1), undos()]).toEqual([
     ["8玉→7玉", "510円→700円", ""],
     ["売価", LOSS],
   ]);
-  expect([big(), text($("gpane").querySelector(".label"))]).toEqual(["前8→後7玉", "店の在庫"]);
-  // 打っている間は、どこにも出さない
+  expect([big(), text($("gpane").querySelector(".label"))]).toEqual(["7玉", "店の在庫"]);
+  // 押せる行のほかに、「取り消す」のボタンは無い。打っている間は、行も出さない
+  expect(buttons().includes("取り消す")).toBe(false);
   for (const what of ["売価を変える", "在庫数を直す", "廃棄・破損"]) {
     press(what);
     await settle();
     plain();
-    expect([what, buttons().includes("取り消す")]).toEqual([what, false]);
+    expect([what, undos()]).toEqual([what, []]);
     press("やめる");
     await settle();
   }
   const counted = await recount(1, "K-2", 5);
   expect([row(1)[0], undos()]).toEqual(["7玉→5玉", ["売価", COUNT, LOSS]]);
   // 後で数えてあるので在庫は同じ。それでも、前の在庫は消える
-  undo(LOSS);
+  await undo(LOSS);
   expect(took()).toEqual([UNLOSS(lost)]);
   await ok({ stock_warnings: [] });
   plain();
   expect([row(1), undos(), big()]).toEqual([["5玉", "510円→700円", ""], ["売価", COUNT], "5玉"]);
-  undo(COUNT);
+  await undo(COUNT);
   expect(took()).toEqual([["cancel_stock_count", { countId: counted }]]);
   set("K-2", { stock_quantity: 8 });
   await ok();
   // 売価を続けて直すと、後の 1 つだけ。取り消しても、その前の変更は出てこない
   await reprice(1, "K-2", 800);
   expect([row(1), undos()]).toEqual([["8玉", "700円→800円", ""], ["売価"]]);
-  undo("売価");
+  await undo("売価");
   expect(took()).toEqual([price("K-2", 700)]);
   set("K-2", { selling_price: 700 });
   await ok({ warnings: [] });
@@ -1358,6 +1373,11 @@ it("UI-WRITE-D8・UI-READ-D2: 履歴で取り消して一覧から外れた商�
   press("在庫の履歴を見る");
   await settle();
   click([...$("wpane").querySelectorAll("button")].find((b) => text(b) === "この記録を取り消す"));
+  expect(took()).toEqual([["preview_record_cancel", UNLOSS(lost)[1]]]);
+  const zero = { stock_quantity: 0, stock_range_low: null, stock_range_high: null };
+  const back = { product_code: "K-1", before: zero, after: { ...zero, stock_quantity: 2 } };
+  await ok({ stock_warnings: [], stocks: [back] });
+  click($("ago"));
   expect(took()).toEqual([["get_disposal_record", { recordId: lost }]]);
   const items = [{ product_code: "K-1", quantity: 2, cost_price_centi: 31050 }];
   await ok({ id: lost, disposal_date: "2026-12-26", canceled_at: null, items });
@@ -1366,7 +1386,7 @@ it("UI-WRITE-D8・UI-READ-D2: 履歴で取り消して一覧から外れた商�
   await ok({ stock_warnings: [] });
   click($("trail").querySelector("button"));
   await settle();
-  // 今日の数の記録と、直した売価が在っても、「取り消す」は出さない。移るだけのボタンは残る
+  // 今日の数の記録と、直した売価が在っても、押せる行にしない。移るだけのボタンは残る
   expect([names(), row(0)[1], cur(), head(), big()]).toEqual([["糸1"], "510円", -1, "糸1", "2玉"]);
   expect([buttons(), $("ggo").hidden]).toEqual([["在庫の履歴を見る"], true]);
   // 一覧に戻れば、また出る

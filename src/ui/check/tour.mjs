@@ -183,8 +183,9 @@ const PATHS = [
     "#ggo",
     "#gpane [data-go=hist]",
     "[data-act=wcancel]",
+    "#ago",
   ],
-  // 右の枠に「取り消す」が 3 つ並ぶ。増減は 4 桁と 1 桁。次は、cm まで在る m の商品
+  // 右の枠に、押せる行が 3 つ並ぶ。増減は 4 桁と 1 桁。次は、数も、直した幅も、cm まで在る m の商品
   [
     N("goods"),
     ...[
@@ -195,11 +196,13 @@ const PATHS = [
       "[data-job] ← 1",
       "#ggo",
     ],
-    ...["[data-act=price]", "[data-job] ← 99998", "#ggo", "[data-un=price]", '[data-un="0"]'],
+    ...["[data-act=price]", "[data-job] ← 99998", "#ggo"],
+    ...["[data-un=price]", "#ago", '[data-un="0"]', "#ago"],
   ],
   [
-    ...[N("goods"), "#q ← ゴムひも", "#list tr td", "[data-act=count]", "[data-job] ← 1998.75"],
-    ...["#ggo", "[data-act=loss]", "[data-job] ← 0.25", "#ggo"],
+    ...[N("goods"), "#q ← ゴムひも", "#list tr td"],
+    ...["3997.5", "1998.75"].flatMap((n) => ["[data-act=count]", `[data-job] ← ${n}`, "#ggo"]),
+    ...["[data-act=loss]", "[data-job] ← 0.25", "#ggo", '[data-un="1"]', "#astop"],
   ],
   // 今日は動いていない商品
   [N("hist"), `#wq ← ${NAMES.生成り}`, "#wspan ← 1", "#wkind ← 棚卸しで数えた", "[data-act=wall]"],
@@ -382,7 +385,7 @@ export async function tour(
       -1,
       [
         ...[N("goods"), "#q ← 2400000000109", "#list tr td", "[data-act=loss]", "[data-job] ← 1"],
-        ...["#ggo", '[data-un="0"]'],
+        ...["#ggo", '[data-un="0"]', "#ago"], // 見本の裏側は、範囲の在庫を返す
       ],
     ],
     // 店の版の履歴。去年の日・m の数・取り消せない記録・取り消した後（在庫を読めない）・読めない・仕入れへ
@@ -392,10 +395,11 @@ export async function tour(
       [
         ...[N("hist"), "#wq ← ゴム", "#wspan ← all", "#wlist tr:nth-child(1)"],
         ...["#wlist tr:nth-child(2)", "[data-act=wbox]", "#trail [data-crumb]", "#wq ← 糸"],
-        ...["#wlist tr:nth-child(2)", "[data-act=wcancel]", "[data-act=wseen]"],
+        ...["#wlist tr:nth-child(2)", "[data-act=wcancel]", "#ago", "[data-act=wseen]"],
         ...[
           "#wlist tr:nth-child(1)",
           "[data-act=wcancel]",
+          "#ago",
           "[data-redo] ← 9999",
           "[data-act=wredo]",
         ],

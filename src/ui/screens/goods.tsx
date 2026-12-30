@@ -8,12 +8,13 @@ import {
   type UIEvent,
 } from "react";
 import { paint } from "../box";
-import { kept, type Kept, type Win } from "../confirm";
+import { ask, askRecord, kept, type Kept, type Win } from "../confirm";
 import { now } from "../data/box";
 import { reg } from "../data/config";
 import {
   MAX_SELLING_PRICE,
   all,
+  askAfter,
   askCount,
   askGone,
   askLoss,
@@ -42,7 +43,7 @@ import {
   unmove,
   type Wrote,
 } from "../data/goods";
-import { reader, toRow, undoable } from "../data/hist";
+import { counted, dayOf, reader, toRow, undoable } from "../data/hist";
 import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
 import { DIRECT, dealer, houseKey, houseOf } from "../data/regist";
 import { pace } from "../data/sales";
@@ -92,6 +93,7 @@ import {
   typedIn,
 } from "../shared";
 import { S, on, type State } from "../state";
+import { UNDO } from "../words";
 import { coming, few, lowLine, ruleText } from "./config";
 import { summary } from "./home";
 import { openEdit, rpaint } from "./regist";
@@ -148,10 +150,26 @@ let turned = 0;
 export const turn = () => {
   turned = Date.now();
 };
-/** 行の右に置く「取り消す」。of は、押した所を右の面の click へ渡す。売価なら price、最近の動きなら上から何行目か */
-const Undo = ({ of, what }: { of: "price" | number; what: string }) => (
-  <button type="button" className="unb drop" data-un={of} aria-label={`${what}を取り消す`}>
-    取り消す
+/** 押すと、取り消すかを聞く行。ボタンは値と「›」だけで、押せる範囲は CSS が行の全部へ広げる。
+ *  of は、押した所を右の面の click へ渡す。売価なら price、最近の動きなら上から何行目か */
+const RowBtn = ({
+  of,
+  what,
+  children,
+}: {
+  of: "price" | number;
+  what: string;
+  children: ReactNode;
+}) => (
+  <button
+    type="button"
+    className="rowb"
+    data-un={of}
+    aria-haspopup="dialog"
+    aria-label={`${what}を取り消す`}
+  >
+    <span>{children}</span>
+    {NEXT}
   </button>
 );
 
@@ -430,8 +448,6 @@ function gpane(keep = begun()) {
 }
 /** 新しい 2 件。lost は読めなかった、null はまだ */
 let recent: Happened[] | "lost" | null = null;
-/** 最近の動きが届いた時。続けて押した 2 回目で、上がってきた行を取り消さない（UI-HIST-D7） */
-let came = 0;
 const recents = reader();
 /** 右の面に出す動きを読む。前の商品と、書く前の返事は出さない（UI-HIST-D7） */
 function readMoves() {
@@ -441,7 +457,6 @@ function readMoves() {
   const q = { product_codes: [key(i)], group: null, date_from: null, per_page: 2 };
   recents.ask(q, (a) => {
     recent = "why" in a ? "lost" : a.items.map(toRow);
-    came = Date.now();
     paneView.patch();
   });
 }
@@ -939,12 +954,15 @@ const Tile = ({ act, icon, children }: { act: string; icon: ReactNode; children:
     <span>{children}</span>
   </button>
 );
+const NEXT = (
+  <Svg>
+    <path d="M9 5l7 7-7 7" />
+  </Svg>
+);
 const More = ({ act, children }: { act: string; children: string }) => (
   <button type="button" data-act={act}>
     {children}
-    <Svg>
-      <path d="M9 5l7 7-7 7" />
-    </Svg>
+    {NEXT}
   </button>
 );
 const Switch = ({ act, on, children }: { act: string; on?: boolean; children: string }) => (
@@ -1003,9 +1021,8 @@ const Series = ({ i }: { i: Item }) => (
   </>
 );
 const bare = (t: string) => t.replace(/[^0-9.]+$/, "");
-/** 売価を打っている間のほかは、店の在庫。進める数を打つか、在庫を直すと、前と後の 2 つを出す */
+/** 売価を打っている間のほかは、店の在庫。進める数を打つと、前と後の 2 つを出す */
 function Big({ i }: { i: Item }) {
-  const did = busy() ? undefined : didOf(i, "stock");
   const price = S.job?.type === "price";
   const now = price ? `${i.price}` : stock(i);
   // 範囲の在庫から捨てた後の数は、裏側が決めるまで分からない
@@ -1017,8 +1034,6 @@ function Big({ i }: { i: Item }) {
         <Pair a={now} b={R2(have(i) - cut.n)} before="今の在庫" after="ばらした後" />
       ) : r ? (
         <Pair a={now} b={r.to(i, r.v)} before={price ? "今の売価" : "今の在庫"} after={r.after} />
-      ) : did ? (
-        <Pair a={bare(did.a)} b={bare(did.b)} before="前" after="後" />
       ) : (
         now
       )}
@@ -1192,15 +1207,27 @@ function Recent({ i }: { i: Item }) {
       ) : (
         <dl className="slim mv2">
           {recent?.map((e, k) => {
-            const n = e.n === null ? `${e.after}${i.unit}` : sign(e.n);
+            const n = e.n === null ? counted(e) : [sign(e.n)];
+            // 入らなければ、「（」の前でだけ折る
+            const text = n.map((t, x) => (
+              <Fragment key={x}>
+                {x > 0 && <wbr />}
+                <span className="nw">{t}</span>
+              </Fragment>
+            ));
             return (
               <div key={k}>
                 <dt>
-                  <span>{e.date === now() ? "今日" : e.day}</span> <span>{e.what}</span>
+                  <span>{dayOf(e)}</span> <span>{e.what}</span>
                 </dt>
                 <dd className="act">
-                  {n}
-                  {listed() && own(e) && <Undo of={k} what={`今日の「${e.what} ${n}」`} />}
+                  {listed() && own(e) ? (
+                    <RowBtn of={k} what={`今日の「${e.what} ${n.join("")}」`}>
+                      {text}
+                    </RowBtn>
+                  ) : (
+                    <span>{text}</span>
+                  )}
                 </dd>
               </div>
             );
@@ -1225,8 +1252,9 @@ function Facts({ i }: { i: Item }) {
   const r = listed() && didOf(i, "price");
   const price = r ? (
     <span className="act">
-      {`${bare(r.a)} → ${r.b}`}
-      <Undo of="price" what={`売価の変更（${r.a}から${r.b}）`} />
+      <RowBtn of="price" what={`売価の変更（${r.a}から${r.b}）`}>
+        {`${bare(r.a)} → ${r.b}`}
+      </RowBtn>
     </span>
   ) : (
     `${i.price}円`
@@ -1466,28 +1494,30 @@ function write(
       S.said = `${said()}${i.range ? "棚の数を「在庫数を直す」で打ってください。" : ""}`;
       shownAgain();
     },
-    refused: (why) => {
-      const mine = !!S.job;
-      if (S.job && !nextDay(S.job)) {
-        shownAgain(why, true);
-        return;
-      }
-      // もう取り消してあるときも断られる。今の値にすれば、前の値も、動きの行も消える。
-      // 日が替わって数を断られた時も読む。返事を失った前の日の数が、書けていることがある
-      send<Partial<Item>>({
-        read: true,
-        ask: () => askNow(i),
-        done: (now) => {
-          saveItem(i, now);
-          stay.add(i); // 読み直した値が絞り込みに合わなくても、続けて直せる（UI-WRITE-D8）
-          S.said = "";
-          shownAgain(why, mine);
-        },
-        refused: () => undefined,
-      });
-    },
+    refused: refusedFor(i),
   });
 }
+/** 断られた時。取り消す前に在庫を読んで断られた時も同じ */
+const refusedFor = (i: Item) => (why: string) => {
+  const mine = !!S.job;
+  if (S.job && !nextDay(S.job)) {
+    shownAgain(why, true);
+    return;
+  }
+  // もう取り消してあるときも断られる。今の値にすれば、前の値も、動きの行も消える。
+  // 日が替わって数を断られた時も読む。返事を失った前の日の数が、書けていることがある
+  send<Partial<Item>>({
+    read: true,
+    ask: () => askNow(i),
+    done: (now) => {
+      saveItem(i, now);
+      stay.add(i); // 読み直した値が絞り込みに合わなくても、続けて直せる（UI-WRITE-D8）
+      S.said = "";
+      shownAgain(why, mine);
+    },
+    refused: () => undefined,
+  });
+};
 /** 返事の後は、書けても、断られても（why が訳）、ここで描き直す。mine は、打った数を断られたとき。打った字を残す */
 function shownAgain(why = "", mine = false) {
   delete errs.act;
@@ -1531,9 +1561,7 @@ const setStock = (i: Item, loss: boolean, whole: number, date: string) => {
     },
   );
 };
-const unprice = (i: Item) => {
-  const r = didOf(i, "price");
-  if (!r) return;
+const unprice = (i: Item, r: Did) => {
   write(
     i,
     () => askPrice(i, r.was),
@@ -1543,17 +1571,24 @@ const unprice = (i: Item) => {
     },
   );
 };
+/** 日が替わっていれば、裏側へ送らずに断る。取り消す前の読取りも、「もう一度保存」も、送るたびに見る（UI-HIST-D7） */
+const sameDay =
+  <T,>(e: Happened, ask: () => Promise<Reply<T>>) =>
+  (): Promise<Reply<T>> =>
+    own(e)
+      ? ask()
+      : Promise.resolve(
+          refuse(
+            "日付が変わったため、取り消しませんでした。「在庫の履歴を見る」から取り消してください。",
+          ),
+        );
 /** 前の数を書くのでなく、その行の記録を取り消す */
 const unrecord = (i: Item, e: Happened) => {
   const id = e.record ?? 0;
   const loss = e.group === "disposed";
-  const past = refuse(
-    "日付が変わったため、取り消しませんでした。「在庫の履歴を見る」から取り消してください。",
-  );
   write(
     i,
-    // 送るたびに見る。日が替わった後の「もう一度保存」でも、前の日の記録は取り消さない
-    () => (!own(e) ? Promise.resolve(past) : loss ? askUnloss(i, id) : askUncount(i, id)),
+    sameDay<Wrote<unknown>>(e, () => (loss ? askUnloss(i, id) : askUncount(i, id))),
     () => `${nameOf(i)}の記録を取り消しました。今の在庫は${TEXT.stock(i)}です。`,
     () => {
       forget(i, "stock");
@@ -1561,6 +1596,37 @@ const unrecord = (i: Item, e: Happened) => {
     loss ? unlossJob(i, id).look : () => lookUncount(i, id, e.date),
   );
 };
+/** 取り消せる行を押した。何がどう戻るかを見せて聞く（UI-WRITE-D12）。相手は、押した時の行で決める */
+function askRow(un: string, b: HTMLElement) {
+  const i = S.pick;
+  if (un === "price") {
+    const r = didOf(i, "price");
+    if (!r) return;
+    ask(b, {
+      title: UNDO.repriced,
+      rows: [
+        [UNDO.item, nameOf(i)],
+        [UNDO.what, UNDO.change(bare(r.a), r.b)],
+        [UNDO.price, r.b, r.a],
+      ],
+      go: () => {
+        unprice(i, r);
+      },
+    });
+  } else if (Array.isArray(recent)) {
+    const e = recent[+un];
+    const go = () => {
+      unrecord(i, e);
+    };
+    askRecord(
+      b,
+      e,
+      go,
+      refusedFor(i),
+      sameDay(e, () => askAfter(e)),
+    );
+  }
+}
 /** 打った数で知らせる。数が使えなければ、欄の下に出して false */
 function saveLow(who: Item[], name: string): boolean {
   const box = $("gpane").querySelector<HTMLInputElement>("[data-lown]");
@@ -1750,12 +1816,11 @@ function Detail({ children }: { children: ReactNode }) {
       onClick={(e) => {
         if (soon(e, turned)) return;
         const { act, un, k } = dataOf(e) ?? {};
-        if (un === "price") unprice(S.pick);
-        else if (un) {
-          // 右の面のほかのボタンは、行が届いてからの 0.5 秒を待たせない
-          if (soon(e, came) || !Array.isArray(recent)) return;
-          unrecord(S.pick, recent[+un]);
-        } else if (act === "unhide") unhide(missed()[Number(k)]);
+        if (un) {
+          askRow(un, e.target as HTMLElement); // 面は、まだ替わらない
+          return;
+        }
+        if (act === "unhide") unhide(missed()[Number(k)]);
         else if (act === "mate") {
           const v = [...$("gpane").querySelectorAll("[data-act=mate]")];
           choose(series[v.indexOf((e.target as HTMLElement).closest("button") as Element)]);

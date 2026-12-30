@@ -74,6 +74,18 @@
     },
     "探す言葉": {
       "入れる": "見本",
+      "番号も入れる": [
+        "#hq",
+        "#sq",
+        "#q",
+        "#bq",
+        "#tq",
+        "#wq",
+        "#xq",
+        "#pq",
+        "#rpane [data-pf]",
+        "#spane [data-item]"
+      ],
       "部品": [
         "#hq",
         "#sq",
@@ -201,7 +213,6 @@
       "#bundo",
       "#todo [data-once=undo]",
       "#gpane [data-act=back]",
-      "#gpane button.unb",
       "#pane [data-act=undo]",
       "#pane [data-act=reprice]",
       "#spane [data-act=unspoil]",
@@ -210,7 +221,8 @@
       "#lpane [data-act=lredo]",
       "#xdone [data-act=xundo]",
       "#lpane [data-act=lundo]",
-      "#pane [data-act=unrecv]"
+      "#pane [data-act=unrecv]",
+      "#ago"
     ],
     "表と欄を直す": [
       "#vpane [data-act=vreset]",
@@ -387,7 +399,8 @@
       "#bootbox [data-act=bootpick]",
       "#bootbox [data-act=boottry]",
       "#xdone [data-act=xmore]",
-      "#bagain"
+      "#bagain",
+      "#gpane button.rowb"
     ],
     "やめる": [
       "#dstop",
@@ -408,7 +421,8 @@
       "#bwait",
       "#bbye",
       "#bootbox [data-act=bootstop]",
-      "#cstop"
+      "#cstop",
+      "#astop"
     ],
     "見本だけ": [
       "#cpane [data-act=scene]",
@@ -573,7 +587,10 @@
       "confirm opened",
       "box missed",
       "box why",
-      "box first"
+      "box first",
+      "confirm small",
+      "confirm opener",
+      "confirm outside"
     ],
     "描くたびに作り直す写し": [
       "box bad",
@@ -601,7 +618,6 @@
       "hist lostWhy",
       "hist free",
       "goods recent",
-      "goods came",
       "regist query",
       "regist drawn",
       "reprice done",

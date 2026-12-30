@@ -37,6 +37,94 @@ const seen = new Set();
 /** 新しい物を作り始めるボタン */
 const ADD =
   /^#(bnewbox|bnew|more|vadd|ksame|kmore)$|\[data-act=(toreg|rnew|rnext|ragain|cadd)\]$|\[data-(new|treg)\]$/;
+// ---- 計算した見た目（D-252、D-220 の 2 の例外）。:hover は、いつも載せている物として読む分も見る
+const looks = new Map(); // 見た所 → 見た物
+const px = (v) => parseFloat(v) || 0;
+const same = (at, what, got, want) => {
+  looks.set(at, true);
+  if (String(got) !== String(want)) bad.add(`${at}: ${what}が ${got}。${want} にする`);
+};
+const RED = "#b3261e";
+/** 探す欄は 44px・18px・1px の灰色。横に並ぶボタンと選ぶ欄も 44px。1 つの部品は 1 度だけ見る */
+function finders(d, style) {
+  for (const name of kinds.欄.探す言葉.部品) {
+    const e = [...d.querySelectorAll("input")].find((x) => shown(x) && nameOf(x) === name);
+    if (!e || looks.has(`探す欄 ${name}`)) continue;
+    const { height, fontSize, borderTopWidth, borderTopColor } = style(e);
+    // 焦点の在る欄は、線が青い
+    const line = e === d.activeElement && borderTopColor === "#0067c0" ? "#8a8a8a" : borderTopColor;
+    const got = [height, fontSize, borderTopWidth, line];
+    same(`探す欄 ${name}`, "高さ・字・線", got, ["44px", "18px", "1px", "#8a8a8a"]);
+    for (const b of e.closest(".find, .pfind")?.querySelectorAll("select, button") ?? [])
+      if (shown(b) && !b.matches(".clr, #nchips *"))
+        same(
+          `探す欄の横 ${nameOf(b)}`,
+          "高さと字",
+          [style(b).height, style(b).fontSize],
+          ["44px", "18px"],
+        );
+  }
+}
+/** 確認の窓の見出し。まとまりの在る窓と、無い窓 */
+function headings(d, style) {
+  const parts = [...d.querySelectorAll("#crows .part td")];
+  const at = `まとまりが${parts.length ? "在る" : "無い"}確認の窓`;
+  const see = (e, what, ...want) => {
+    const s = style(e);
+    same(at, what, [s.fontSize, s.fontWeight, s.backgroundColor].slice(0, want.length), want);
+  };
+  const white = style(d.querySelector("#cdlg thead th")).backgroundColor;
+  if (white !== "" && !/^(#fff|#ffffff|transparent|white|rgba\(0, 0, 0, 0\))$/.test(white))
+    bad.add(`${at}: 列の見出しに帯（${white}）が在る`);
+  see(d.querySelector("#cdlg thead th"), "列の見出し", "16px", "400");
+  for (const e of parts) {
+    see(e, "まとまりの見出し", "18px", "700", "#e9eff5");
+    same(at, "前のまとまりとの空き", px(style(e).borderTopWidth) >= 10, true);
+  }
+  if (parts.length > 1) same(at, "2 つ目からの空き", style(parts[1]).borderTopWidth, "24px");
+  const name = d.querySelector("#crows th");
+  // happy-dom は、th を太くしない。太さを書いてあるのは、細くする時だけ
+  see(name, "行の名", "18px");
+  same(at, "行の名を細くする決まり", style(name).fontWeight === "400", parts.length > 0);
+}
+/** 小さいダイアログ。決めるボタンだけを塗る。ほかの「取り消す」は塗らない */
+function small(d, style) {
+  const [ago, astop] = [d.getElementById("ago"), d.getElementById("astop")];
+  const fill = (e) => [style(e).backgroundColor, style(e).color, style(e).height];
+  same("決めるボタン", "地・字・高さ", fill(ago), [RED, "#fff", "48px"]);
+  same("「閉じる」", "高さ", style(astop).height, "48px");
+  if (style(astop).backgroundColor === RED) bad.add("「閉じる」まで塗ってある");
+}
+const styled = new Map(); // 題 → 1 度見た
+function look(w, at) {
+  const d = w.document;
+  const css = d.querySelector("style");
+  const was = css.textContent;
+  const style = (e) => w.getComputedStyle(e);
+  finders(d, style);
+  const head = d.querySelector("main:not([hidden]) .sheet thead th");
+  if (head && !looks.has("画面の列の見出し")) {
+    const { fontSize, fontWeight, backgroundColor } = style(head);
+    same(
+      "画面の列の見出し",
+      "字・太さ・帯",
+      [fontSize, fontWeight, backgroundColor],
+      ["16px", "700", "#e9eff5"],
+    );
+  }
+  const drop = [...d.querySelectorAll(".drop")].find((e) => shown(e) && e.id !== "ago");
+  if (drop && style(drop).backgroundColor === RED) bad.add(`${nameOf(drop)} まで塗ってある`);
+  const key = `${at} ${d.querySelectorAll("#crows .part").length}`;
+  if (!/^(cdlg|adlg)/.test(at) || styled.has(key)) return;
+  styled.set(key, true);
+  if (at === "cdlg") headings(d, style);
+  else {
+    small(d, style);
+    css.textContent = was.replaceAll(":hover", ""); // 載せた時。薄い赤に負けると、白い字が読めない
+    small(d, style);
+    css.textContent = was;
+  }
+}
 const valueOf = (e) => kinds.欄[kindOf.get(`欄 ${nameOf(e)}`)]?.入れる;
 const visit = ({ document: d }, at) => {
   for (const e of d.querySelectorAll("[data-go]"))
@@ -46,6 +134,7 @@ const visit = ({ document: d }, at) => {
       );
       process.exit(1); // 押すと例外で止まるので、先に言う
     }
+  look(d.defaultView, at);
   for (const row of d.querySelectorAll("tr")) {
     const two = twice(row);
     if (two)
@@ -90,6 +179,14 @@ for (const [part, at] of found) {
 }
 for (const part of kindOf.keys())
   if (!found.has(part)) bad.add(`kinds.json の「${part}」は、もう画面にも code にも無い。消す`);
+for (const at of [
+  ...kinds.欄.探す言葉.部品.map((x) => `探す欄 ${x}`),
+  ...["在る", "無い"].map((x) => `まとまりが${x}確認の窓`),
+  ...["#nopen", "#wkind", "#pdept", "#stime", "#vb"].map((x) => `探す欄の横 ${x}`),
+  "画面の列の見出し",
+  "決めるボタン",
+])
+  if (!looks.has(at)) bad.add(`${at} の見た目を、見ていない`);
 if (bad.size) {
   console.error([...bad].join("\n"));
   process.exit(1);

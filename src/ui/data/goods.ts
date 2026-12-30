@@ -1,14 +1,16 @@
 // 商品の記録。中身は、店の版では load.ts が、検査では check/sample が詰める
 import {
   commands,
+  type CancelStock,
+  type CancelStockValue,
   type ProductStockUnit,
   type ProductUpdateRequest_Deserialize,
   type ProductWithRelations,
 } from "../../lib/bindings";
-import { R2, noKind, noOf, seek, today } from "../shared";
+import { R2, noKind, noOf, seek, stock, today } from "../shared";
 import { on } from "../state";
 import type { Reply } from "./send";
-import type { Item, Move } from "./types";
+import type { Happened, Item, Move } from "./types";
 
 export { MAX_SELLING_PRICE } from "../../lib/bindings";
 
@@ -24,10 +26,18 @@ export const UNIT: Record<ProductStockUnit, string> = {
   cho: "丁",
   m: "m",
 };
+/** 裏側の在庫を、画面の数にする。m の商品は、裏側が cm の整数で持つ */
+const stockOf = (
+  { stock_quantity, stock_range_low: low, stock_range_high: high }: CancelStockValue,
+  m: boolean,
+): Pick<Item, "base" | "range"> => {
+  const n = (v: number) => (m ? v / 100 : v);
+  return {
+    base: n(stock_quantity),
+    range: low === null || high === null ? undefined : [n(low), n(high)],
+  };
+};
 export function toItem(p: ProductWithRelations): Item {
-  // m の商品は、裏側が cm の整数で持つ
-  const n = (v: number) => (p.stock_unit === "m" ? v / 100 : v);
-  const { stock_range_low: low, stock_range_high: high } = p;
   return {
     key: p.product_code,
     // 大きさと色に分けるのは、商品の一覧の計画。それまでは、品名の全部を name に出す
@@ -42,8 +52,7 @@ export function toItem(p: ProductWithRelations): Item {
     code: p.maker_code ?? "",
     supplier: p.supplier_name ?? "",
     dept: p.department_name,
-    base: n(p.stock_quantity),
-    range: low === null || high === null ? undefined : [n(low), n(high)],
+    ...stockOf(p, p.stock_unit === "m"),
     price: p.selling_price,
     reg: p.selling_price, // レジとつなぐまで、違いは無いものとする
     cost: p.cost_price_centi / 100,
@@ -245,6 +254,23 @@ export const lookUncount = (i: Item, id: number, date: string) =>
       const still = r.data.items.some((x) => x.item.count?.id === id);
       return still ? { status: "ok", data: null } : after(i, null);
     });
+/** 記録を取り消したら、その商品の在庫がいくつになるか。今と後を、見せる字で返す。画面では引き算しない（UI-WRITE-D12） */
+export const askAfter = ({ i, group, record }: Happened): Promise<Reply<[string, string]>> => {
+  const id = record ?? 0;
+  const show = (s: CancelStock): Reply<[string, string]> => {
+    const [now, after] = [s.before, s.after].map(
+      (v) => `${stock(stockOf(v, i.unit === "m"))}${i.unit}`,
+    );
+    return { status: "ok", data: [now, after] };
+  };
+  return group === "adjusted"
+    ? commands.previewStockCountCancel(id).then((r) => (r.status === "error" ? r : show(r.data)))
+    : commands.previewRecordCancel("disposal_record", id).then((r) => {
+        if (r.status === "error") return r;
+        const [mine] = r.data.stocks.filter((s) => s.product_code === key(i));
+        return show(mine);
+      });
+};
 /** 廃棄の 1 件。cost は 1/100円、whole は裏側の整数 */
 export interface Lost {
   date: string;

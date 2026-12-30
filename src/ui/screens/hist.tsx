@@ -1,5 +1,6 @@
 // 在庫の履歴（#hist）。見るたびに読み、間違えた廃棄と数を取り消す（56）
 import { Fragment, type MouseEvent } from "react";
+import { askRecord } from "../confirm";
 import {
   askItem,
   askLoss,
@@ -31,7 +32,6 @@ import {
   Field,
   H2,
   List,
-  Pair,
   Pane,
   SearchBox,
   Slim,
@@ -74,7 +74,7 @@ let free = true;
 let shownBy = "";
 /** 読み直す前に、焦点が在った行 */
 let held: Happened | null = null;
-/** 取り消した後と、入れ直した後の面。a は前の在庫、b は読めた今の在庫。null は、読めていない */
+/** 取り消した後と、入れ直した後の面。a は前の在庫で、同じかを見るだけ。b は読めた今の在庫。null は、読めていない */
 interface Face {
   i: Item;
   title: string;
@@ -376,7 +376,7 @@ function After({ f }: { f: Face }) {
       ) : (
         <>
           <p className="big">
-            {a === null || a === b ? b : <Pair a={a} b={b} before="前" after="後" />}
+            {b}
             <small>{i.unit}</small>
           </p>
           {a === b && f.stay && <p>{f.stay}</p>}
@@ -456,6 +456,19 @@ function deny(why: string) {
   focusIn("wpane", "h2");
   turned = Date.now();
 }
+/** 断られた時。取り消す前に在庫を読んで断られた時も同じ */
+const refusedFor = (i: Item) => (why: string) => {
+  send<Partial<Item>>({
+    read: true,
+    ask: () => askNow(i),
+    done: (now) => {
+      saveItem(i, now);
+      load();
+      deny(why);
+    },
+    refused: () => undefined,
+  });
+};
 function cancel({ i, n, after, group, what, record }: Happened) {
   const id = record ?? 0;
   const loss = group === "disposed";
@@ -475,18 +488,7 @@ function cancel({ i, n, after, group, what, record }: Happened) {
       forget(i, "stock");
       wrote({ ...f, lost: loss ? (v as Lost) : undefined }, now);
     },
-    refused: (why) => {
-      send<Partial<Item>>({
-        read: true,
-        ask: () => askNow(i),
-        done: (now) => {
-          saveItem(i, now);
-          load();
-          deny(why);
-        },
-        refused: () => undefined,
-      });
-    },
+    refused: refusedFor(i),
   });
 }
 function redo({ i, b, lost }: Face) {
@@ -524,7 +526,7 @@ function seen(f: Face) {
     },
   });
 }
-function press(act: string | undefined, x: Happened) {
+function press(act: string | undefined, x: Happened, b: HTMLElement) {
   if (act === "wbox") {
     if (x.d) openBox(x.d);
     else if (x.record !== null) openRecord(x.record, "仕入れ");
@@ -541,7 +543,15 @@ function press(act: string | undefined, x: Happened) {
     bchoose(x.b);
   }
   // 前の条件の記録を取り消さないように、今の条件の返事を出している間だけ受ける
-  if (act === "wcancel" && state === "ok") cancel(x);
+  if (act === "wcancel" && state === "ok")
+    askRecord(
+      b,
+      x,
+      () => {
+        cancel(x);
+      },
+      refusedFor(x.i),
+    );
 }
 const Detail = () => (
   <Pane
@@ -552,7 +562,7 @@ const Detail = () => (
       const act = dataOf(ev)?.act;
       if (act === "wredo" && face) redo(face);
       else if (act === "wseen" && face) seen(face);
-      else if (S.wpick) press(act, S.wpick);
+      else if (S.wpick) press(act, S.wpick, ev.target as HTMLElement);
     }}
     onInput={(ev) => {
       bad = typedIn(ev.target as HTMLInputElement).why;

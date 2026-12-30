@@ -81,7 +81,12 @@ function row({ i, day, at, what, n, m, b, d, of }: Seed, after: number): Row {
       ...{ kind: count ? "count" : "movement", business_date: date },
       saved_at: at ? `${date}T${h.padStart(2, "0")}:${min}:00` : "",
       movement: count ? null : movement(id, Math.round(n * size), n2, group),
-      count: count ? { id, count_value: n2, stock_unit, stocktake_id: null, source: null } : null,
+      count: count
+        ? {
+            ...{ id, count_value: n2, change: Math.round(n * size) },
+            ...{ stock_unit, stocktake_id: null, source: null },
+          }
+        : null,
     },
     sample: { what, b, d, ms: m?.ms, ...(group === "transferred" ? { record: id } : {}) },
   };
@@ -122,7 +127,10 @@ function store(): Row[] {
             ? { ...got, reference_type: "receiving_record", reference_id: 1 }
             : got,
         count: count
-          ? { id, count_value: after, stock_unit: unitOf(i), stocktake_id: null, source: null }
+          ? {
+              ...{ id, count_value: after, change: n },
+              ...{ stock_unit: unitOf(i), stocktake_id: null, source: null },
+            }
           : null,
       },
     };

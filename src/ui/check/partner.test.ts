@@ -74,11 +74,11 @@ const look = () => {
   document.head.append(css);
   const box = nameBox();
   if (!box) throw new Error("名前の欄が無い");
-  const { borderTopWidth, backgroundColor } = getComputedStyle(box);
+  const { borderTopWidth, borderTopColor, backgroundColor } = getComputedStyle(box);
   css.remove();
-  return [borderTopWidth, backgroundColor];
+  return [borderTopWidth, borderTopColor, backgroundColor];
 };
-const HALF = ["4px", "#ffefb0"];
+const HALF = ["2px", "#ffc800", "#fffbea"]; // D-220 の 7
 /** 1 秒あけて押す。押せない所には届かない */
 const click = (e?: Element | null, after = 1000, detail = 1) => {
   if (!e) throw new Error("押す所が無い");

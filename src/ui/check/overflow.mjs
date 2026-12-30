@@ -26,10 +26,14 @@ const RESULTS = {
 
 /** 測った面の中に、この字の部品がこの数だけ在ること。[名, 部品, 字, 数]。無ければ ERROR */
 const MUST = [
-  ["「取り消す」が 3 つの右の枠", "#gpane .unb", "取り消す", 3],
-  ["最近の動きの、1 桁の行", "#gpane .mv2 dd", "^−\\d取り消す$", 1],
-  ["最近の動きの、4 桁の行", "#gpane .mv2 dd", "^−\\d{4}取り消す$", 1],
-  ["最近の動きの、cm までの m の行", "#gpane .mv2 dd", "^\\d{4}\\.\\d\\dm取り消す$", 1],
+  ["押せる行が 3 つの右の枠", "#gpane .rowb", ".", 3],
+  ["最近の動きの、1 桁の行", "#gpane .mv2 dd", "^−\\d$", 1],
+  ["最近の動きの、4 桁の行", "#gpane .mv2 dd", "^−\\d{4}$", 1],
+  ["最近の動きの、cm までの m の行", "#gpane .mv2 dd", "^1998\\.75m（−1998\\.75m）$", 1],
+  ["ダイアログの、長い商品の名", "#arows > :first-child dd", "^.{17,}$", 1],
+  ["ダイアログの、cm までの m の記録", "#arows dd", "1998\\.75m（−1998\\.75m）$", 1],
+  ["ダイアログの、範囲の在庫", "#arows .aft", "\\d〜\\d", 1],
+  ["ダイアログの、5 桁の売価", "#arows .aft", "\\d{5}円$", 1],
   ["商品の一覧の黄色の印", "#list .mk", ".", 1],
   ["カレンダーの黄色の印", "#cal .mk", ".", 1],
   ["履歴の、年つきの日", "#wlist td", "^\\d{4}年", 1],
@@ -76,7 +80,11 @@ function* measure(w, fields, found) {
       found("種類が分からない", nameOf(e), "kinds.json に無い欄", 0);
       continue;
     }
-    if (kind.探す) continue;
+    if (kind.探す) {
+      // 番号も入れる探す欄は、13 桁の全部が見えること（D-252 の 6）
+      if (kind.番号) tries.push({ e, was: e.value, all: [["誤り", "2900000000017"]] });
+      continue;
+    }
     const number = /^[\d.]+$/.test(kind.入れる);
     const level = number
       ? "誤り"
@@ -236,7 +244,20 @@ function* measure(w, fields, found) {
   // 4. 途中で折れる言葉（UI-HIST-D7）と、字の上と下の空きが違う黄色の印（D-251 の 5）
   for (const e of parts) {
     yield;
-    const word = e.matches(".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) dt");
+    const word = e.matches(
+      ".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) :is(dt, .rowb > span), .mv2 .nw, #arows :is(dt, .nw)",
+    );
+    if (e.matches("#adlg button") && parseFloat(style(e).height) !== 48)
+      found("誤り", nameOf(e), `ダイアログのボタンの高さが ${style(e).height}`, 48);
+    // 「記録」の行は、全角の空きでだけ折ってよい。上の行は商品の名で、語の途中で折れてよい
+    if (e.matches("#arows > :nth-child(2) .all") && e.getClientRects().length)
+      for (const m of e.textContent.matchAll(/[^\u3000]+/g)) {
+        range.setStart(e.firstChild, m.index);
+        range.setEnd(e.firstChild, m.index + m[0].length);
+        const v = [...range.getClientRects()];
+        const px = v.at(-1).top - v[0].top;
+        if (px > 1) found("誤り", nameOf(e.closest("dl")), `「${m[0]}」が途中で折れる`, px);
+      }
     if ((!word && !e.matches(".mk")) || !e.isConnected || !e.getClientRects().length) continue;
     range.selectNodeContents(e);
     const lines = [...range.getClientRects()];
@@ -283,7 +304,7 @@ function selfCheck(win) {
     `<p ${at(left, 500, "margin:0;white-space:nowrap;font-size:16px;line-height:1.5")}>見出し${left}</p><p ${at(left, top, "margin:0;font-size:76px;line-height:1")}>9998</p>`;
   box.innerHTML = `<input id="narrow" ${at(0, 0, "width:60px")}><input id="wide" ${at(100, 0, "width:200px")}>
 <span id="on1" ${at(400, 0)}>12345</span><span id="on2" ${at(420, 0)}>678</span><span id="off" ${at(600, 0)}>9</span>
-${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${named("half0", 310, 0)}
+${search("room", 50, 40)}${search("tight", 100, 0)}${search("short", 650, 60)}${named("half", 250, 48)}${named("half0", 310, 0)}
 <span id="dots" ${at(400, 50, `${cut};overflow:hidden;text-overflow:ellipsis`)}>見本の長い名</span><span ${at(462, 50, "white-space:nowrap")}>右1</span>
 <span id="long" ${at(400, 100, cut)}>見本の長い名</span><span ${at(462, 100, "white-space:nowrap")}>右2</span>
 <span id="yen" ${at(600, 100, cut)}>99,999円</span>
@@ -299,7 +320,13 @@ ${tall(0, 526)}${tall(300, 500)}
   const find = { 探す: true };
   const all = measure(
     win,
-    { "#narrow": five, "#wide": five, "#room": find, "#tight": find },
+    {
+      "#narrow": five,
+      "#wide": five,
+      "#room": find,
+      "#tight": { ...find, 番号: true },
+      "#short": { ...find, 番号: true },
+    },
     (...found) => got.push(found.join(" ")),
   );
   while (!all.next().done);
@@ -328,6 +355,11 @@ ${tall(0, 526)}${tall(300, 500)}
       "「×」が字に掛かる探す欄だけを見つける",
       has("#tight", "×", "重なる") && !has("#room"),
       /#(tight|room)|×/,
+    ],
+    [
+      "13 桁の番号が入らない探す欄だけを見つける",
+      has("誤り #short", "欄に入らない") && !has("#tight", "欄に入らない"),
+      /#(tight|short)/,
     ],
     [
       "「元の名前に戻す」が字に掛かる名前の欄だけを見つける",
@@ -412,7 +444,8 @@ async function run(open, resize, fields, tell, rest, keep) {
       [...at.querySelectorAll("p, .ng"), ...d.querySelectorAll("#lost > *")]
         .filter(shown)
         .map((e) => e.textContent.replace(/\d/g, "9"))
-        .concat(at.querySelectorAll(".unb").length) // 並ぶ「取り消す」の数でも見分ける
+        .concat(at.querySelectorAll(".rowb").length) // 押せる行の数でも見分ける
+        .concat([...at.querySelectorAll("#arows dt, #arows .aft")].map((e) => e.textContent.length))
         .join();
     const said = told();
     const key = [
@@ -636,8 +669,11 @@ async function main(html, fields, made) {
 
 const kinds = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "kinds.json"), "utf8")).欄;
 const fields = Object.fromEntries(
-  Object.entries(kinds).flatMap(([kind, { 入れる, 測る, 上限, 部品 }]) =>
-    部品.map((n) => [n, { 入れる, 測る, 上限, 探す: kind === "探す言葉" }]),
+  Object.entries(kinds).flatMap(([kind, { 入れる, 測る, 上限, 部品, 番号も入れる }]) =>
+    部品.map((n) => [
+      n,
+      { 入れる, 測る, 上限, 探す: kind === "探す言葉", 番号: 番号も入れる?.includes(n) },
+    ]),
   ),
 );
 const [from, to] = process.argv.slice(2);

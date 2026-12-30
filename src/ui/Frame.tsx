@@ -1,6 +1,6 @@
 // 画面の全部。1 つの画面のことは、この表にだけ足す。並びは下絵の body と同じ
 import { arrive as boxesAt, Box, Boxes, boxesBack, Dlg, take as boxTake } from "./box";
-import { Confirm } from "./confirm";
+import { Confirm, Small } from "./confirm";
 import { arrive as homeAt, Home, summary } from "./screens/home";
 import { arrive as goodsAt, Goods, gpaint, leave as goodsLeave } from "./screens/goods";
 import { arrive as takeAt, Take, tfind, tpaint } from "./screens/take";
@@ -111,6 +111,7 @@ export function Frame() {
       <Nav />
       <Pickdlg />
       <Confirm />
+      <Small />
       <Dlg />
       <Bye />
       {Object.entries(routes).map(([go, { View }]) => (
