@@ -12,7 +12,18 @@ import {
 import { R2, amount, dayName, have, today, ymd } from "../shared";
 import { on } from "../state";
 import type { Win } from "../confirm";
-import { UNIT, all, askItem, askNow, key, moveStock, newItem, saveItem } from "./goods";
+import {
+  UNIT,
+  all,
+  askItem,
+  askNow,
+  cancelAsk,
+  key,
+  moveStock,
+  newItem,
+  refuse,
+  saveItem,
+} from "./goods";
 import { sends } from "./price";
 import { brands, houses } from "./regist";
 import type { Job, Reply } from "./send";
@@ -228,6 +239,9 @@ const ghost = (name: string, unit: string, code: string): Item => ({
   key: code,
   gone: true,
 });
+/** 裏側の行の商品。読んである商品に無ければ、名だけの物 */
+export const itemOf = (code: string, name: string, unit: ProductStockUnit) =>
+  byKey(code) ?? ghost(name, UNIT[unit], code);
 const lineOf = (r: DraftLine, review: string[]): Line => {
   const unit = UNIT[r.stock_unit];
   const i = byKey(r.product_code);
@@ -295,23 +309,31 @@ const fromOf = (r: ReceivingRecordDetail) => ({
   wholesaler: houses.find((h) => h.name === r.wholesaler_name)?.id ?? null,
   maker: r.supplier_id,
 });
-/** 入れた 1 件を読む。数・前後・金額は、記録の値 */
-export const askRecord = async (d: Delivery): Promise<Reply<Delivery>> => {
-  const { rec } = d;
-  if (!rec) throw new Error("記録の無い仕入れ");
-  const r = await commands.getReceivingRecord(rec.id);
+/** 入れた 1 件を、記録の番号だけで読む。数・前後・金額は、記録の値 */
+export const askRecord = async (id: number): Promise<Reply<Delivery>> => {
+  const r = await commands.getReceivingRecord(id);
   if (r.status === "error") return r;
+  const { receiving_date: date } = r.data;
   const lines = r.data.items.map((x) => {
     const unit = UNIT[x.stock_unit];
     const n = (v: number | null) => (unit === "m" ? (v ?? 0) / 100 : (v ?? 0));
-    const i = byKey(x.product_code) ?? ghost(x.product_name, unit, x.product_code);
+    const i = itemOf(x.product_code, x.product_name, x.stock_unit);
     const log: Line["log"] = x.stock_after === null ? null : [n(x.stock_before), n(x.stock_after)];
     const cost = x.cost_price_centi / 100;
     return ln(i, n(x.quantity), { put: n(x.quantity), log, cost });
   });
-  const gone = r.data.canceled_at !== null;
-  const to = { ...d, from: fromOf(r.data), note: r.data.note ?? "", lines };
-  return { status: "ok", data: { ...to, rec: { ...rec, gone, yen: r.data.total_cost } } };
+  return {
+    status: "ok",
+    data: {
+      house: r.data.wholesaler_name ?? r.data.supplier_name ?? "",
+      ...{ date, day: dayName(date, now()), old: true, from: fromOf(r.data) },
+      ...{ note: r.data.note ?? "", lines },
+      rec: {
+        ...{ id, gone: r.data.canceled_at !== null, lines: lines.length },
+        ...{ pieces: 0, metres: 0, yen: r.data.total_cost }, // 数の合計は、一覧だけが使う
+      },
+    },
+  };
 };
 /** 途中を残す。版は、前の保存の返事で進むので、送る時の値を使う。show は、読んだ中身に戻した後に描く */
 export const keepJob = (d: Delivery, show: () => void): Job<number> => {
@@ -378,8 +400,6 @@ export const commitJob = (
   const cut = yearOf(d).cut;
   const id = idOf(d);
   const no = blockOf(d);
-  // 裏側へ送らずに断る。画面は、裏側が断った時と同じに出す
-  const error = { field: null, error_id: null, stocktake_recovery: null };
   const req = {
     draft_id: id,
     revision: rev,
@@ -395,13 +415,7 @@ export const commitJob = (
   return {
     to: id,
     what: whatOf(d),
-    ask: () =>
-      no
-        ? Promise.resolve({
-            status: "error",
-            error: { kind: "validation", message: no.why, ...error },
-          })
-        : commands.commitReceivingDraft(req),
+    ask: () => (no ? Promise.resolve(refuse(no.why)) : commands.commitReceivingDraft(req)),
     look: async () => {
       const r = await commands.getReceivingDraft(id);
       return r.status === "error" ? r : { status: "ok", data: r.data.result ?? null };
@@ -481,25 +495,10 @@ export const cancelJob = (d: Delivery, to: Delivery, done: () => void): Job<numb
     );
     return read.status === "error" ? read : wrote;
   };
-  /** 取り消しの、断りか失敗の返事。まだ取り消していないと分かって、出すまで持つ */
-  let no: Extract<Reply<never>, { status: "error" }> | null = null;
   return {
     to: id,
     what: `${whatOf(d)}の取り消し`,
-    ask: async () => {
-      // もう返事が在るのは、look で、まだ取り消していないと分かった時。送り直さずに出す
-      if (!no) {
-        const r = await commands.cancelInventoryRecord("receiving_record", record);
-        if (r.status === "error") no = r; // 後の読取りが例外で終わっても残るように、先に持つ
-        const v = await finish();
-        if (v.status === "ok" && v.data !== null) return { status: "ok", data: v.data };
-        // 取り消せたかも分からない。失敗とは言わず、返事を失った時と同じに look で確かめる（UI-WRITE-D11 の 5）
-        if (v.status === "error" || !no) throw new Error("取り消した後を確かめられない");
-      }
-      const r = no;
-      no = null;
-      return r;
-    },
+    ask: cancelAsk("receiving_record", record, finish),
     look: finish,
     done: (rev) => {
       to.rev = rev;

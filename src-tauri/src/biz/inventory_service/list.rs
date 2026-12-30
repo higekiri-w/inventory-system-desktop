@@ -21,9 +21,6 @@ use crate::db::{DbConnection, DbError, PaginatedResult};
 /// per_page の上限
 const MAX_PER_PAGE: u32 = 200;
 
-/// 在庫の履歴の検索語の長さの上限（44 §23.8 list_stock_history）。UTF-16 code unit で数える
-const HISTORY_KEYWORD_MAX_LEN: usize = 100;
-
 /// ページパラメータのバリデーション
 fn validate_page_params(query: &ListQuery) -> Result<(), BizError> {
     if query.page < 1 || query.per_page < 1 || query.per_page > MAX_PER_PAGE {
@@ -182,6 +179,8 @@ pub enum StockHistoryKind {
 pub struct StockCountHistory {
     pub id: i64,
     pub count_value: i64,
+    /// 保存した時に在庫が動いた数。直前の在庫が範囲なら None（35「計数の保存」）
+    pub change: Option<i64>,
     /// 計数の商品の今の単位（画面は計数の値をこの単位で描く）
     pub stock_unit: ProductStockUnit,
     pub stocktake_id: Option<i64>,
@@ -216,10 +215,8 @@ pub enum StockHistoryGroup {
 /// 在庫の履歴の検索条件（44 §23.8 list_stock_history）
 #[derive(Debug, serde::Deserialize, specta::Type)]
 pub struct StockHistoryQuery {
-    /// 完全一致
-    pub product_code: Option<String>,
-    /// 空白（全角を含む）で分け、全部の語を含む商品だけを残す
-    pub keyword: Option<String>,
+    /// どれかに完全一致。null は全部の商品、空の並びは 0 件
+    pub product_codes: Option<Vec<String>>,
     /// YYYY-MM-DD（業務日。両端を含む）
     pub date_from: Option<String>,
     pub date_to: Option<String>,
@@ -251,9 +248,8 @@ pub fn list_movements(
     query: &MovementQuery,
 ) -> Result<PaginatedResult<StockHistoryItem>, BizError> {
     let filter = HistoryFilter {
-        product_code: Some(&query.product_code),
+        product_codes: Some(std::slice::from_ref(&query.product_code)),
         movement_type: query.movement_type,
-        words: Vec::new(),
         date_from: query.date_from.as_deref(),
         date_to: query.date_to.as_deref(),
     };
@@ -268,28 +264,20 @@ pub fn list_movements(
 
 /// 全商品の在庫の履歴を並びの鍵の新しい順に返す
 ///
-/// 44-cmd-inventory.md §23.10。商品も検索語も期間の始まりも無い要求は断る（全商品・全期間を黙って読まない）
+/// 44-cmd-inventory.md §23.10。商品も期間の始まりも無い要求は断る（全商品・全期間を黙って読まない）
 pub fn list_stock_history(
     conn: &DbConnection,
     query: &StockHistoryQuery,
 ) -> Result<PaginatedResult<StockHistoryRow>, BizError> {
-    let keyword = query.keyword.as_deref().unwrap_or_default();
-    // 語ごとに SQL の条件を足すので、長すぎる検索語は DB の式の深さの上限を超える
-    if keyword.encode_utf16().count() > HISTORY_KEYWORD_MAX_LEN {
-        return Err(BizError::ValidationFailed(format!(
-            "検索語は{HISTORY_KEYWORD_MAX_LEN}文字以内で入力してください"
-        )));
-    }
     let filter = HistoryFilter {
-        product_code: query.product_code.as_deref(),
+        product_codes: query.product_codes.as_deref(),
         movement_type: None,
-        words: keyword.split_whitespace().collect(),
         date_from: query.date_from.as_deref(),
         date_to: query.date_to.as_deref(),
     };
-    if filter.product_code.is_none() && filter.words.is_empty() && filter.date_from.is_none() {
+    if filter.product_codes.is_none() && filter.date_from.is_none() {
         return Err(BizError::ValidationFailed(
-            "商品・検索語・期間の始まりのどれかを指定してください".to_string(),
+            "商品か期間の始まりを指定してください".to_string(),
         ));
     }
     read_history(conn, &filter, query.group, query.page, query.per_page)
@@ -415,6 +403,7 @@ fn count_row(row: HistoryCountRow) -> (HistoryKey, StockHistoryRow) {
             count: Some(StockCountHistory {
                 id: row.id,
                 count_value: row.count_value,
+                change: row.stock_change,
                 stock_unit: row.stock_unit,
                 stocktake_id: row.stocktake_id,
                 source: None,
@@ -1116,13 +1105,12 @@ mod tests {
         }
     }
 
-    // ===== 全商品の在庫の履歴（44 §23.8。Plan Packet 2026-12-23-stock-history の T1〜T8・T10） =====
+    // ===== 全商品の在庫の履歴（44 §23.8。Plan Packet 2026-12-23-stock-history の T1〜T3・T5〜T8） =====
 
-    /// 期間の始まりだけの条件（商品・検索語・分類なし）
+    /// 期間の始まりだけの条件（商品・分類なし）
     fn stock_history_query() -> StockHistoryQuery {
         StockHistoryQuery {
-            product_code: None,
-            keyword: None,
+            product_codes: None,
             date_from: Some("2026-01-01".to_string()),
             date_to: None,
             group: None,
@@ -1323,118 +1311,44 @@ mod tests {
     }
 
     #[test]
-    fn test_list_stock_history_req303_product_code_is_exact() {
-        // REQ-303 / AC3（T3）: 商品のキーは完全一致。キーや名前の一部が重なる別の商品は出ない
+    fn test_list_stock_history_req303_product_codes_are_exact() {
+        // REQ-303 / AC3（T3）: 並びのどれかと完全一致する商品の、変動と計数だけ。キーや名前の一部が重なる別の商品は出ない
         let conn = setup_db();
-        let target = seed_named_movement(&conn, "SH-3", "毛糸");
-        seed_named_movement(&conn, "SH-30", "毛糸 赤");
-        seed_named_movement(&conn, "XSH-3", "SH-3 用の箱");
-        insert_history_count(&conn, "SH-30", 1, D1, "2026-10-01T10:00:00");
-        let query = |code: &str| StockHistoryQuery {
-            product_code: Some(code.to_string()),
-            date_from: None,
-            ..stock_history_query()
+        let rows_of = |code: &str, name: &str| {
+            let movement = seed_named_movement(&conn, code, name);
+            let count = insert_history_count(&conn, code, 1, D1, "2026-10-01T10:00:00");
+            vec![("c", count), ("m", movement)]
         };
-
-        let result = list_stock_history(&conn, &query("SH-3")).unwrap();
-        assert_eq!(row_ids(&result.items), vec![("m", target)]);
-        assert_eq!(result.total_count, 1);
-        assert_eq!(
-            list_stock_history(&conn, &query("SH-"))
-                .unwrap()
-                .total_count,
-            0
-        );
-    }
-
-    #[test]
-    fn test_list_stock_history_req303_keyword_requires_every_word() {
-        // REQ-303 / REQ-103 / AC3（T4）: 空白（全角を含む）で分けた全部の語を含む商品だけ。語ごとに 4 列のどれかへ部分一致
-        let conn = setup_db();
-        let red = seed_named_movement(&conn, "SH-4A", "合太 毛糸 赤");
-        let blue = seed_named_movement(&conn, "SH-4B", "合太 毛糸 青");
-        seed_named_movement(&conn, "SH-4C", "赤いボタン");
-        conn.execute(
-            "UPDATE products SET maker_code = 'MK-77', jan_code = '4900000000017', instore_code = '2400000000014'
-             WHERE product_code = 'SH-4B'",
-            [],
-        )
-        .unwrap();
-        let count = insert_history_count(&conn, "SH-4A", 1, D1, "2026-10-01T10:00:00");
-
-        for (keyword, expected) in [
-            ("赤 毛糸", vec![("c", count), ("m", red)]),
-            ("　赤　毛糸 ", vec![("c", count), ("m", red)]),
-            ("毛糸 MK-77", vec![("m", blue)]),
-            ("青 49000", vec![("m", blue)]),
-            ("24000000 青", vec![("m", blue)]),
-            // 中の ID には当たらない
-            ("SH-4B", vec![]),
-            ("赤 青", vec![]),
-        ] {
-            // 検索語があれば期間の始まりは無くてよい
+        let target = rows_of("SH-3", "毛糸");
+        let longer = rows_of("SH-30", "毛糸 赤");
+        rows_of("XSH-3", "SH-3 用の箱");
+        // 商品が決まっていれば、期間の始まりは無くてよい
+        let read = |codes: Vec<String>| {
             let result = list_stock_history(
                 &conn,
                 &StockHistoryQuery {
-                    keyword: Some(keyword.to_string()),
+                    product_codes: Some(codes),
                     date_from: None,
                     ..stock_history_query()
                 },
             )
             .unwrap();
-            assert_eq!(row_ids(&result.items), expected, "{keyword}");
-            assert_eq!(result.total_count as usize, expected.len(), "{keyword}");
-        }
-
-        // 商品のキーと検索語は両方を満たす行だけ。別の商品の検索語なら 0 件
-        let result = list_stock_history(
-            &conn,
-            &StockHistoryQuery {
-                product_code: Some("SH-4A".to_string()),
-                keyword: Some("青".to_string()),
-                date_from: None,
-                ..stock_history_query()
-            },
-        )
-        .unwrap();
-        assert_eq!(row_ids(&result.items), vec![]);
-        assert_eq!(result.total_count, 0);
-    }
-
-    #[test]
-    fn test_list_stock_history_req303_keyword_length_limit() {
-        // REQ-303（T10）: 検索語は UTF-16 の数え方で 100 字まで。超えたら DB を読まずに ValidationFailed
-        let conn = setup_db();
-        let red = seed_named_movement(&conn, "SH-9A", "赤");
-        let kanji = seed_named_movement(&conn, "SH-9B", &"𠮷".repeat(50));
-        let search = |keyword: String| {
-            list_stock_history(
-                &conn,
-                &StockHistoryQuery {
-                    keyword: Some(keyword),
-                    date_from: None,
-                    ..stock_history_query()
-                },
-            )
+            let mut ids = row_ids(&result.items);
+            ids.sort_unstable();
+            assert_eq!(result.total_count as usize, ids.len());
+            ids
         };
+        let mut both = [target.clone(), longer].concat();
+        both.sort_unstable();
 
-        // 100 字ちょうど。1 つ目は語の数がいちばん多い形、2 つ目は 1 字を 2 つに数える字
-        for (keyword, expected) in [("赤 ".repeat(50), red), ("𠮷".repeat(50), kanji)] {
-            let result = search(keyword).unwrap();
-            assert_eq!(row_ids(&result.items), vec![("m", expected)]);
-        }
-        for keyword in [
-            format!("{}赤", "赤 ".repeat(50)),
-            format!("{}あ", "𠮷".repeat(50)),
-            "赤 ".repeat(1000),
-        ] {
-            let result = search(keyword);
-            assert!(
-                matches!(&result, Err(BizError::ValidationFailed(message))
-                    if message == "検索語は100文字以内で入力してください"),
-                "{result:?}"
-            );
-        }
+        assert_eq!(read(vec!["SH-3".to_string()]), target);
+        assert_eq!(read(vec!["SH-30".to_string(), "SH-3".to_string()]), both);
+        assert_eq!(read(vec!["SH-".to_string()]), vec![]);
+        // 打った字に合う商品が無いときの空の並びは、全部の商品にならない
+        assert_eq!(read(vec![]), vec![]);
+        // 店の全部の商品に合う字でも読める
+        let many = (0..3_999).map(|n| format!("NONE-{n}"));
+        assert_eq!(read(many.chain(["SH-3".to_string()]).collect()), target);
     }
 
     #[test]
@@ -1513,7 +1427,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req208_hides_voided_movements() {
-        // REQ-208 / D-163（T6）: 取り消した記録の movement は、絞り込まなくても、その分類・商品・検索語で絞っても出ない
+        // REQ-208 / D-163（T6）: 取り消した記録の movement は、絞り込まなくても、その分類・商品で絞っても出ない
         let conn = setup_db();
         let f = seed_history_fixture(&conn, "SH-6");
         for query in [
@@ -1523,11 +1437,7 @@ mod tests {
                 ..stock_history_query()
             },
             StockHistoryQuery {
-                product_code: Some("SH-6".to_string()),
-                ..stock_history_query()
-            },
-            StockHistoryQuery {
-                keyword: Some("SH-6".to_string()),
+                product_codes: Some(vec!["SH-6".to_string()]),
                 ..stock_history_query()
             },
         ] {
@@ -1539,7 +1449,7 @@ mod tests {
 
     #[test]
     fn test_list_stock_history_req303_rejects_invalid_date_page_and_unbounded_query() {
-        // REQ-303（T7）: 不正な日付・ページと、商品も検索語も期間の始まりも無い要求は ValidationFailed
+        // REQ-303（T7）: 不正な日付・ページと、商品も期間の始まりも無い要求は ValidationFailed
         let conn = setup_db();
         seed_history_fixture(&conn, "SH-7");
         let unbounded = || StockHistoryQuery {
@@ -1568,10 +1478,6 @@ mod tests {
                 ..stock_history_query()
             },
             unbounded(),
-            StockHistoryQuery {
-                keyword: Some(" 　".to_string()),
-                ..unbounded()
-            },
             StockHistoryQuery {
                 date_to: Some(D2.to_string()),
                 group: Some(StockHistoryGroup::Disposed),

@@ -77,6 +77,11 @@ Object.assign(product("綿テープ 2cm 生成り"), {
   no: "2400000000012",
   once: { cost: 150, day: "12月19日", n: 5 },
 });
+// 店の版に、番号が 3 つとも在る商品と、名も JAN も同じ別の商品を置く（履歴の右の面と、下の帯の測り）
+if (SCENE === "store") {
+  items[0].inst = "2400000000109";
+  Object.assign(items[3], { name: items[0].name, no: items[0].no });
+}
 if (SCENE === "empty") items.length = more.length = 0;
 
 Object.assign(depts, {

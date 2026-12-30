@@ -353,6 +353,7 @@ async function open() {
     const page = { total_count: 1, page: 1, per_page: 200 };
     if (cmd === "search_products") return { items: structuredClone(world.goods), ...page };
     if (cmd === "list_wholesalers") return HOUSES;
+    if (cmd === "list_stock_history") return { items: [], ...page, total_count: 0 }; // hist.test.ts が見る
     if (cmd === "list_suppliers_with_usage") {
       sent.push([cmd, args]);
       return [
@@ -946,6 +947,7 @@ it("REQ-201・UI-RCV-D3: 番号の全部が合う商品は、9 つ在っても�
 });
 it("REQ-201・UI-RCV-D3: 番号を調べ直しても、足せなかった番号は残る。仕入れを離れると消える", async () => {
   put("DRAFT-a", [{}]);
+  did(71, "2026-12-20", [RED]);
   world.review = null;
   await nav("仕入れ");
   await openRow("東問屋");
@@ -961,6 +963,12 @@ it("REQ-201・UI-RCV-D3: 番号を調べ直しても、足せなかった番号�
   await nav("仕入れ");
   await openRow("東問屋");
   expect(missed()).toBe("");
+  // 済みの別の仕入れを開いても消える
+  await scan("4999999999999");
+  expect(missed()).toBe(want);
+  await nav("仕入れ");
+  await openRow("12月20日");
+  expect([$("bfind").hidden, missed()]).toEqual([true, ""]);
 });
 it("REQ-201・UI-RCV-D3: 丸付きの数字を含む字は、番号とみなさない。全角の数字・空白・ハイフンは、番号のまま", async () => {
   world.goods.push(item("eight", "紐", "49012347", 1, 10000));
@@ -1102,7 +1110,6 @@ it("REQ-201・UI-WRITE-D7・UI-RCV-D4: 届いた数の欄は、どの道で入�
         await settle();
         await click($("lostgo"));
         await click($("lostdo"));
-        red().focus();
       },
       BAD,
     ],
@@ -1163,6 +1170,10 @@ it("REQ-201・UI-WRITE-D7・UI-RCV-D4: 原価の欄も、どの道で入って�
     return e;
   };
   await press("#pane", "原価が違う");
+  // まだ打っていない欄で、字の間にカーソルを置いてから、ほかの窓へ移って戻る
+  cost().setSelectionRange(1, 1);
+  await away();
+  expect([at() === cost(), cost().selectionStart, cost().selectionEnd]).toEqual([true, 1, 1]);
   const ways: Ways = {
     決める: [() => press("#pane", "決める"), ["全部", null, "全部"]],
     居るままF5: [() => reload(), ["全部", null, "全部"]],

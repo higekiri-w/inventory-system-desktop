@@ -11,6 +11,7 @@
 - 入力: `product_code`、`count_value`（0 以上の整数。長さの商品は cm。上限は [共通規則](10-common-rules.md) の在庫の上限 `999999999`）、`business_date`（画面が数を受けた日。YYYY-MM-DD）、`today`（CMD が渡す PC の今日。BIZ は時計を読まない）。
 - 計数はいつも「今、棚にある数」。`business_date` が `today` と違えば、何も書かずに `ValidationFailed`（「日付が変わりました。棚を見て、もう一度数を打ってください」）。前の日の数を入れる道は無い（TD-1765）。
 - 1 商品 1 TX で `stock_counts` へ INSERT し（`seen_movement_id` = 同じ TX で読んだ `MAX(inventory_movements.id)`、無ければ 0）、[31](31-biz-inventory-service.md) の `recompute_stock` で写しを書く。棚卸しが進行中でなくても保存できる。
+- その保存で在庫がいくつ動いたか（`stock_change`）も、同じ行に書く。INSERT の前に読んだ商品の写しの在庫を、`count_value` から引いた数で、写しに範囲が在れば NULL。まとめて 0 にするときも同じ。履歴の「数を直した　5個（＋4個）」（[56](56-ui-history.md) の UI-HIST-D7）だけが読み、在庫の計算には使わない。後から書き換えない。
 - 結果: 保存した計数の id と、求め直しの後の在庫。これより後の記録はまだ無いので、範囲は出ない。
 - 計数は消さず、取り消した日時のほかは書き換えない。誤った数は、打ち直せば後の数だけが効く。打つ商品を間違えた数は取り消す（下の「計数の取り消し」）。再送の照会・冪等の key は持たない（同じ数がもう 1 行入っても、すぐの送り直しなら在庫は変わらない）。
 
@@ -24,6 +25,8 @@
 4. 操作ログを書いて COMMIT。
 
 取り消した計数は、求め直しにも、棚卸しの「数えた」にも、履歴にも入れない（[21](21-io-inventory-repo.md)）。この棚卸しで数えた数を全部取り消した商品は「まだ」に戻る。取り消しの理由と、取り消したことを戻す操作は持たない。戻すときは、数を打ち直す。
+
+`preview_stock_count_cancel(conn, count_id) -> Result<CancelStock, BizError>` は、取り消す前のダイアログ（[52](52-ui-write.md) の UI-WRITE-D12）に出す、その商品の今と後の在庫を返す（型は [31](31-biz-inventory-service.md) §12.6c）。上の手順 1〜4 を同じ関数で流し、COMMIT せずに TX を戻すので、何も書かれない。違うのは 1 つで、もう取り消してある数は `ValidationFailed`（「この記録は取り消し済みです」）。商品が決まらず、見せる物が無いためだ。
 
 #### 開始・やめる・戻す
 
@@ -94,6 +97,7 @@ pub fn save_stock_count(conn: &mut DbConnection, req: &SaveStockCountRequest, to
 pub fn zero_uncounted_items(conn: &mut DbConnection, stocktake_id: i64, product_codes: &[String], today: &str) -> Result<Vec<StockCountSaveResult>, BizError>
 pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTarget>, BizError>
 pub fn cancel_stock_count(conn: &mut DbConnection, count_id: i64) -> Result<(), BizError>
+pub fn preview_stock_count_cancel(conn: &mut DbConnection, count_id: i64) -> Result<CancelStock, BizError>
 pub fn read_stocktake_board(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeBoardItem>, BizError>
 ```
 

@@ -152,6 +152,12 @@ export const commands = {
 	 */
 	cancelInventoryRecord: (recordType: ReferenceType, recordId: number) => typedError<RecordCancelResult, CmdError>(__TAURI_INVOKE("cancel_inventory_record", { recordType, recordId })),
 	/**
+	 *  記録を取り消したら在庫がいくつになるかを、書かずに返す
+	 *
+	 *  44-cmd-inventory.md §23.7b preview_record_cancel
+	 */
+	previewRecordCancel: (recordType: ReferenceType, recordId: number) => typedError<RecordCancelResult, CmdError>(__TAURI_INVOKE("preview_record_cancel", { recordType, recordId })),
+	/**
 	 *  進行中の棚卸しを取得する
 	 *
 	 *  BIZ層（stocktake_service）経由で呼び出す。読み取り専用。
@@ -202,6 +208,8 @@ export const commands = {
 	saveStockCount: (request: SaveStockCountRequest) => typedError<StockCountSaveResult, CmdError>(__TAURI_INVOKE("save_stock_count", { request })),
 	// 保存した数を 1 つ取り消す（42、35「計数の取り消し」）
 	cancelStockCount: (countId: number) => typedError<null, CmdError>(__TAURI_INVOKE("cancel_stock_count", { countId })),
+	// 保存した数を取り消したら在庫がいくつになるかを、書かずに返す（42、35「計数の取り消し」）
+	previewStockCountCancel: (countId: number) => typedError<CancelStock, CmdError>(__TAURI_INVOKE("preview_stock_count_cancel", { countId })),
 	// 選んだ商品のうち、まだ数えていないものをまとめて 0 にする（42、35「完了」）
 	zeroUncountedItems: (stocktakeId: number, productCodes: string[]) => typedError<StockCountSaveResult[], CmdError>(__TAURI_INVOKE("zero_uncounted_items", { stocktakeId, productCodes })),
 	// 要再確認の一覧（棚卸しが無いときも読める。42）
@@ -429,6 +437,20 @@ export type BatchProduct = {
 	initial_stock: number | null,
 	maker_code: string | null,
 	supplier_id: number | null,
+};
+
+// 1 商品の、取り消す前と後の在庫
+export type CancelStock = {
+	product_code: string,
+	before: CancelStockValue,
+	after: CancelStockValue,
+};
+
+// 在庫の写し。範囲は、数え直しが要るときだけ在る
+export type CancelStockValue = {
+	stock_quantity: number,
+	stock_range_low: number | null,
+	stock_range_high: number | null,
 };
 
 export type CheckRegisterKeyRequest = {
@@ -1228,6 +1250,8 @@ export type ReceivingRecordWithSupplier = {
 export type RecordCancelResult = {
 	// 取消で在庫が負になった商品の文（作成と同じ文。商品名の順・重複なし）
 	stock_warnings: string[],
+	// 触れた商品の、取り消す前と後の在庫（商品のキーの順・重複なし）
+	stocks: CancelStock[],
 };
 
 // 参照先種別（db-design/tracking-system-tables.md: inventory_movements.reference_type CHECK制約に対応）
@@ -1354,6 +1378,8 @@ export type StockCopy = {
 export type StockCountHistory = {
 	id: number,
 	count_value: number,
+	// 保存した時に在庫が動いた数。直前の在庫が範囲なら None（35「計数の保存」）
+	change: number | null,
 	// 計数の商品の今の単位（画面は計数の値をこの単位で描く）
 	stock_unit: ProductStockUnit,
 	stocktake_id: number | null,
@@ -1396,10 +1422,8 @@ export type StockHistoryKind = "movement" | "count";
 
 // 在庫の履歴の検索条件（44 §23.8 list_stock_history）
 export type StockHistoryQuery = {
-	// 完全一致
-	product_code: string | null,
-	// 空白（全角を含む）で分け、全部の語を含む商品だけを残す
-	keyword: string | null,
+	// どれかに完全一致。null は全部の商品、空の並びは 0 件
+	product_codes: string[] | null,
 	// YYYY-MM-DD（業務日。両端を含む）
 	date_from: string | null,
 	date_to: string | null,

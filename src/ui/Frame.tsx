@@ -1,8 +1,8 @@
 // 画面の全部。1 つの画面のことは、この表にだけ足す。並びは下絵の body と同じ
 import { arrive as boxesAt, Box, Boxes, boxesBack, Dlg, take as boxTake } from "./box";
-import { Confirm } from "./confirm";
+import { Confirm, Small } from "./confirm";
 import { arrive as homeAt, Home, summary } from "./screens/home";
-import { arrive as goodsAt, Goods, gpaint } from "./screens/goods";
+import { arrive as goodsAt, Goods, gpaint, leave as goodsLeave } from "./screens/goods";
 import { arrive as takeAt, Take, tfind, tpaint } from "./screens/take";
 import { arrive as fileAt, File, ipaint } from "./screens/file";
 import { arrive as salesAt, Sales, spaint } from "./screens/sales";
@@ -10,7 +10,7 @@ import { arrive as registAt, Regist, rpaint } from "./screens/regist";
 import { arrive as vendorAt, Vendor, vpaint } from "./screens/vendor";
 import { arrive as configAt, Config, cpaint } from "./screens/config";
 import { arrive as repriceAt, Pickdlg, Reprice, xpaint } from "./screens/reprice";
-import { arrive as histAt, Hist, wpaint } from "./screens/hist";
+import { arrive as histAt, Hist, leave as histLeave, load } from "./screens/hist";
 import { arrive as bulkAt, Bulk, kdraw } from "./screens/bulk";
 import { arrive as backupAt, Backup, upaint } from "./screens/backup";
 import { pkind, Sheet, sheetDraw } from "./screens/sheet";
@@ -37,6 +37,7 @@ const ROUTES: Record<Go, Route> = {
     View: Goods,
     arrive: goodsAt,
     back: gpaint,
+    leave: goodsLeave,
   },
   take: {
     title: "2026年の棚卸し",
@@ -59,7 +60,7 @@ const ROUTES: Record<Go, Route> = {
   vendor: { title: "取引先", View: Vendor, arrive: vendorAt, back: vpaint },
   config: { title: "設定", View: Config, arrive: configAt, back: cpaint },
   reprice: { title: "売価の一括変更", View: Reprice, arrive: repriceAt, back: xpaint },
-  hist: { title: "在庫の履歴", View: Hist, arrive: histAt, back: wpaint },
+  hist: { title: "在庫の履歴", View: Hist, arrive: histAt, back: load, leave: histLeave },
   bulk: {
     title: () => (S.kfrom ? "商品を登録" : "まとめて登録"),
     View: Bulk,
@@ -97,7 +98,7 @@ const yet = (go: string, { title, nav }: Route): Route => ({
 });
 /** 描けなくなった画面は、もう欄が無いので、開いたときと戻ったときの動きも外す */
 const broke = (go: string) => () => {
-  Object.assign(routes[go as Go], { arrive: null, back: null, take: undefined });
+  Object.assign(routes[go as Go], { arrive: null, back: null, take: undefined, leave: undefined });
 };
 export const routes = Object.fromEntries(
   Object.entries(ROUTES).map(([go, r]) => [go, on(go as Go) ? r : yet(go, r)]),
@@ -110,6 +111,7 @@ export function Frame() {
       <Nav />
       <Pickdlg />
       <Confirm />
+      <Small />
       <Dlg />
       <Bye />
       {Object.entries(routes).map(([go, { View }]) => (

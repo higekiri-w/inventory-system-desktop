@@ -74,11 +74,11 @@ const look = () => {
   document.head.append(css);
   const box = nameBox();
   if (!box) throw new Error("名前の欄が無い");
-  const { borderTopWidth, backgroundColor } = getComputedStyle(box);
+  const { borderTopWidth, borderTopColor, backgroundColor } = getComputedStyle(box);
   css.remove();
-  return [borderTopWidth, backgroundColor];
+  return [borderTopWidth, borderTopColor, backgroundColor];
 };
-const HALF = ["4px", "#ffefb0"];
+const HALF = ["2px", "#ffc800", "#fffbea"]; // D-220 の 7
 /** 1 秒あけて押す。押せない所には届かない */
 const click = (e?: Element | null, after = 1000, detail = 1) => {
   if (!e) throw new Error("押す所が無い");
@@ -199,6 +199,7 @@ async function open(o: Partial<typeof reads> = {}) {
     search_products: { items: now.goods, ...page },
     list_suppliers_with_usage: now.makers,
     list_wholesalers: now.houses,
+    list_stock_history: { items: [], ...page, total_count: 0 }, // 商品の右の面の「最近の動き」
   };
   mockIPC((cmd, args) => {
     if (cmd in READS) return READS[cmd];

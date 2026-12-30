@@ -60,7 +60,7 @@ pub fn list_movements(
 /// 全商品の在庫の履歴（movement と計数）をフィルタ付きでページング取得する
 ///
 /// 44-cmd-inventory.md §23.8 list_stock_history
-#[tauri::command]
+#[tauri::command(async)]
 #[specta::specta]
 pub fn list_stock_history(
     state: State<AppState>,
@@ -90,6 +90,24 @@ pub fn cancel_inventory_record(
         .lock()
         .map_err(|error| CmdError::internal("DB接続エラー", error))?;
     inventory_service::cancel_inventory_record(&mut conn, record_type, record_id)
+        .map_err(CmdError::from)
+}
+
+/// 記録を取り消したら在庫がいくつになるかを、書かずに返す
+///
+/// 44-cmd-inventory.md §23.7b preview_record_cancel
+#[tauri::command(async)]
+#[specta::specta]
+pub fn preview_record_cancel(
+    state: State<AppState>,
+    record_type: inventory_service::ReferenceType,
+    record_id: i64,
+) -> Result<inventory_service::RecordCancelResult, CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    inventory_service::preview_record_cancel(&mut conn, record_type, record_id)
         .map_err(CmdError::from)
 }
 
@@ -451,10 +469,20 @@ mod tests {
         }
         assert!(serde_json::from_value::<ReferenceType>(serde_json::json!("receiving")).is_err());
 
-        // 取消の応答を待つ間の close の止め（UI-USW-D5 の 8）のため、main thread で動かさない
+        // 取消の応答を待つ間の close の止め（UI-USW-D5 の 8）と、読む間の「読んでいます」
+        // （UI-WRITE-D5）のため、main thread で動かさない
         crate::cmd::assert_commands_run_off_main_thread(
             include_str!("inventory_cmd.rs"),
-            &["cancel_inventory_record"],
+            &["cancel_inventory_record", "preview_record_cancel"],
+        );
+    }
+
+    #[test]
+    fn test_list_stock_history_req303_runs_off_main_thread() {
+        // REQ-303 / UI-WRITE-D5: 自動のバックアップが DB を持つ間も、読む画面の窓を止めない
+        crate::cmd::assert_commands_run_off_main_thread(
+            include_str!("inventory_cmd.rs"),
+            &["list_stock_history"],
         );
     }
 }

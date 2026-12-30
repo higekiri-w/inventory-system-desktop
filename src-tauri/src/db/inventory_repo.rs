@@ -126,6 +126,8 @@ pub(crate) struct NewStockCount {
     pub count_value: i64,
     pub business_date: String,
     pub seen_movement_id: i64,
+    /// この保存で在庫が動いた数。直前の在庫が範囲なら None（35「計数の保存」。表示用）
+    pub stock_change: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -268,21 +270,22 @@ pub(crate) fn insert_stock_count(
 ) -> Result<i64, DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
-        "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at, stock_change)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             count.product_code,
             count.count_value,
             count.business_date,
             count.seen_movement_id,
             now,
+            count.stock_change,
         ],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
 /// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は `DbError::NotFound`
-/// （21。BIZ-06 の `cancel_stock_count` だけが呼ぶ）
+/// （21。BIZ-06 の `cancel_stock_count` と、その先読みだけが呼ぶ）
 pub(crate) fn mark_stock_count_canceled(
     conn: &DbConnection,
     id: i64,
@@ -291,7 +294,7 @@ pub(crate) fn mark_stock_count_canceled(
     let canceled = conn
         .query_row(
             "UPDATE stock_counts SET canceled_at = ?2 WHERE id = ?1 AND canceled_at IS NULL
-             RETURNING product_code, count_value, business_date, seen_movement_id",
+             RETURNING product_code, count_value, business_date, seen_movement_id, stock_change",
             rusqlite::params![id, now],
             |row| {
                 Ok(NewStockCount {
@@ -299,6 +302,7 @@ pub(crate) fn mark_stock_count_canceled(
                     count_value: row.get(1)?,
                     business_date: row.get(2)?,
                     seen_movement_id: row.get(3)?,
+                    stock_change: row.get(4)?,
                 })
             },
         )
@@ -401,12 +405,10 @@ pub struct MovementRecord {
 /// 「無ければ全部」を 1 つの SQL に書くと、SQLite は商品の index を使わず全部の行を読む
 #[derive(Debug, Default)]
 pub(crate) struct HistoryFilter<'a> {
-    /// 完全一致
-    pub product_code: Option<&'a str>,
+    /// どれかに完全一致（空の並びは 0 件）
+    pub product_codes: Option<&'a [String]>,
     /// movement にだけ当てる（計数を読むかは BIZ が決める）
     pub movement_type: Option<MovementType>,
-    /// 全部の語を含む商品だけ（語ごとに商品の検索と同じ 5 列の部分一致）
-    pub words: Vec<&'a str>,
     /// 業務日の範囲（両端を含む）
     pub date_from: Option<&'a str>,
     pub date_to: Option<&'a str>,
@@ -419,8 +421,14 @@ fn history_conditions(
 ) -> (Vec<String>, Vec<Box<dyn rusqlite::types::ToSql>>) {
     let mut conditions = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    if let Some(codes) = filter.product_codes {
+        let places: Vec<_> = (1..=codes.len()).map(|n| format!("?{n}")).collect();
+        conditions.push(format!("{table}.product_code IN ({})", places.join(",")));
+        for code in codes {
+            params.push(Box::new(code.clone()));
+        }
+    }
     for (value, condition) in [
-        (filter.product_code, "product_code ="),
         (filter.date_from, "business_date >="),
         (filter.date_to, "business_date <="),
     ] {
@@ -428,9 +436,6 @@ fn history_conditions(
             conditions.push(format!("{table}.{condition} ?{}", params.len() + 1));
             params.push(Box::new(value.to_string()));
         }
-    }
-    for word in &filter.words {
-        super::product_repo::push_keyword_condition(word, &mut conditions, &mut params);
     }
     (conditions, params)
 }
@@ -460,6 +465,8 @@ pub(crate) struct HistoryCountRow {
     pub stocktake_id: Option<i64>,
     pub product_code: String,
     pub product_name: String,
+    /// `NewStockCount` の同じ名の欄
+    pub stock_change: Option<i64>,
 }
 
 /// `is_voided = 0` の movement を、条件で絞って返す（並べない。44 §23.9）
@@ -520,7 +527,7 @@ pub(crate) fn list_history_counts(
     let mut stmt = conn.prepare(&format!(
         "SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
                 (SELECT MAX(si.stocktake_id) FROM stocktake_items si WHERE si.count_id = sc.id),
-                sc.product_code, p.name
+                sc.product_code, p.name, sc.stock_change
          FROM stock_counts sc
          JOIN products p ON p.product_code = sc.product_code
          WHERE {}",
@@ -539,6 +546,7 @@ pub(crate) fn list_history_counts(
                     stocktake_id: row.get(5)?,
                     product_code: row.get(6)?,
                     product_name: row.get(7)?,
+                    stock_change: row.get(8)?,
                 })
             },
         )?

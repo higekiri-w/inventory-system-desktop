@@ -1,4 +1,4 @@
-//! 入出庫の記録の取消（cancel_inventory_record）
+//! 入出庫の記録の取消（cancel_inventory_record）と、取り消した後の在庫の先読み（preview_record_cancel）
 //!
 //! 31-biz-inventory-service.md §12.6c に基づく実装（D-163）。
 //! 記録を消さず、header に取消の日時を書き、その記録の movement を無効にして、
@@ -8,7 +8,8 @@ use crate::biz::stock_ledger::recompute_stock;
 use crate::biz::BizError;
 use crate::db::inventory_common::{get_record_cancel, mark_record_canceled};
 use crate::db::inventory_repo::{self, ReferenceType};
-use crate::db::{product_repo, system_repo, DbConnection, DbError};
+use crate::db::stocktake_repo::{self, StockCopyRow};
+use crate::db::{system_repo, DbConnection, DbError};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,17 +20,37 @@ use super::common::{negative_stock_warning_message, StockChangeOutcome};
 pub struct RecordCancelResult {
     /// 取消で在庫が負になった商品の文（作成と同じ文。商品名の順・重複なし）
     pub stock_warnings: Vec<String>,
+    /// 触れた商品の、取り消す前と後の在庫（商品のキーの順・重複なし）
+    pub stocks: Vec<CancelStock>,
 }
 
-/// 取り消せる 3 つの記録の header の表と、文に出す記録の名前。
+/// 1 商品の、取り消す前と後の在庫
+#[derive(Debug, serde::Serialize, specta::Type)]
+pub struct CancelStock {
+    pub product_code: String,
+    pub before: CancelStockValue,
+    pub after: CancelStockValue,
+}
+
+/// 在庫の写し。範囲は、数え直しが要るときだけ在る
+#[derive(Debug, serde::Serialize, specta::Type)]
+pub struct CancelStockValue {
+    pub stock_quantity: i64,
+    pub stock_range_low: Option<i64>,
+    pub stock_range_high: Option<i64>,
+}
+
+/// 取り消せる 3 つの記録の header の表と、文に出す記録の名前。ほかの種類は断る。
 /// 取り消せる種類の集合はこの match だけが持つ（D-061・D-064）
-fn cancelable(record_type: ReferenceType) -> Option<(&'static str, &'static str)> {
+fn cancelable(record_type: ReferenceType) -> Result<(&'static str, &'static str), BizError> {
     match record_type {
-        ReferenceType::ReceivingRecord => Some(("receiving_records", "入庫記録")),
-        ReferenceType::DisposalRecord => Some(("disposal_records", "廃棄・破損記録")),
-        ReferenceType::TransferRecord => Some(("transfer_records", "詰め替え・切り分けの記録")),
+        ReferenceType::ReceivingRecord => Ok(("receiving_records", "入庫記録")),
+        ReferenceType::DisposalRecord => Ok(("disposal_records", "廃棄・破損記録")),
+        ReferenceType::TransferRecord => Ok(("transfer_records", "詰め替え・切り分けの記録")),
         // 棚卸しは取消を持たない
-        ReferenceType::Stocktake => None,
+        ReferenceType::Stocktake => Err(BizError::ValidationFailed(
+            "この種類の記録は取り消せません".to_string(),
+        )),
     }
 }
 
@@ -61,56 +82,107 @@ pub fn cancel_inventory_record(
     record_id: i64,
 ) -> Result<RecordCancelResult, BizError> {
     // 1. 種類（TX を開く前）
-    let Some((table, label)) = cancelable(record_type) else {
-        return Err(BizError::ValidationFailed(
-            "この種類の記録は取り消せません".to_string(),
-        ));
-    };
-
-    // 2. header（無い記録・取消済みを拒む）。以後の失敗は TX ごと戻る（tx を commit せずに落とす）
+    let header = cancelable(record_type)?;
+    // 以後の失敗は TX ごと戻る（tx を commit せずに落とす）
     let tx = conn.transaction().map_err(DbError::from)?;
-    ensure_active(&tx, table, label, record_id)?;
+    let result = cancel_in(&tx, record_type, header, record_id)?;
+    // 7. COMMIT
+    tx.commit().map_err(DbError::from)?;
+    Ok(result)
+}
 
-    // 4. header に取消の日時（created_at と同じ形）を書く
+/// 取り消したら在庫がいくつになるかを、書かずに返す（取り消す前のダイアログが使う。UI-WRITE-D12）。
+/// 取消と同じ手順を流して TX を戻すので、断る条件も同じ
+///
+/// 31-biz-inventory-service.md §12.6c
+pub fn preview_record_cancel(
+    conn: &mut DbConnection,
+    record_type: ReferenceType,
+    record_id: i64,
+) -> Result<RecordCancelResult, BizError> {
+    let header = cancelable(record_type)?;
+    let tx = conn.transaction().map_err(DbError::from)?;
+    let result = cancel_in(&tx, record_type, header, record_id)?;
+    tx.rollback().map_err(DbError::from)?;
+    Ok(result)
+}
+
+/// 1 商品の在庫を求め直し、前と後を返す（計数の取り消しも使う。35「計数の取り消し」）。
+/// 前の在庫は、求め直しが写しを書き替える前に読む
+pub(crate) fn recompute_for_cancel(
+    tx: &rusqlite::Transaction<'_>,
+    product_code: &str,
+) -> Result<(StockCopyRow, CancelStock), BizError> {
+    let copy = stocktake_repo::find_stock_copy(tx, product_code)?
+        .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
+    let after = recompute_stock(tx, product_code)?;
+    let stock = CancelStock {
+        product_code: product_code.to_string(),
+        before: CancelStockValue {
+            stock_quantity: copy.stock_quantity,
+            stock_range_low: copy.stock_range_low,
+            stock_range_high: copy.stock_range_high,
+        },
+        after: CancelStockValue {
+            stock_quantity: after.stock,
+            stock_range_low: after.range.map(|(low, _)| low),
+            stock_range_high: after.range.map(|(_, high)| high),
+        },
+    };
+    Ok((copy, stock))
+}
+
+/// 取消の手順 2〜6。書き終えるか戻すかは、TX を開いた側が決める
+fn cancel_in(
+    tx: &rusqlite::Transaction<'_>,
+    record_type: ReferenceType,
+    (table, label): (&'static str, &'static str),
+    record_id: i64,
+) -> Result<RecordCancelResult, BizError> {
+    // 2. header（無い記録・取消済みを拒む）
+    ensure_active(tx, table, label, record_id)?;
+
+    // 3. header に取消の日時（created_at と同じ形）を書く
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    if mark_record_canceled(&tx, table, record_id, &now)? != 1 {
+    if mark_record_canceled(tx, table, record_id, &now)? != 1 {
         // 同じ TX の中なので通常は届かない。届いたら手順 2 と同じ文で拒む
-        ensure_active(&tx, table, label, record_id)?;
+        ensure_active(tx, table, label, record_id)?;
         return Err(BizError::DatabaseError(DbError::QueryFailed(
             "取消の列を書けませんでした".to_string(),
         )));
     }
 
-    // 5. movement を無効にし、その商品を重複なく求め直す。
+    // 4. movement を無効にし、その商品を重複なく求め直す。
     //    求め直しの上限の error は TX 全体を戻す
-    let voided = inventory_repo::void_movements_by_reference(&tx, record_type, record_id)?;
+    let voided = inventory_repo::void_movements_by_reference(tx, record_type, record_id)?;
     let codes: BTreeSet<&str> = voided.iter().map(String::as_str).collect();
-    // 6. 求め直した在庫が負の商品を知らせる（止めない。INV-3）
+    // 5. 求め直した在庫が負の商品を知らせる（止めない。INV-3）
     let mut stock_warnings = BTreeMap::new();
+    let mut stocks = Vec::new();
     for code in codes {
-        let stock_after = recompute_stock(&tx, code)?.stock;
+        let (copy, stock) = recompute_for_cancel(tx, code)?;
+        let stock_after = stock.after.stock_quantity;
+        stocks.push(stock);
         if stock_after < 0 {
-            let product = product_repo::find_by_product_code(&tx, code)?
-                .ok_or_else(|| BizError::NotFound("商品が見つかりません".to_string()))?;
             let outcome = StockChangeOutcome {
-                product_name: product.product.name,
+                product_name: copy.name,
                 stock_after,
                 negative_stock_warning: true,
-                stock_unit: product.product.stock_unit,
+                stock_unit: copy.stock_unit,
             };
             let message = negative_stock_warning_message(&outcome);
             stock_warnings.insert((outcome.product_name, code), message);
         }
     }
 
-    // 7. 操作ログ
+    // 6. 操作ログ
     let detail = serde_json::json!({
         "record_type": record_type.as_str(),
         "record_id": record_id,
         "voided_movement_count": voided.len(),
     });
     system_repo::insert_operation_log(
-        &tx,
+        tx,
         &system_repo::NewOperationLog {
             operation_type: "inventory_record_cancel".to_string(),
             summary: format!("{label}を取り消しました: ID {record_id}"),
@@ -118,11 +190,10 @@ pub fn cancel_inventory_record(
         },
     )?;
 
-    // 8. COMMIT
-    tx.commit().map_err(DbError::from)?;
     Ok(RecordCancelResult {
         // 商品名の順、同じ名はキーの順
         stock_warnings: stock_warnings.into_values().collect(),
+        stocks,
     })
 }
 
@@ -150,7 +221,7 @@ mod tests {
     use crate::db::disposal_repo::InventoryRecordQuery;
     use crate::db::inventory_common::ListQuery;
     use crate::db::inventory_repo::MovementQuery;
-    use crate::db::test_support::dump;
+    use crate::db::test_support::{all_tables, dump};
     use crate::db::transfer_repo::TransferDirection;
     use rusqlite::types::Value;
 
@@ -339,12 +410,169 @@ mod tests {
         message: &str,
     ) {
         let before = snapshot(conn);
-        let result = cancel_inventory_record(conn, record_type, id);
-        assert!(
-            matches!(result, Err(BizError::ValidationFailed(ref m)) if m == message),
-            "{message}: {result:?}"
-        );
-        assert_eq!(snapshot(conn), before, "{message}");
+        // 見るほうも、同じ文で断る
+        for run in [cancel_inventory_record, preview_record_cancel] {
+            let result = run(conn, record_type, id);
+            assert!(
+                matches!(result, Err(BizError::ValidationFailed(ref m)) if m == message),
+                "{message}: {result:?}"
+            );
+            assert_eq!(snapshot(conn), before, "{message}");
+        }
+    }
+
+    /// 全部の商品の在庫と範囲。`stocks` の 1 つの値と同じ形
+    fn stock_values(conn: &DbConnection) -> BTreeMap<String, serde_json::Value> {
+        conn.prepare(
+            "SELECT product_code, stock_quantity, stock_range_low, stock_range_high FROM products",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            let (low, high): (Option<i64>, Option<i64>) = (row.get(2)?, row.get(3)?);
+            Ok((row.get(0)?, stock_value(row.get(1)?, low.zip(high))))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    }
+
+    fn stock_value(stock: i64, range: Option<(i64, i64)>) -> serde_json::Value {
+        serde_json::json!({
+            "stock_quantity": stock,
+            "stock_range_low": range.map(|(low, _)| low),
+            "stock_range_high": range.map(|(_, high)| high),
+        })
+    }
+
+    #[test]
+    fn test_preview_record_cancel_req208_matches_cancel_and_writes_nothing() {
+        // REQ-208 / 31 §12.6c / UI-WRITE-D12 / D-163
+        let (_dir, mut conn) = setup_test_db();
+        // キーの順と、入れる順を変える
+        for (code, stock) in [
+            ("PV-5", 2),
+            ("PV-4", 9),
+            ("PV-3", 9),
+            ("PV-2", 9),
+            ("PV-1", 0),
+        ] {
+            create_test_product(&conn, code, stock);
+        }
+        create_test_product(&conn, "PV-OTHER", 8);
+        // PV-3 は「はい」、PV-4 は「まだ」と答える
+        count(&mut conn, "PV-3", 7, D);
+        count(&mut conn, "PV-4", 2, D);
+        let codes = ["PV-5", "PV-4", "PV-3", "PV-2", "PV-1"];
+        let asked = receiving_questions(&conn, None, D, codes).unwrap().counted;
+        assert_eq!(asked.len(), 2);
+        let receiving = create_receiving(
+            &mut conn,
+            ReceivingCreateRequest {
+                idempotency_key: "pv-receiving".to_string(),
+                supplier_id: None,
+                receiving_date: D.to_string(),
+                wholesaler_id: None,
+                note: None,
+                items: codes
+                    .iter()
+                    .zip([10, 3, 5, 6, 3])
+                    .map(|(code, quantity)| ReceivingItemInput {
+                        product_code: code.to_string(),
+                        quantity,
+                        cost_price_centi: 300,
+                    })
+                    .collect(),
+                year_answer: None,
+                count_answers: asked
+                    .iter()
+                    .map(|count| CountAnswer {
+                        count_id: count.count_id,
+                        included: count.product_code == "PV-3",
+                    })
+                    .collect(),
+            },
+        )
+        .unwrap()
+        .record_id;
+        count(&mut conn, "PV-2", 4, D);
+        dispose(&mut conn, "pv-sold", "PV-1", 2, D);
+        let disposal = dispose(&mut conn, "pv-disposal", "PV-4", 4, D);
+
+        let settled = |stock| stock_value(stock, None);
+        let ranged = |stock, low, high| stock_value(stock, Some((low, high)));
+        for (record_type, id, expected, warnings) in [
+            (
+                ReferenceType::ReceivingRecord,
+                receiving,
+                vec![
+                    // 入れた後に廃棄し、取り消すとマイナス
+                    ("PV-1", settled(1), settled(-2)),
+                    // 入れた後で数えた
+                    ("PV-2", settled(4), settled(4)),
+                    // もう数えてあると答えた
+                    ("PV-3", settled(7), settled(7)),
+                    // 数えた日の廃棄が決まらず、範囲を持つ
+                    ("PV-4", ranged(1, 1, 5), ranged(-2, -2, 2)),
+                    // 数えていない
+                    ("PV-5", settled(12), settled(2)),
+                ],
+                vec![
+                    "テスト商品 PV-1: 在庫がマイナスになりました（-2）",
+                    "テスト商品 PV-4: 在庫がマイナスになりました（-2）",
+                ],
+            ),
+            (
+                ReferenceType::DisposalRecord,
+                disposal,
+                vec![("PV-4", ranged(-2, -2, 2), settled(2))],
+                vec![],
+            ),
+        ] {
+            let expected: Vec<serde_json::Value> = expected
+                .into_iter()
+                .map(|(code, before, after)| {
+                    serde_json::json!({ "product_code": code, "before": before, "after": after })
+                })
+                .collect();
+            let expected = serde_json::json!({ "stock_warnings": warnings, "stocks": expected });
+            // 次に振る番号も見る
+            let everything = |conn: &DbConnection| {
+                (
+                    all_tables(conn),
+                    dump(conn, "SELECT * FROM sqlite_sequence"),
+                )
+            };
+            let untouched = everything(&conn);
+            let mut stocks = stock_values(&conn);
+
+            let preview = preview_record_cancel(&mut conn, record_type, id).unwrap();
+
+            assert_eq!(everything(&conn), untouched, "見るだけで変わった");
+            assert_eq!(serde_json::to_value(&preview).unwrap(), expected);
+            for stock in &preview.stocks {
+                let before = serde_json::to_value(&stock.before).unwrap();
+                assert_eq!(stocks[&stock.product_code], before);
+            }
+
+            let result = cancel(&mut conn, record_type, id);
+
+            assert_eq!(serde_json::to_value(&result).unwrap(), expected);
+            // 窓に出た商品は後の数になり、出なかった商品は動かない
+            for stock in preview.stocks {
+                let after = serde_json::to_value(&stock.after).unwrap();
+                stocks.insert(stock.product_code, after);
+            }
+            assert_eq!(stock_values(&conn), stocks);
+
+            // 取り消した記録は、取消と同じ文で断る
+            let canceled_at = canceled_at(&conn, cancelable(record_type).unwrap().0, id).unwrap();
+            assert_rejected(
+                &mut conn,
+                record_type,
+                id,
+                &format!("この記録は {canceled_at} に取り消し済みです"),
+            );
+        }
     }
 
     #[test]

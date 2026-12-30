@@ -1077,10 +1077,9 @@ pub(crate) fn find_by_instore_code(
 }
 
 /// 商品名・元JAN・店内コード・メーカー品番のどれかに部分一致する条件を足す（商品の別名は `p`）。
-/// 商品の検索と在庫の履歴（21 の `HistoryFilter`）が共有する
 ///
 /// 20-io-product-repo.md §2.3
-pub(crate) fn push_keyword_condition(
+fn push_keyword_condition(
     keyword: &str,
     conditions: &mut Vec<String>,
     params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,

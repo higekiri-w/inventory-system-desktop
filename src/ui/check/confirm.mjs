@@ -111,9 +111,9 @@ const goods = (name) => {
   click($("list").querySelector(`[data-name="${name}"] td`));
   return text("gpane");
 };
-/** 商品の画面の、アプリとレジの売価。食い違えば「のまま」が付く */
+/** 商品の画面の、アプリとレジの売価。直したばかりなら、前の売価も出て、押せる行になる。食い違えば「のまま」が付く */
 const priced = (name, price, reg = `${price}円原価`) =>
-  assert.match(goods(name), new RegExp(`売価${price}円レジの売価${reg}`));
+  assert.match(goods(name), new RegExp(`売価(\\d+ → )?${price}円レジの売価${reg}`));
 /** 途中の仕入れの 1 行を開く */
 const at = (name, house = "みどり糸店") => {
   nav("仕入れ");

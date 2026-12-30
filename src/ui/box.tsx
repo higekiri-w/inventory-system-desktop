@@ -57,7 +57,7 @@ import {
   yearOf,
   type Incoming,
 } from "./data/box";
-import { all as items, saveItem } from "./data/goods";
+import { all as items, same, saveItem } from "./data/goods";
 import { priceStop } from "./data/price";
 import { DIRECT, brands, houses } from "./data/regist";
 import { post, send } from "./data/send";
@@ -83,7 +83,6 @@ import {
 } from "./parts";
 import { kadd } from "./screens/bulk";
 import { summary } from "./screens/home";
-import { same } from "./screens/goods";
 import { Add, crumbs, enter, goTo, leave } from "./screens/shell";
 import { amt, total } from "./screens/take";
 import {
@@ -1473,17 +1472,20 @@ export function boxesBack(to?: string) {
 /** 一覧の行を押した。店の版は、その 1 件を読み直して開く */
 function openRow(d: Delivery) {
   if (on("boxRest")) openBox(d);
-  else if (d.rec)
-    send({
-      read: true,
-      what: d.house,
-      ask: () => askRecord(d),
-      done: (to) => {
-        openBox(to);
-      },
-    });
+  else if (d.rec) openRecord(d.rec.id, d.house);
   else if (!d.bad) reopen(d);
 }
+/** 入れた 1 件を、記録の番号だけで読んで開く。一覧の 200 件より古くてもよい */
+export const openRecord = (id: number, what: string) => {
+  send({
+    read: true,
+    what,
+    ask: () => askRecord(id),
+    done: (d) => {
+      openBox(d);
+    },
+  });
+};
 /** 途中の 1 件を読んで開く。今在る物の中身を替える。物を 2 つにすると、道筋に残った古いほうを開いて直せる。
  *  名が替わった行は、今の名に替えて積む */
 const reopen = (d: Delivery, again = false) => {

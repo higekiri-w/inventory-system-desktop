@@ -24,6 +24,31 @@ const RESULTS = {
   レジ合わせの結果: "#lpane .res.tall",
 };
 
+/** 測った面の中に、この字の部品がこの数だけ在ること。[名, 部品, 字, 数]。無ければ ERROR */
+const MUST = [
+  ["押せる行が 3 つの右の枠", "#gpane .rowb", ".", 3],
+  ["最近の動きの、1 桁の行", "#gpane .mv2 dd", "^−\\d$", 1],
+  ["最近の動きの、4 桁の行", "#gpane .mv2 dd", "^−\\d{4}$", 1],
+  ["最近の動きの、cm までの m の行", "#gpane .mv2 dd", "^1998\\.75m（−1998\\.75m）$", 1],
+  ["ダイアログの、長い商品の名", "#arows > :first-child dd", "^.{17,}$", 1],
+  ["ダイアログの、cm までの m の記録", "#arows .all .nw", "^1998\\.75m（−1998\\.75m）$", 1],
+  ["ダイアログの、範囲の在庫", "#arows .aft", "\\d〜\\d", 1],
+  ["ダイアログの、5 桁の売価", "#arows .aft", "\\d{5}円$", 1],
+  ["商品の一覧の黄色の印", "#list .mk", ".", 1],
+  ["カレンダーの黄色の印", "#cal .mk", ".", 1],
+  ["履歴の、年つきの日", "#wlist td", "^\\d{4}年", 1],
+  ["履歴の、m の商品の数", "#wlist td", "\\d{4}\\.\\d\\d$", 1],
+  ["履歴で取り消した後の面", "#wpane h2", "取り消しました$", 1],
+  [
+    "履歴で取り消した後の、番号が 3 つ在る面",
+    "#wpane",
+    "取り消しました.*JAN\\d{13}店内コード\\d{13}品番",
+    1,
+  ],
+  ["同じ名の商品が在る、下の帯の文", "#gwill", "（店内コード \\d{13}）の記録を取り消しました", 1],
+  ["履歴の直し方の文", "#wpane p", "入力してください。$", 1],
+];
+
 /** 進み具合に出す、面の数の見込み（2026-12-27 に測った数）。結果には使わない */
 const FACES = 542;
 
@@ -33,10 +58,11 @@ function* measure(w, fields, found) {
   const root = [...d.querySelectorAll("dialog")].find((x) => x.open) ?? d.body;
   const styles = new Map();
   const style = (e) => styles.get(e) ?? styles.set(e, w.getComputedStyle(e)).get(e);
-  // 隠れた画面の中へは下りない。ほかの画面も、隠れたまま全部 DOM に在る
+  // 隠れた画面と、読み上げにだけ出す字（.vh）の中へは下りない。ほかの画面も、隠れたまま全部 DOM に在る
   const [parts, texts] = [[], []];
   const walker = d.createTreeWalker(root, 5, (n) =>
-    n.nodeType === 1 && n.matches("[hidden], dialog:not([open]), script, style, option, datalist")
+    n.nodeType === 1 &&
+    n.matches("[hidden], dialog:not([open]), .vh, script, style, option, datalist")
       ? NodeFilter.FILTER_REJECT
       : NodeFilter.FILTER_ACCEPT,
   );
@@ -55,7 +81,11 @@ function* measure(w, fields, found) {
       found("種類が分からない", nameOf(e), "kinds.json に無い欄", 0);
       continue;
     }
-    if (kind.探す) continue;
+    if (kind.探す) {
+      // 番号も入れる探す欄は、13 桁の全部が見えること（D-252 の 6）
+      if (kind.番号) tries.push({ e, was: e.value, all: [["誤り", "2900000000017"]] });
+      continue;
+    }
     const number = /^[\d.]+$/.test(kind.入れる);
     const level = number
       ? "誤り"
@@ -102,6 +132,26 @@ function* measure(w, fields, found) {
     const cell = e.closest("td, th");
     return cell?.closest("tbody") ? column(cell) : nameOf(e);
   };
+  const pen = d.createElement("canvas").getContext("2d");
+  const inks = new Map();
+  /** 書体の上下の幅でなく、字の大きさの分の上と下。行の高さが 1 の大きい数は、書体の幅だと、すぐ上の字に掛かって見える */
+  const ink = (e, { left, right, top }) => {
+    const { fontWeight, fontSize, fontFamily } = style(e);
+    const zoom = e.currentCSSZoom ?? 1; // 文字の大きさを替えた分。canvas は知らない
+    const key = [zoom, fontWeight, fontSize, fontFamily].join();
+    if (!inks.has(key)) {
+      pen.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+      const m = pen.measureText("国");
+      const base = Math.round(m.fontBoundingBoxAscent * zoom);
+      const ends = [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
+      inks.set(
+        key,
+        ends.map((v) => base + v * zoom),
+      );
+    }
+    const [from, to] = inks.get(key);
+    return { left, right, top: top + from, bottom: top + to };
+  };
   const seen = [];
   const cells = new Set();
   const add = (e, r, text, box) => {
@@ -137,7 +187,7 @@ function* measure(w, fields, found) {
         `「${text.slice(0, 14)}」が箱からはみ出す`,
         px,
       );
-    for (const r of rects) add(e, r, text.slice(0, 14), e); // 自分の箱で切ってある字も、出ない
+    for (const r of rects) add(e, ink(e, r), text.slice(0, 14), e); // 自分の箱で切ってある字も、出ない
   }
   for (const e of parts)
     if (e.matches("input, select, button") && e.getClientRects().length) {
@@ -192,6 +242,42 @@ function* measure(w, fields, found) {
     const px = Math.max(r.right - w.innerWidth, r.bottom - w.innerHeight, -r.left, -r.top);
     if (px > 0.5) found("誤り", nameOf(e), "窓の外に出る", px);
   }
+  // 4. 途中で折れる言葉（UI-HIST-D7）と、字の上と下の空きが違う黄色の印（D-251 の 5）
+  for (const e of parts) {
+    yield;
+    const word = e.matches(
+      ".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) :is(dt, .rowb > span), .mv2 .nw, #arows :is(dt, .nw, .aft)",
+    );
+    // 「小さい」は 0.9 倍なので、browser が丸めて 47.99px になる
+    if (e.matches("#adlg button") && !(Math.abs(parseFloat(style(e).height) - 48) <= 0.5))
+      found("誤り", nameOf(e), `ダイアログのボタンの高さが ${style(e).height}`, 48);
+    if ((!word && !e.matches(".mk")) || !e.isConnected || !e.getClientRects().length) continue;
+    range.selectNodeContents(e);
+    const lines = [...range.getClientRects()];
+    const [first, last] = [lines[0], lines.at(-1)];
+    const text = e.textContent.trim();
+    if (word) {
+      if (last.top - first.top > 1)
+        found("誤り", label(e), `「${text}」が途中で折れる`, last.top - first.top);
+      continue;
+    }
+    const s = style(e);
+    pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const m = pen.measureText(text);
+    const zoom = e.currentCSSZoom ?? 1;
+    const box = e.getBoundingClientRect();
+    // browser は、書体の上の幅を px に丸めて、字の座る線を決める
+    const base = Math.round(m.fontBoundingBoxAscent * zoom);
+    const up = first.top + base - m.actualBoundingBoxAscent * zoom - box.top;
+    const down = box.bottom - last.top - base - m.actualBoundingBoxDescent * zoom;
+    if (Math.abs(up - down) > 1)
+      found(
+        "誤り",
+        label(e),
+        `「${text}」の印の空きが、上 ${up.toFixed(1)}・下 ${down.toFixed(1)}`,
+        Math.abs(up - down),
+      );
+  }
   return [...cells];
 }
 /** わざと欠けさせた物と、欠けていない物を置き、見分けられるかを見る。字の幅も、この PC の字で測る */
@@ -206,13 +292,20 @@ function selfCheck(win) {
     `<span ${at(0, top)}><input id="${id}" ${at(0, 0, `box-sizing:border-box;width:200px;padding:0 ${room}px 0 0`)}><button class="clr" ${at(170, 0, "width:30px;padding:0")}>×</button></span>`;
   const named = (id, top, room) =>
     `<div class="named" ${at(0, top)}><label><input id="${id}" ${at(0, 0, `box-sizing:border-box;width:200px;height:46px;padding:0 ${room}px 0 0`)}></label><button id="${id}b" ${at(158, 4, "width:38px;height:38px;margin:0;padding:0")}></button></div>`;
+  /** 小さい見出しと、行の高さが 1 の大きい数 */
+  const tall = (left, top) =>
+    `<p ${at(left, 500, "margin:0;white-space:nowrap;font-size:16px;line-height:1.5")}>見出し${left}</p><p ${at(left, top, "margin:0;font-size:76px;line-height:1")}>9998</p>`;
   box.innerHTML = `<input id="narrow" ${at(0, 0, "width:60px")}><input id="wide" ${at(100, 0, "width:200px")}>
 <span id="on1" ${at(400, 0)}>12345</span><span id="on2" ${at(420, 0)}>678</span><span id="off" ${at(600, 0)}>9</span>
-${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${named("half0", 310, 0)}
+${search("room", 50, 40)}${search("tight", 100, 0)}${search("short", 650, 60)}${named("half", 250, 48)}${named("half0", 310, 0)}
 <span id="dots" ${at(400, 50, `${cut};overflow:hidden;text-overflow:ellipsis`)}>見本の長い名</span><span ${at(462, 50, "white-space:nowrap")}>右1</span>
 <span id="long" ${at(400, 100, cut)}>見本の長い名</span><span ${at(462, 100, "white-space:nowrap")}>右2</span>
-<span id="yen" ${at(600, 100, cut)}>99,999円</span>
+<span id="yen" ${at(600, 100, cut)}>99,999円</span><span class="vh" id="aloud" ${at(800, 100, "width:1px;height:1px;overflow:hidden;white-space:nowrap")}>99,999円</span>
+<div id="adlg"><button id="h476" ${at(400, 180, "height:47.6px")}>高い</button><button id="h40" ${at(500, 180, "height:40px")}>低い</button></div>
 <div id="list" ${at(0, 150, "width:60px;height:60px;overflow:auto")}><div style="width:900px;height:9000px"></div><button id="inlist">中</button></div>
+<div class="mv"><h3 id="fold" ${at(0, 400, "margin:0;width:60px")}>最近の動き</h3><h3 id="flat" ${at(200, 400, "margin:0;width:60px;white-space:nowrap")}>最近の動き</h3></div>
+<span class="mk" id="thick" ${at(400, 400, "font-size:18px;padding:0")}>値札がまだ</span><span class="mk" id="even" ${at(600, 400, "font-size:18px;line-height:1.17;padding:0 6px .075em")}>値札がまだ</span>
+${tall(0, 526)}${tall(300, 500)}
 <button id="out" ${at(0, 9000)}>外</button><footer><b id="foot" ${at(9000, 0)}>外</b></footer>`;
   d.body.append(box);
   box.show();
@@ -221,7 +314,13 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${na
   const find = { 探す: true };
   const all = measure(
     win,
-    { "#narrow": five, "#wide": five, "#room": find, "#tight": find },
+    {
+      "#narrow": five,
+      "#wide": five,
+      "#room": find,
+      "#tight": { ...find, 番号: true },
+      "#short": { ...find, 番号: true },
+    },
     (...found) => got.push(found.join(" ")),
   );
   while (!all.next().done);
@@ -232,33 +331,82 @@ ${search("room", 50, 40)}${search("tight", 100, 0)}${named("half", 250, 48)}${na
     return pen.measureText("0").width;
   });
   box.remove();
+  /** 1 つの検査は [題, 合うか, 当たる見本の字か名]。不合格なら、その見本で見つけた物を全部出す */
   const has = (...words) => got.some((g) => words.every((x) => g.includes(x)));
   return [
     [
       "狭い欄だけを、ふつうの値でも上限の値でも見つける",
       has("誤り #narrow") && has("受ける上限の値だと欠ける #narrow") && !has("#wide"),
+      /#(narrow|wide)/,
     ],
-    ["重なる字だけを見つける", has("12345", "678", "重なる") && !has("「9」")],
-    ["「×」が字に掛かる探す欄だけを見つける", has("#tight", "×", "重なる") && !has("#room")],
+    ["重なる字だけを見つける", has("12345", "678", "重なる") && !has("「9」"), /「(12345|678|9)」/],
+    [
+      "大きい数に本当に掛かる見出しだけを見つける",
+      has("見出し300", "重なる") && !has("見出し0", "重なる"),
+      /見出し|9998/,
+    ],
+    [
+      "「×」が字に掛かる探す欄だけを見つける",
+      has("#tight", "×", "重なる") && !has("#room"),
+      /#(tight|room)|×/,
+    ],
+    [
+      "13 桁の番号が入らない探す欄だけを見つける",
+      has("誤り #short", "欄に入らない") && !has("#tight", "欄に入らない"),
+      /#(tight|short)/,
+    ],
     [
       "「元の名前に戻す」が字に掛かる名前の欄だけを見つける",
       has("#half0", "重なる") && !got.some((g) => /#halfb?[ 」]/.test(g) && g.includes("重なる")),
+      /#half/,
     ],
-    ["隣に掛かる名だけを見つけ、「…」で切った名は数えない", has("右2", "重なる") && !has("右1")],
     [
-      "箱からはみ出す金額を「誤り」に出し、「…」で切った名は数えない",
-      has("誤り #yen", "箱からはみ出す") && !has("#dots", "箱からはみ出す"),
+      "隣に掛かる名だけを見つけ、「…」で切った名は数えない",
+      has("右2", "重なる") && !has("右1"),
+      /右[12]/,
+    ],
+    [
+      "箱からはみ出す金額と名を見つけ、「…」で切った名と、読み上げにだけ出す字は数えない",
+      has("誤り #yen", "箱からはみ出す") &&
+        has("#long", "箱からはみ出す") &&
+        !has("#dots", "箱からはみ出す") &&
+        !has("#aloud"),
+      /#(yen|long|dots|aloud)/,
+    ],
+    [
+      "低いダイアログのボタンだけを見つけ、0.5px までの丸めは数えない",
+      has("誤り #h40", "高さ") && !has("#h476", "高さ"),
+      /#h4/,
     ],
     [
       "窓の外のボタンと、下の帯の字だけを見つけ、一覧の中は数えない",
       has("#out ") && has("#foot ") && !has("#inlist"),
+      /#(out|foot|inlist)/,
     ],
-    ["画面と一覧の、横の scroll を見つける", has("誤り 画面 ") && has("一覧に横の scroll #list")],
+    [
+      "途中で折れた見出しだけを見つける",
+      has("#fold", "途中で折れる") && !has("#flat", "折れる"),
+      /#(fold|flat)/,
+    ],
+    [
+      "字の上と下の空きが違う印だけを見つける",
+      has("#thick", "印の空き") && !has("#even", "印の空き"),
+      /#(thick|even)/,
+    ],
+    [
+      "画面と一覧の、横の scroll を見つける",
+      has("誤り 画面 ") && has("一覧に横の scroll #list"),
+      /scroll/,
+    ],
     [
       `字は同梱の Noto Sans JP（数字の幅は、ふつう ${digits[0]}、太字 ${digits[1]}。57 と 59 のはず）`,
       Math.abs(digits[0] - 57) < 0.5 && Math.abs(digits[1] - 59) < 0.5,
     ],
-  ].map(([t, ok]) => `自己検査 ${ok ? "合格" : "不合格"}: ${t}`);
+  ].map(([t, ok, about]) => {
+    if (ok) return `自己検査 合格: ${t}`;
+    const near = about ? got.filter((g) => about.test(g)) : [];
+    return `自己検査 不合格: ${t}〔見つけた物: ${near.join("｜") || "無し"}〕`;
+  });
 }
 /** 境目を矢印で動かし、右の枠を want まで広げる。文字の大きさを替えた後の形も、ここで合う */
 function setPane(w, want) {
@@ -285,6 +433,7 @@ async function run(open, resize, fields, tell, rest, keep) {
   const quick = new Set();
   const wins = new Set();
   const results = new Set();
+  const must = new Set();
   let n = 0;
   const visit = async (w, where) => {
     const d = w.document;
@@ -297,6 +446,8 @@ async function run(open, resize, fields, tell, rest, keep) {
       [...at.querySelectorAll("p, .ng"), ...d.querySelectorAll("#lost > *")]
         .filter(shown)
         .map((e) => e.textContent.replace(/\d/g, "9"))
+        .concat(at.querySelectorAll(".rowb").length) // 押せる行の数でも見分ける
+        .concat([...at.querySelectorAll("#arows dt, #arows .aft")].map((e) => e.textContent.length))
         .join();
     const said = told();
     const key = [
@@ -309,6 +460,12 @@ async function run(open, resize, fields, tell, rest, keep) {
     const was = d.body.dataset.size;
     const found = []; // 測り終わるまで、結果に入れない
     const tables = new Set();
+    const met = MUST.filter(
+      ([, css, text, n]) =>
+        [...at.querySelectorAll(css)].filter(
+          (e) => shown(e) && new RegExp(text).test(e.textContent),
+        ).length >= n,
+    );
     for (const [wide, high, pane] of SIZES) {
       await resize(w, wide, high);
       for (const [size, name] of Object.entries(TEXT)) {
@@ -343,6 +500,7 @@ async function run(open, resize, fields, tell, rest, keep) {
     done.add(key);
     screens.add(at.id);
     for (const t of tables) results.add(t);
+    for (const [t] of met) must.add(t);
     for (const [on, level, part, what, px] of found) {
       const k = `${level}\t${where} ${part}\t${what.replace(/「[^」]*」が箱/, "文字が箱").replace(/「.*」が重なる/, "文字が重なる")}`;
       const x = all.get(k) ?? { px: -1, on: new Set() };
@@ -389,6 +547,7 @@ async function run(open, resize, fields, tell, rest, keep) {
     lost: [
       ...WINS.filter((t) => !wins.has(t)),
       ...Object.keys(RESULTS).filter((t) => !results.has(t)),
+      ...MUST.map(([t]) => t).filter((t) => !must.has(t)),
       ...[...built].filter((id) => !screens.has(id)),
     ],
   };
@@ -512,8 +671,11 @@ async function main(html, fields, made) {
 
 const kinds = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "kinds.json"), "utf8")).欄;
 const fields = Object.fromEntries(
-  Object.entries(kinds).flatMap(([kind, { 入れる, 測る, 上限, 部品 }]) =>
-    部品.map((n) => [n, { 入れる, 測る, 上限, 探す: kind === "探す言葉" }]),
+  Object.entries(kinds).flatMap(([kind, { 入れる, 測る, 上限, 部品, 番号も入れる }]) =>
+    部品.map((n) => [
+      n,
+      { 入れる, 測る, 上限, 探す: kind === "探す言葉", 番号: 番号も入れる?.includes(n) },
+    ]),
   ),
 );
 const [from, to] = process.argv.slice(2);
@@ -535,7 +697,7 @@ fs.writeFileSync(
   `<!doctype html><meta charset="utf-8"><title>欠けを測る ${made}</title><style>${face}</style><body>
 <script>
 ${lib}
-const FACES = ${FACES}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)};
+const FACES = ${FACES}, TEXT = ${JSON.stringify(TEXT)}, WINS = ${JSON.stringify(WINS)}, RESULTS = ${JSON.stringify(RESULTS)}, MUST = ${JSON.stringify(MUST)};
 ${[measure, selfCheck, setPane, run, watch, readFonts, main].join("\n")}
 main(...${data});
 </script>`,

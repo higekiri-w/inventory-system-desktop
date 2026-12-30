@@ -55,8 +55,9 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | get_stock_detail | product_code | BIZ-01 在庫詳細 | StockDetail（stock_quantity, selling_price, cost_price_centi, last_receiving_date） |
 | list_low_stock | LowStockQuery（include_discontinued?） | BIZ-01 在庫少一覧 | LowStockList（items[]） |
 | list_movements | MovementQuery（product_code, date_from?, date_to?〈業務日〉, movement_type?, page, per_page） | BIZ-02 在庫変動履歴（movement と計数の合成） | PaginatedResult<StockHistoryItem>（items[]〈movement か計数の行〉, total_count, page, per_page。[44](../function-design/44-cmd-inventory.md)） |
-| list_stock_history | StockHistoryQuery（product_code?, keyword?, date_from?, date_to?〈業務日〉, group?, page, per_page） | BIZ-02 全商品の在庫の履歴（list_movements と同じ合成） | PaginatedResult<StockHistoryRow>（items[]〈分類・商品名・単位と、movement か計数の行〉, total_count, page, per_page。[44](../function-design/44-cmd-inventory.md)） |
-| cancel_inventory_record | record_type（`ReferenceType`。入庫・廃棄・振替の 3 つ）, record_id | BIZ-02 入出庫の記録の取消（[31](../function-design/31-biz-inventory-service.md) §12.6c） | RecordCancelResult（stock_warnings[]。[44](../function-design/44-cmd-inventory.md) §23.7b、D-163） |
+| list_stock_history | StockHistoryQuery（product_codes?, date_from?, date_to?〈業務日〉, group?, page, per_page） | BIZ-02 全商品の在庫の履歴（list_movements と同じ合成） | PaginatedResult<StockHistoryRow>（items[]〈分類・商品名・単位と、movement か計数の行〉, total_count, page, per_page。[44](../function-design/44-cmd-inventory.md)） |
+| cancel_inventory_record | record_type（`ReferenceType`。入庫・廃棄・振替の 3 つ）, record_id | BIZ-02 入出庫の記録の取消（[31](../function-design/31-biz-inventory-service.md) §12.6c） | RecordCancelResult（stock_warnings[], stocks[]。[44](../function-design/44-cmd-inventory.md) §23.7b、D-163） |
+| preview_record_cancel | record_type, record_id | BIZ-02 取り消した後の在庫を、書かずに求める（31 §12.6c） | RecordCancelResult（44 §23.7b） |
 
 ### CMD-10: 棚卸しコマンド群
 
@@ -71,6 +72,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | read_stocktake_board | stocktake_id | BIZ-06 進行中の一覧（全商品の数・差・前回・印） | StocktakeBoardItem[]（42） |
 | save_stock_count | SaveStockCountRequest（product_code, count_value, business_date） | BIZ-06 計数の保存（今日の数だけ） | StockCountSaveResult（42） |
 | cancel_stock_count | count_id | BIZ-06 保存した数の取り消し | なし |
+| preview_stock_count_cancel | count_id | BIZ-06 取り消した後の在庫を、書かずに求める | CancelStock（31 §12.6c） |
 | zero_uncounted_items | stocktake_id, product_codes | BIZ-06 0 にする | StockCountSaveResult[] |
 | list_recheck_products | なし | BIZ-06 要再確認の一覧 | CountRecoveryTarget[] |
 | set_receiving_item_year | receiving_item_id, answer | BIZ-06 仕入れの明細の年内か翌年かの答えを替える（D-204） | なし |

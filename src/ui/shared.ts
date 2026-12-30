@@ -100,11 +100,11 @@ export const into = (box?: HTMLInputElement | null) => {
   return !!box;
 };
 /** 店の在庫 */
-export function have(i: Item) {
+export function have(i: Pick<Item, "base">) {
   return R2(i.base);
 }
 /** 見せる在庫。数え直すまで決まらなければ「3〜5」 */
-export const stock = (i: Item) => i.range?.join("〜") ?? have(i);
+export const stock = (i: Pick<Item, "base" | "range">) => i.range?.join("〜") ?? have(i);
 /** 数と単位の組を足す。m だけは混ぜずに、後ろへ分けて出す */
 export function both(v: [n: number, unit: string][], suffix = "") {
   const sum = (m: boolean) => R2(v.reduce((n, [x, unit]) => n + ((unit === "m") === m ? x : 0), 0));
@@ -121,12 +121,6 @@ export function plain(v: string) {
 }
 /** 名前の順。数は数として比べる。localeCompare に渡す形は、比べるたびに並べ方を作り直すので、20 倍ほど遅い */
 export const byText = new Intl.Collator("ja", { numeric: true }).compare;
-/** 変わった所を 1 回だけ青くする。動きを減らす設定では、残る印だけ */
-export const flash = (...v: (Element | null | undefined)[]) => {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  for (const e of v.flatMap((x) => (x ? [x, ...x.querySelectorAll("*")] : [])))
-    e.animate([{ offset: 0, backgroundColor: "#0067c0", color: "#fff" }], 900);
-};
 export function dlgopen(id: string, on: boolean) {
   const d = document.getElementById(id) as HTMLDialogElement;
   if (on) d.showModal();
@@ -170,6 +164,7 @@ export const sign = (n: number) => `${n > 0 ? "＋" : n < 0 ? "−" : ""}${Math.
 export const neg = (n: number) => `${n}`.replace("-", "−");
 /** 店内コード */
 export const inst = (no?: string) => !!no && no.startsWith("24");
+export const noKind = (no: string) => (inst(no) ? "店内コード" : "JAN");
 /** この PC の今日。裏側が「今日」を決めるのと同じ時計 */
 export const today = () => {
   const t = new Date();

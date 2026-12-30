@@ -32,10 +32,11 @@ pub(crate) fn list_ledger_movements_for_product(conn: &DbConnection, product_cod
 pub(crate) struct NewStockCount {
     product_code: String, count_value: i64, business_date: String,
     seen_movement_id: i64, // MAX(inventory_movements.id)（無ければ 0）
+    stock_change: Option<i64>, // この保存で在庫が動いた数。直前の在庫が範囲なら None（35 の「計数の保存」）
 }
 // stock_counts へ 1 行 INSERT し id を返す。呼ぶのは BIZ-06 の save_stock_count・zero_uncounted_items だけ
 pub(crate) fn insert_stock_count(conn: &DbConnection, count: &NewStockCount) -> Result<i64, DbError>
-// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は DbError::NotFound。呼ぶのは BIZ-06 の cancel_stock_count だけ
+// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は DbError::NotFound。呼ぶのは BIZ-06 の cancel_stock_count と、その先読み（preview_stock_count_cancel）だけ
 pub(crate) fn mark_stock_count_canceled(conn: &DbConnection, id: i64) -> Result<Option<NewStockCount>, DbError>
 // MAX(inventory_movements.id)（無ければ 0）。計数が見た記録の印
 pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError>
@@ -43,12 +44,12 @@ pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError>
 pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<i64, DbError>
 ```
 
-在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品のキー・種別・検索語の並び・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
+在庫の動きの履歴の 2 つの読取り（`pub(crate)`。BIZ の `list_movements` と `list_stock_history` が共有する `read_history` だけが呼ぶ）。条件は `HistoryFilter`（商品のキーの並び・種別・業務日の範囲。どれも無くてよい）で受け、値がある分だけ SQL に組む（[44](44-cmd-inventory.md) §23.9）:
 
 ```rust
 // movement の行（MovementRecord〈source は None〉・business_date・initial_stock・product_name・stock_unit）。並べない
 pub(crate) fn list_history_movements(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryMovementRow>, DbError>
-// 取り消していない計数の行（id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name）。並べない
+// 取り消していない計数の行（id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name・stock_change）。並べない
 pub(crate) fn list_history_counts(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryCountRow>, DbError>
 ```
 

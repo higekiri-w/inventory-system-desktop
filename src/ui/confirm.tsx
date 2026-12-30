@@ -1,11 +1,14 @@
 // 確認の窓（#cdlg）。まとめて動かすボタンを押すと先に出て、窓のボタンを押したときだけ元の処理へ通す。
 // 保存する一覧と、止める条件は data/ が決める。ここは受けて見せるだけ。中身は画面ごとの …Win() が作り、null なら窓を出さない
 import { Fragment, type MouseEvent, type ReactNode } from "react";
-import { send, type Job } from "./data/send";
-import type { Answer, Change, Stop } from "./data/types";
+import { askAfter, nameOf } from "./data/goods";
+import { counted, dayOf } from "./data/hist";
+import { send, type Job, type Reply } from "./data/send";
+import type { Answer, Change, Happened, Stop } from "./data/types";
 import { view } from "./parts";
 import { $, dlgopen } from "./shared";
 import { S } from "./state";
+import { UNDO } from "./words";
 
 /** 2 つから選ぶ問い。v が無い間は、決められない */
 interface Ask {
@@ -405,6 +408,134 @@ export function Confirm() {
         >
           {w.go}
         </button>
+      </div>
+    </dialog>
+  );
+}
+
+// ---- 取り消す前の小さいダイアログ（#adlg。UI-WRITE-D12）。1 つの記録か売価だけを見せて聞く
+interface Question {
+  title: string;
+  /** 見出しと値。3 つ目が在れば、今と後 */
+  rows: [name: string, now: string, after?: string][];
+  go: () => void;
+}
+const smallView = view();
+let small: Question | null = null;
+let opener: HTMLElement | null = null; // 押した行かボタン
+let outside = false; // ダイアログの外で押し始めた
+/** b は、押した行かボタン。閉じたら、そこへ焦点を戻す */
+export function ask(b: HTMLElement, w: Question) {
+  [small, opener, outside] = [w, b, false];
+  smallView.redraw();
+  b.focus(); // 読む間に外れている。Esc で browser が閉じた時も、ここへ戻る
+  dlgopen("adlg", true);
+  opened = Date.now();
+  $("adlgt").focus();
+}
+/** 在庫の記録 1 つを取り消す前に聞く。今と後の在庫を先に読み、断られたら、聞かずに refused へ渡す。read は、読む前に断る所が在る時だけ */
+export function askRecord(
+  b: HTMLElement,
+  e: Happened,
+  go: () => void,
+  refused: (why: string) => void,
+  read: () => Promise<Reply<[string, string]>> = () => askAfter(e),
+) {
+  const n = e.n === null ? counted(e).join("") : `${Math.abs(e.n)}${e.i.unit}`;
+  send<[string, string]>({
+    ...{ read: true, what: e.i.name, ask: read, refused },
+    done: ([now, after]) => {
+      ask(b, {
+        title: UNDO.record[e.group] ?? "",
+        rows: [
+          [UNDO.item, nameOf(e.i)],
+          [UNDO.what, UNDO.line(dayOf(e), e.what, n)],
+          now === after ? [UNDO.stock, UNDO.same] : [UNDO.stock, now, after],
+          [UNDO.hist, UNDO.gone],
+        ],
+        go,
+      });
+    },
+  });
+}
+/** やめる。何も送らない */
+function shut() {
+  dlgopen("adlg", false);
+  opener?.focus();
+}
+/** 決めた。閉じてから送る */
+function decided() {
+  dlgopen("adlg", false);
+  small?.go();
+}
+/** 全角の空きでだけ折る */
+const Chunks = ({ text: t }: { text: string }) =>
+  t.split("　").map((x, k) => (
+    <Fragment key={k}>
+      {k > 0 && "　"}
+      <span className="nw">{x}</span>
+    </Fragment>
+  ));
+const Line = ({ r: [name, now, after] }: { r: Question["rows"][number] }) => (
+  <div>
+    <dt>{name}</dt>
+    {after === undefined ? (
+      <dd className="all">{name === UNDO.what ? <Chunks text={now} /> : now}</dd>
+    ) : (
+      <>
+        <dd className="nw">
+          <span className="vh">{UNDO.now}</span>
+          {now}
+        </dd>
+        <dd aria-hidden="true">→</dd>
+        <dd className="aft">
+          <span className="vh">{UNDO.after}</span>
+          {after}
+        </dd>
+      </>
+    )}
+  </div>
+);
+export function Small() {
+  const n = smallView.useKey();
+  return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events -- 外を押して閉じる。キーボードは Esc
+    <dialog
+      id="adlg"
+      aria-labelledby="adlgt"
+      aria-describedby="arows"
+      onMouseDownCapture={early}
+      onClickCapture={early}
+      onMouseDown={(e) => {
+        outside = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (outside && e.target === e.currentTarget) shut();
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        shut();
+      }}
+    >
+      <div>
+        <h2 id="adlgt" tabIndex={-1}>
+          {small?.title}
+        </h2>
+        <dl id="arows">
+          <Fragment key={n}>
+            {small?.rows.map((r) => (
+              <Line r={r} key={r[0]} />
+            ))}
+          </Fragment>
+        </dl>
+        <div className="afoot">
+          <button type="button" id="astop" className="tlink2" onClick={shut}>
+            {UNDO.close}
+          </button>
+          <button type="button" id="ago" className="tlink2 drop" onClick={decided}>
+            {UNDO.go}
+          </button>
+        </div>
       </div>
     </dialog>
   );

@@ -10,7 +10,9 @@
 
 use std::collections::HashMap;
 
-use crate::biz::inventory_service::{validate_business_date, YearAnswer};
+use crate::biz::inventory_service::{
+    recompute_for_cancel, validate_business_date, CancelStock, YearAnswer,
+};
 use crate::biz::stock_ledger::{self, recompute_stock, BaseDate, DerivedStock};
 use crate::biz::unit_amount::{
     check_safe_integer, cost_line_centi, cost_total_yen, price_basis_quantity,
@@ -734,13 +736,16 @@ pub fn get_stocktake_record(
     })
 }
 
-/// 今の数を 1 商品だけ書く（保存と「0 にする」が呼ぶ。カーソルは INSERT と同じ TX で読む。ADR D3）
+/// 今の数を 1 商品だけ書く（保存と「0 にする」が呼ぶ。カーソルは INSERT と同じ TX で読む。ADR D3）。
+/// 直前の在庫との差（`stock_change`）は、写しが替わる前に読んで一緒に書く（35「計数の保存」）
 fn insert_count(
     tx: &rusqlite::Transaction<'_>,
     product_code: &str,
     count_value: i64,
     today: &str,
 ) -> Result<StockCountSaveResult, BizError> {
+    let before =
+        stocktake_repo::find_stock_copy(tx, product_code)?.ok_or_else(product_not_found)?;
     let id = inventory_repo::insert_stock_count(
         tx,
         &NewStockCount {
@@ -748,6 +753,7 @@ fn insert_count(
             count_value,
             business_date: today.to_string(),
             seen_movement_id: inventory_repo::max_movement_id(tx)?,
+            stock_change: (!before.stock_recheck).then(|| count_value - before.stock_quantity),
         },
     )?;
     // これより後の記録はまだ無いので、範囲は出ない
@@ -768,9 +774,6 @@ pub fn save_stock_count(
     }
     validate_count_value(req.count_value)?;
     let tx = conn.transaction().map_err(DbError::from)?;
-    if stocktake_repo::find_stock_copy(&tx, &req.product_code)?.is_none() {
-        return Err(product_not_found());
-    }
     let result = insert_count(&tx, &req.product_code, req.count_value, today)?;
     tx.commit().map_err(DbError::from)?;
     Ok(result)
@@ -814,20 +817,42 @@ pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTar
 /// 計数を 1 つ取り消す（35「計数の取り消し」）。もう取り消してあれば何もしない
 pub fn cancel_stock_count(conn: &mut DbConnection, count_id: i64) -> Result<(), BizError> {
     let tx = conn.transaction().map_err(DbError::from)?;
-    if stocktake_repo::is_count_valued(&tx, count_id)? {
+    cancel_count_in(&tx, count_id)?;
+    tx.commit().map_err(DbError::from)?;
+    Ok(())
+}
+
+/// 計数を取り消したら在庫がいくつになるかを、書かずに返す（取り消す前のダイアログが使う。UI-WRITE-D12）。
+/// 取り消しと同じ手順を流して TX を戻す。もう取り消してある数だけは、見せる物が無いので断る
+pub fn preview_stock_count_cancel(
+    conn: &mut DbConnection,
+    count_id: i64,
+) -> Result<CancelStock, BizError> {
+    let tx = conn.transaction().map_err(DbError::from)?;
+    let stock = cancel_count_in(&tx, count_id)?;
+    tx.rollback().map_err(DbError::from)?;
+    stock.ok_or_else(|| BizError::ValidationFailed("この記録は取り消し済みです".to_string()))
+}
+
+/// 計数の取り消しの中身。もう取り消してあれば None。書き終えるか戻すかは、TX を開いた側が決める
+fn cancel_count_in(
+    tx: &rusqlite::Transaction<'_>,
+    count_id: i64,
+) -> Result<Option<CancelStock>, BizError> {
+    if stocktake_repo::is_count_valued(tx, count_id)? {
         return Err(BizError::ValidationFailed(
             "終えた棚卸しの数なので、取り消せません。今の数を打ってください".to_string(),
         ));
     }
     let canceled =
-        inventory_repo::mark_stock_count_canceled(&tx, count_id).map_err(|error| match error {
+        inventory_repo::mark_stock_count_canceled(tx, count_id).map_err(|error| match error {
             DbError::NotFound => BizError::NotFound(format!("数が見つかりません: ID {count_id}")),
             error => BizError::DatabaseError(error),
         })?;
     let Some(count) = canceled else {
-        return Ok(());
+        return Ok(None);
     };
-    recompute_stock(&tx, &count.product_code)?;
+    let (_, stock) = recompute_for_cancel(tx, &count.product_code)?;
     let detail = serde_json::json!({
         "count_id": count_id,
         "product_code": count.product_code,
@@ -835,15 +860,14 @@ pub fn cancel_stock_count(conn: &mut DbConnection, count_id: i64) -> Result<(), 
         "business_date": count.business_date,
     });
     system_repo::insert_operation_log(
-        &tx,
+        tx,
         &NewOperationLog {
             operation_type: "stock_count_cancel".to_string(),
             summary: "数を取り消しました".to_string(),
             detail_json: Some(detail.to_string()),
         },
     )?;
-    tx.commit().map_err(DbError::from)?;
-    Ok(())
+    Ok(Some(stock))
 }
 
 /// TX の外で操作ログを書く（失敗は警告だけ）
@@ -4194,7 +4218,7 @@ mod tests {
         assert_eq!(fixed(&conn, second), (Some(10), 12, Some(0)));
         // 2 回の評価に使った計数は履歴で 1 行のままで、後の記録を指す
         let query = serde_json::json!({
-            "product_code": "A", "keyword": null, "date_from": null, "date_to": null,
+            "product_codes": ["A"], "date_from": null, "date_to": null,
             "group": null, "page": 1, "per_page": 50,
         });
         let history = crate::biz::inventory_service::list_stock_history(
@@ -4987,6 +5011,171 @@ mod tests {
         let done = state(&conn);
         cancel_stock_count(&mut conn, second).unwrap();
         assert_eq!(state(&conn), done);
+    }
+
+    #[test]
+    fn test_preview_stock_count_cancel_req205_matches_cancel_and_writes_nothing() {
+        // REQ-205 / 35「計数の取り消し」/ UI-WRITE-D12: 見せる今と後は、取り消しの前と後の写しと同じで、
+        // 見るだけでは何も書かれない
+        use crate::db::test_support::{all_tables, dump};
+        // 次に振る番号も見る
+        let everything = |conn: &DbConnection| {
+            (
+                all_tables(conn),
+                dump(conn, "SELECT * FROM sqlite_sequence"),
+            )
+        };
+        let value = |stock: &crate::biz::inventory_service::CancelStockValue| {
+            let (low, high) = (stock.stock_range_low, stock.stock_range_high);
+            (stock.stock_quantity, low.is_some(), low, high)
+        };
+        let settled = |stock| (stock, false, None, None);
+
+        // 数え直し: 8 と数えた日に 1 つ出て、次の日に 11
+        let (_dir, mut conn) = setup_test_db();
+        seed_product(&conn, "OTHER", 3);
+        seed_product(&conn, "SUM", 10);
+        let sum = save(&mut conn, "SUM", 4, X).unwrap().id;
+        seed_product(&conn, "PREV", 10);
+        save(&mut conn, "PREV", 5, "2026-12-20").unwrap();
+        transfer(&mut conn, "PREV", 2, "2026-12-21");
+        let prev = save(&mut conn, "PREV", 1, X).unwrap().id;
+        seed_product(&conn, "RANGE", 8);
+        save(&mut conn, "RANGE", 8, "2026-12-20").unwrap();
+        transfer(&mut conn, "RANGE", -1, "2026-12-20");
+        let range = save(&mut conn, "RANGE", 11, X).unwrap().id;
+        transfer(&mut conn, "RANGE", -2, X);
+        start(&mut conn);
+        seed_product(&conn, "OPEN", 9);
+        let open = save(&mut conn, "OPEN", 0, X).unwrap().id;
+        for (code, id, before, after) in [
+            ("SUM", sum, settled(4), settled(10)),
+            ("PREV", prev, settled(1), settled(7)),
+            (
+                "RANGE",
+                range,
+                (9, true, Some(9), Some(11)),
+                (5, true, Some(5), Some(6)),
+            ),
+            ("OPEN", open, settled(0), settled(9)),
+        ] {
+            let untouched = everything(&conn);
+            let shown = preview_stock_count_cancel(&mut conn, id).unwrap();
+            assert_eq!(everything(&conn), untouched, "{code}: 見るだけで変わった");
+            assert_eq!(shown.product_code, code);
+            assert_eq!((value(&shown.before), value(&shown.after)), (before, after));
+            assert_eq!(copy(&conn, code), before);
+            cancel_stock_count(&mut conn, id).unwrap();
+            assert_eq!(copy(&conn, code), after);
+
+            // もう取り消した数は、取り消しは成功し、見るほうは断る
+            cancel_stock_count(&mut conn, id).unwrap();
+            let untouched = everything(&conn);
+            match preview_stock_count_cancel(&mut conn, id) {
+                Err(BizError::ValidationFailed(message)) => {
+                    assert_eq!(message, "この記録は取り消し済みです")
+                }
+                other => panic!("断りを期待: {other:?}"),
+            }
+            assert_eq!(everything(&conn), untouched);
+        }
+
+        // 無い番号と、終えた棚卸しの数は、取り消しと同じに断る
+        let (_dir, mut conn) = setup_test_db();
+        seed_100(&conn, "A", 10);
+        let st_id = start(&mut conn);
+        let used = save(&mut conn, "A", 6, X).unwrap().id;
+        assert_eq!(finish_with(&mut conn, st_id, &[], &[]), 600);
+        let untouched = everything(&conn);
+        for (id, message) in [
+            (
+                used,
+                "終えた棚卸しの数なので、取り消せません。今の数を打ってください",
+            ),
+            (used + 1, "数が見つかりません: ID 2"),
+        ] {
+            for result in [
+                preview_stock_count_cancel(&mut conn, id).map(|_| ()),
+                cancel_stock_count(&mut conn, id),
+            ] {
+                match result {
+                    Err(BizError::ValidationFailed(shown) | BizError::NotFound(shown)) => {
+                        assert_eq!(shown, message)
+                    }
+                    other => panic!("断りを期待: {other:?}"),
+                }
+            }
+            assert_eq!(everything(&conn), untouched);
+        }
+    }
+
+    #[test]
+    fn test_save_stock_count_req205_keeps_the_stock_change() {
+        // REQ-205 / 35「計数の保存」/ UI-HIST-D7: 保存した時に在庫が動いた数を覚え、後の出来事で替えない
+        use crate::biz::inventory_service::{
+            cancel_inventory_record, create_disposal, list_stock_history, ReferenceType,
+        };
+        let changes = |conn: &DbConnection| -> Vec<(String, i64, Option<i64>)> {
+            let query = serde_json::json!({
+                "product_codes": null, "date_from": "2026-12-01", "date_to": "2027-01-31",
+                "group": null, "page": 1, "per_page": 200,
+            });
+            let mut rows: Vec<_> =
+                list_stock_history(conn, &serde_json::from_value(query).unwrap())
+                    .unwrap()
+                    .items
+                    .into_iter()
+                    .filter_map(|row| {
+                        let count = row.item.count?;
+                        Some((
+                            count.id,
+                            (row.product_code, count.count_value, count.change),
+                        ))
+                    })
+                    .collect();
+            rows.sort_by_key(|(id, _)| *id);
+            rows.into_iter().map(|(_, row)| row).collect()
+        };
+        let dispose = |conn: &mut DbConnection, code: &str, quantity: i64, date: &str| {
+            let req = serde_json::json!({
+                "idempotency_key": format!("{code}-{quantity}-{date}"),
+                "disposal_date": date,
+                "items": [{ "product_code": code, "quantity": quantity, "cost_price_centi": 0 }],
+            });
+            create_disposal(conn, serde_json::from_value(req).unwrap())
+                .unwrap()
+                .record_id
+        };
+        let (_dir, mut conn) = setup_test_db();
+        seed_100(&conn, "A", 2);
+        seed_100(&conn, "B", 7);
+        let early = dispose(&mut conn, "A", 1, "2026-12-20");
+        save(&mut conn, "A", 5, X).unwrap(); // 初めの数。1 → 5
+        save(&mut conn, "A", 3, X).unwrap(); // 減る
+        save(&mut conn, "A", 3, X).unwrap(); // 同じ
+        dispose(&mut conn, "A", 1, X); // 数えた日の廃棄で、2〜3 の範囲になる
+        assert_eq!(copy(&conn, "A"), (2, true, Some(2), Some(3)));
+        save(&mut conn, "A", 6, "2026-12-25").unwrap(); // 直前が範囲
+        let st_id = start(&mut conn);
+        let zeroed =
+            zero_uncounted_items(&mut conn, st_id, &["A".to_string(), "B".to_string()], B).unwrap();
+        assert_eq!(zeroed.len(), 2); // 6 → 0、7 → 0
+        finish_with(&mut conn, st_id, &[], &[]);
+        let expected: Vec<_> = [
+            ("A", 5, Some(4)),
+            ("A", 3, Some(-2)),
+            ("A", 3, Some(0)),
+            ("A", 6, None),
+            ("A", 0, Some(-6)),
+            ("B", 0, Some(-7)),
+        ]
+        .map(|(code, value, change)| (code.to_string(), value, change))
+        .into();
+        assert_eq!(changes(&conn), expected);
+
+        cancel_inventory_record(&mut conn, ReferenceType::DisposalRecord, early).unwrap();
+        dispose(&mut conn, "A", 2, "2026-12-19");
+        assert_eq!(changes(&conn), expected);
     }
 
     #[test]

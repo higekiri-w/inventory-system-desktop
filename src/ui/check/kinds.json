@@ -30,7 +30,8 @@
         "#pane [data-slip][data-u]",
         "#gpane [data-job][data-u][data-max]",
         "#gpane [data-cut=n][data-u][data-max]",
-        "#gpane [data-cut][data-u][data-max]"
+        "#gpane [data-cut][data-u][data-max]",
+        "#wpane [data-redo][data-u][data-max]"
       ]
     },
     "知らせる数": {
@@ -73,6 +74,18 @@
     },
     "探す言葉": {
       "入れる": "見本",
+      "番号も入れる": [
+        "#hq",
+        "#sq",
+        "#q",
+        "#bq",
+        "#tq",
+        "#wq",
+        "#xq",
+        "#pq",
+        "#rpane [data-pf]",
+        "#spane [data-item]"
+      ],
       "部品": [
         "#hq",
         "#sq",
@@ -193,14 +206,13 @@
       "#bootbox [data-act=bootrun]",
       "#ugo",
       "#wpane [data-act=wcancel]",
+      "#wpane [data-act=wredo]",
       "#pane [data-act=repick]"
     ],
     "前に戻す": [
       "#bundo",
       "#todo [data-once=undo]",
       "#gpane [data-act=back]",
-      "#list button.unb",
-      "#gpane button.unb",
       "#pane [data-act=undo]",
       "#pane [data-act=reprice]",
       "#spane [data-act=unspoil]",
@@ -209,7 +221,8 @@
       "#lpane [data-act=lredo]",
       "#xdone [data-act=xundo]",
       "#lpane [data-act=lundo]",
-      "#pane [data-act=unrecv]"
+      "#pane [data-act=unrecv]",
+      "#ago"
     ],
     "表と欄を直す": [
       "#vpane [data-act=vreset]",
@@ -356,6 +369,9 @@
       "#wpane [data-act=wbill]",
       "#wpane [data-act=wbox]",
       "#wpane [data-act=witem]",
+      "#wpane [data-act=wseen]",
+      "#wlist [data-act=wagain]",
+      "#wlist [data-act=wall]",
       "#rpane [data-act=rview]",
       "#mhits [data-act=rnew]",
       "#ipane [data-act=inext]",
@@ -383,7 +399,8 @@
       "#bootbox [data-act=bootpick]",
       "#bootbox [data-act=boottry]",
       "#xdone [data-act=xmore]",
-      "#bagain"
+      "#bagain",
+      "#gpane button.rowb"
     ],
     "やめる": [
       "#dstop",
@@ -404,7 +421,8 @@
       "#bwait",
       "#bbye",
       "#bootbox [data-act=bootstop]",
-      "#cstop"
+      "#cstop",
+      "#astop"
     ],
     "見本だけ": [
       "#cpane [data-act=scene]",
@@ -481,6 +499,7 @@
       "vendor turned",
       "goods dids",
       "goods turned",
+      "hist turned",
       "goods lowEdit",
       "goods noteEdit",
       "confirm sure",
@@ -492,7 +511,13 @@
     "その画面へ入り直すと消える": [
       "bulk done",
       "goods done",
-      "goods pin",
+      "goods stay",
+      "hist only",
+      "hist shownBy",
+      "hist held",
+      "hist face",
+      "hist denied",
+      "hist bad",
       "link did",
       "take done",
       "S.bgone",
@@ -562,7 +587,10 @@
       "confirm opened",
       "box missed",
       "box why",
-      "box first"
+      "box first",
+      "confirm small",
+      "confirm opener",
+      "confirm outside"
     ],
     "描くたびに作り直す写し": [
       "box bad",
@@ -575,8 +603,8 @@
       "goods chips",
       "goods sorted",
       "goods rows",
+      "goods perHouse",
       "goods drawn",
-      "goods top",
       "goods folds",
       "goods sort",
       "goods words",
@@ -586,6 +614,10 @@
       "goods foot",
       "hist rows",
       "hist will",
+      "hist state",
+      "hist lostWhy",
+      "hist free",
+      "goods recent",
       "regist query",
       "regist drawn",
       "reprice done",

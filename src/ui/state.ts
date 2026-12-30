@@ -1,6 +1,6 @@
 // 画面の状態。1 つの file だけが使う物も入っている。描くときに読むだけの入れ物で、欄の中身は持たない
 import type { Kept } from "./confirm";
-import type { Bill, Delivery, Item, Link, Move } from "./data/types";
+import type { Delivery, Happened, Item, Link } from "./data/types";
 import type { Go } from "./screens/shell";
 
 /** 見本の場面。empty 使い始めの日 / store 店の版のまま / loading 開いている途中 / broken 開けないとき */
@@ -16,6 +16,7 @@ export const live = new Set<Go | "goodsEdit" | "list" | "boxRest" | "all">([
   "backup",
   "boxes",
   "box",
+  "hist",
 ]);
 export const on = (part: Parameters<typeof live.has>[0]) => live.has("all") || live.has(part);
 
@@ -40,8 +41,8 @@ export interface State {
   nshow: boolean;
   /** 選んでいるまとまり */
   ser: string | null;
-  /** whole は、裏側へ送る整数（m は cm） */
-  job: { type: string; v: number | null; whole: number } | null;
+  /** whole は、裏側へ送る整数（m は cm）。date は、数を打った日 */
+  job: { type: string; v: number | null; whole: number; date: string } | null;
   split: {
     n: number | null;
     to: { i: Item; n: number | null; per?: number; bad?: boolean }[];
@@ -95,7 +96,7 @@ export interface State {
 
   // 履歴・売価・レジ
   /** 選んでいる履歴 */
-  wpick: { i: Item; m?: Move; b?: Bill; d?: Delivery } | null;
+  wpick: Happened | null;
   xres: string[][] | null;
   xback: (() => void) | null;
   links: Link[];
