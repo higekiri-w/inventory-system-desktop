@@ -577,7 +577,7 @@ fn cancel_inventory_record(
 ) -> Result<RecordCancelResult, CmdError>
 ```
 
-**出力型**: BIZ層の `RecordCancelResult { stock_warnings: Vec<String> }`
+**出力型**: BIZ層の `RecordCancelResult { stock_warnings, stocks }`（31 §12.6c）
 
 **実行の thread**: `#[tauri::command(async)]` で定義し、取消の transaction（DB の Mutex の待ちと、複数の商品の求め直し）を main thread で動かさない。画面は応答を待つ間 `inventory-record-cancel` の close の止めを持ち、main thread で動く間は native の window の close に確認の窓を出せないため（[UI_TECH_STACK](../UI_TECH_STACK.md) UI-USW-D5 の 8）。形は [43](43-cmd-settings-log.md) §43.8.2 の「実行の thread」と同じで、関数は sync のまま `(async)` を付ける。test は `crate::cmd::assert_commands_run_off_main_thread` で固定する。
 
@@ -588,6 +588,23 @@ fn cancel_inventory_record(
 **詳細の DTO**: `get_receiving_record`・`get_disposal_record`・`get_transfer_record` の結果は `canceled_at: Option<String>` を持ち、`status` は `canceled_at` の有無で `"active"`・`"canceled"`。`list_receivings`・`list_disposals` の行も `canceled_at: Option<String>` を持つ。`list_inventory_records` の 3 つの種類の `status` は `canceled_at` から決める（65 §65.4.1）。
 
 **登録（§23.13）**: `lib.rs` の `collect_commands!` と `generate_handler!` に足し、`cargo run --bin generate_bindings` で `src/lib/bindings.ts` を作り直す（`cancelInventoryRecord`・`RecordCancelResult` と上の DTO の field が出る）。
+
+#### preview_record_cancel
+
+**関数要求**: 記録を取り消したら在庫がいくつになるかを、書かずに返す（取り消す前のダイアログが使う。[52](52-ui-write.md) の UI-WRITE-D12）
+
+**シグネチャ（Tauriコマンド）**:
+```
+#[tauri::command(async)]
+#[specta::specta]
+fn preview_record_cancel(
+    state: State<AppState>,
+    record_type: ReferenceType,
+    record_id: i64,
+) -> Result<RecordCancelResult, CmdError>
+```
+
+**処理ステップ・error・実行の thread・登録**: `cancel_inventory_record` と同じ。呼ぶのは `biz::inventory_service::preview_record_cancel`。
 
 ---
 
@@ -751,6 +768,7 @@ struct StockCountHistory {
     count_value: i64,
     stock_unit: ProductStockUnit,     // 計数の商品の今の products.stock_unit
     stocktake_id: Option<i64>,        // この計数で評価した棚卸しのうち、いちばん新しいもの
+    change: Option<i64>,              // 数えた数 − 数える直前の帳簿の在庫（35 の count_change）。直前の在庫が範囲なら None
     source: Option<MovementSourceLink>, // stocktake_id があるときだけ Some
 }
 struct MovementRecord {               // 形は変えない（業務記録の詳細の movements と同じ型）
@@ -848,6 +866,7 @@ struct MovementSourceLink {
         "count_value": 14,
         "stock_unit": "pcs",
         "stocktake_id": 2,
+        "change": 0,
         "source": {
           "label": "棚卸し #2",
           "route": "/stocktake/records/2"
@@ -1101,7 +1120,7 @@ fn list_stock_history(
 2. 対応するrepo関数を呼び出し
 3. `DbError` → `BizError::DatabaseError` に変換して返す
 
-`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、`product_codes` も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
+`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、`product_codes` も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → 出す計数の行にだけ `change` を求め（[35](35-biz-stocktake-service.md)）、`source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
 
 #### product_service に追加する関数
 

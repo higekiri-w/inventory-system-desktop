@@ -308,7 +308,12 @@ fn get_transfer_record(conn: &DbConnection, record_id: i64) -> Result<TransferRe
 **シグネチャ**:
 ```
 fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, record_id: i64) -> Result<RecordCancelResult, BizError>
-// RecordCancelResult { stock_warnings: Vec<String> }（create と同じ負の在庫の文。商品名の順・重複なし）
+fn preview_record_cancel(conn: &mut DbConnection, record_type: ReferenceType, record_id: i64) -> Result<RecordCancelResult, BizError>
+// RecordCancelResult { stock_warnings: Vec<String>, stocks: Vec<CancelStock> }
+//   stock_warnings: create と同じ負の在庫の文。商品名の順・重複なし
+//   stocks: 触れた商品の、取り消す前と後の在庫。商品のキーの順・重複なし
+// CancelStock { product_code: String, before: CancelStockValue, after: CancelStockValue }
+// CancelStockValue { stock_quantity: i64, stock_range_low: Option<i64>, stock_range_high: Option<i64> }
 ```
 
 **処理ステップ**（全て 1 つの TX）:
@@ -324,6 +329,7 @@ fn cancel_inventory_record(conn: &mut DbConnection, record_type: ReferenceType, 
 - 取消は要再確認を新しく作らない: 無効にした movement は求め直しの和と D3 の判定に入らず、土台の計数は変わらない（決まらない movement が減るだけ）。取消の後の在庫・範囲は、同じ計数から対象の記録の movement だけを除いて求め直した値（「その記録が無かった」値）と同じ。完了した棚卸しの明細（差異・評価数量・評価原価）と総額は変えない。記録の詳細の参考の差は、求め直した在庫から ADR SPEC-STK-CNT-D6 の判定のまま出る（取消のための判定は持たない）。
 - 冪等キーを持たない: 取消済みの再取消は手順 2 で拒み、DB を変えない。画面は失敗・結果不明のたびに詳細を取り直し、取消済みなら成功と同じ再取得と今の在庫の知らせを出す（65 §65.5b の「失敗・結果不明」）。
 - 取消の取消・明細ごとの取消・訂正は持たない（TRACE-D5。取り消してから入れ直す）。
+- `preview_record_cancel` は、取り消す前のダイアログ（[52](52-ui-write.md) の UI-WRITE-D12）に出す在庫を返す。上の手順 1〜6 を同じ関数で流し、COMMIT せずに TX を戻す。何も書かれず、断る条件も同じ。見せた数と、取り消した後の数を、別の計算で作らないためだ。`stocks` の前は、手順 4 で求め直す直前の商品の写し、後は求め直した値。
 
 **enum 契約化（D-061 / D-064）**: `record_type` は既存の generated enum `ReferenceType` を使い、取り消せる 3 つの値の集合は BIZ の 1 か所の match に置く（残りの `stocktake` は手順 1 で拒む）。command の入力にするので `ReferenceType` に `Deserialize` を足す（44 §23.7b）。
 

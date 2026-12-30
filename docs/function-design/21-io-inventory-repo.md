@@ -35,7 +35,7 @@ pub(crate) struct NewStockCount {
 }
 // stock_counts へ 1 行 INSERT し id を返す。呼ぶのは BIZ-06 の save_stock_count・zero_uncounted_items だけ
 pub(crate) fn insert_stock_count(conn: &DbConnection, count: &NewStockCount) -> Result<i64, DbError>
-// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は DbError::NotFound。呼ぶのは BIZ-06 の cancel_stock_count だけ
+// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は DbError::NotFound。呼ぶのは BIZ-06 の cancel_stock_count と、その先読み（preview_stock_count_cancel）だけ
 pub(crate) fn mark_stock_count_canceled(conn: &DbConnection, id: i64) -> Result<Option<NewStockCount>, DbError>
 // MAX(inventory_movements.id)（無ければ 0）。計数が見た記録の印
 pub(crate) fn max_movement_id(conn: &DbConnection) -> Result<i64, DbError>

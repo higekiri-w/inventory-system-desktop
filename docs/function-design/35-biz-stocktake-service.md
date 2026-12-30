@@ -25,6 +25,8 @@
 
 取り消した計数は、求め直しにも、棚卸しの「数えた」にも、履歴にも入れない（[21](21-io-inventory-repo.md)）。この棚卸しで数えた数を全部取り消した商品は「まだ」に戻る。取り消しの理由と、取り消したことを戻す操作は持たない。戻すときは、数を打ち直す。
 
+`preview_stock_count_cancel(conn, count_id) -> Result<CancelStock, BizError>` は、取り消す前のダイアログ（[52](52-ui-write.md) の UI-WRITE-D12）に出す、その商品の今と後の在庫を返す（型は [31](31-biz-inventory-service.md) §12.6c）。上の手順 1〜4 を同じ関数で流し、COMMIT せずに TX を戻すので、何も書かれない。違うのは 1 つで、もう取り消してある数は `ValidationFailed`（「この記録は取り消し済みです」）。商品が決まらず、見せる物が無いためだ。
+
 #### 開始・やめる・戻す
 
 - `start_stocktake` は、始めた時の印（その時点の `stock_counts` の最大 id `start_count_id`。無ければ 0）だけを持つ header を作る。商品ごとの行は作らないので、棚卸し中に登録した商品も、そのまま対象に入る。
@@ -80,6 +82,7 @@
 #### 読取り
 
 - 差異（`difference`）は、数えた数 −（初めに棚卸しを始める前の計数に、数えた時までに入っている入出庫を足した帳簿）。この棚卸しで打ち直す前の数とは比べない。戻した棚卸しでは、差し替えをたどった初めの棚卸しを始める前の計数と比べる。この棚卸しで数えていない商品は NULL。`stock_ledger::difference` で求め、完了のときに明細へ書く。表示用で、在庫を動かさない。
+- 在庫の履歴の「数を直した　5個（＋4個）」の差は、`stock_ledger::count_change(conn, product_code, count_id) -> Result<Option<i64>, BizError>`。上の差異と同じ帳簿の式だが、比べるのは、取り消していない、1 つ前の計数。棚卸しで 2 度数えた商品では、上の差異と違う数になる。帳簿が範囲（1 つ前に数えた日に、出入りがある）なら `None`。
 - 進行中の一覧 `read_stocktake_board(conn, stocktake_id) -> Vec<StocktakeBoardItem>`: 全部の商品を、商品名の順で返す（並べ替えと絞り込みは画面。商品の名前・在庫・価格は商品の一覧が持つので返さない）。無い棚卸しは `NotFound`、終えた棚卸しは `StocktakeNotInProgress`。画面は、数を保存するか取り消した後に読み直す。
   - 数は、選びを変えずに終えるときに評価に使う計数。始めた棚卸しでは、いちばん新しい計数。戻した棚卸しでは、戻した後に数えた商品だけがいちばん新しい計数で、ほかは前の明細の計数。差も上の式で同じ計数から求める。初めの棚卸しを始める前の計数なら「まだ数えていない」ので、数・日・差を返さない。
   - `uncounted`・`recheck` は、「完了」の表の同じ名の条件。範囲の有無は基準日で変わらないので、基準日を受けない。選び直した後に終えられるかは `preview_completion` が答える。
@@ -94,6 +97,7 @@ pub fn save_stock_count(conn: &mut DbConnection, req: &SaveStockCountRequest, to
 pub fn zero_uncounted_items(conn: &mut DbConnection, stocktake_id: i64, product_codes: &[String], today: &str) -> Result<Vec<StockCountSaveResult>, BizError>
 pub fn list_recheck_products(conn: &DbConnection) -> Result<Vec<CountRecoveryTarget>, BizError>
 pub fn cancel_stock_count(conn: &mut DbConnection, count_id: i64) -> Result<(), BizError>
+pub fn preview_stock_count_cancel(conn: &mut DbConnection, count_id: i64) -> Result<CancelStock, BizError>
 pub fn read_stocktake_board(conn: &DbConnection, stocktake_id: i64) -> Result<Vec<StocktakeBoardItem>, BizError>
 ```
 
