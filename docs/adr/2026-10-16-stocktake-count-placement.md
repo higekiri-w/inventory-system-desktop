@@ -112,7 +112,7 @@ owner の決定（repo 外の回答台帳。要旨）: 約束ではなく、ア�
 ### SPEC-STK-CNT-D9: 保存の形
 
 - `inventory_movements` は業務日 `business_date` を持つ。初期在庫は `reference_type` が NULL で `movement_type` が `receiving` の movement で見分ける（商品の登録と一括 import だけが作る）。もう数えてあるかの答えは `in_count_id` に持つ（計数の ID、0 = 入れる前のどの計数にも入っていない、NULL = 日付で決める。D3）。
-- 計数は `stock_counts` の表に置く。行は消さず、取り消した日時のほかは書き換えない: 商品、値（非負の整数）、数えた日、`seen_movement_id`（保存の時点の `MAX(inventory_movements.id)`、無ければ 0）、保存の連番、保存時刻（表示用）、取り消した日時（NULL = 取り消していない）。
+- 計数は `stock_counts` の表に置く。行は消さず、取り消した日時のほかは書き換えない: 商品、値（非負の整数）、数えた日、`seen_movement_id`（保存の時点の `MAX(inventory_movements.id)`、無ければ 0）、保存の連番、保存時刻（表示用）、取り消した日時（NULL = 取り消していない）、保存で在庫が動いた数（表示用）。
 - `products` は写しの `stock_recheck`（0/1）・`stock_range_low`・`stock_range_high` を持つ。
 - `stocktakes` は、始めた時の計数の最大 id（`start_count_id`。無ければ 0）、差し替える棚卸し（`replaces_id`。一意）、基準日（`base_date`。完了の TX で書く。進行中は NULL）を持つ（D6）。
 - `stocktake_items` は、終えるときに 1 度だけ書く評価の結果で、商品ごとに、評価に使った計数（`count_id`）、差異、評価数量、評価原価、初期在庫の選択（`initial_stock_included`。1 = 入れる、0 = 外す、NULL = 当たらない）、翌年の分を持つ。計数の値の正本にしない（D6）。

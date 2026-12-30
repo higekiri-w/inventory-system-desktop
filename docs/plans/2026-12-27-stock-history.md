@@ -10,7 +10,7 @@
 
 Risk: R3
 
-Reason: 状態を持つ画面から在庫の記録を取り消し、command の引数を 1 つ替え、読む command を 2 つ足す（`docs/DEV_WORKFLOW.md` の Risk Tiers）。DB の形と依存は変えない。
+Reason: 状態を持つ画面から在庫の記録を取り消し、command の引数を 1 つ替え、読む command を 2 つ足す（`docs/DEV_WORKFLOW.md` の Risk Tiers）。DB の起点の表に列を 1 つ足す。前の版の開発用の DB とバックアップは開けなくなるが、守る店の DB は無い（TD-1161・1258）。行を消す処理も移し替えも無く、戻す code に触れないので、R4 には当たらない。依存は変えない。
 
 ## Goal
 
@@ -92,7 +92,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 |---|---|
 | `src-tauri/src/biz/inventory_service/cancel.rs`・`mod.rs`・`cmd/inventory_cmd.rs`・`lib.rs` | `feat/undo-confirm` の `84f0d814`（`preview_record_cancel` と、返事の `stocks`）を cherry-pick で移す。試しの merge でぶつかるのは、生成物の `90-traceability.md` だけ。`mod.rs` で `CancelStock`・`CancelStockValue` も公開し、comment の「D-207 の 8」2 か所を「UI-WRITE-D12」に替える |
 | `src-tauri/src/biz/stocktake_service.rs`・`cmd/stocktake_cmd.rs`・`lib.rs` | `cancel_stock_count` の中身を、TX を受ける関数に分け、書かずに戻す `preview_stock_count_cancel` を足す（35 の「計数の取り消し」） |
-| `src-tauri/src/biz/stock_ledger.rs`・`inventory_service/list.rs` | `difference` の帳簿の式を分け、`count_change` を足す。`read_history` が、返すページの計数の行にだけ `change` を付ける |
+| `src-tauri/src/biz/stocktake_service.rs`・`db/inventory_repo.rs`・`biz/inventory_service/list.rs` | `insert_count` が、INSERT の前に商品の写し（`find_stock_copy`）を読み、差を `stock_change` に書く。履歴の計数の行が、そのまま `change` で返す |
+| `src-tauri/src/db/schema_v_base.rs`・`migration.rs`・`test_support.rs`、`src-tauri/src/lib.rs`・`mnt/restore.rs` | `stock_counts` に `stock_change INTEGER` を足し、起点の番号を 35 にする（実装の直前の main の最大の版がもう 35 以上なら、それより 1 大きく）。前の PR（#449・#459）と同じに、断る版の数字、列の一覧、SQL の hash、`seed_every_table` を合わせる。移行は足さない（22 の MNT-03-D21） |
 | `src/ui/confirm.tsx` | 小さいダイアログ `ask`。`early` は、2 つの窓が共に使う |
 | `src/ui/words.ts`（足す） | この改訂で足す文だけを置く（D-253 の 1）。前から在る文は、整理の PR が移す |
 | `src/ui/data/goods.ts` | 取り消した後の在庫を読む要求 1 つ。商品と履歴の画面が使う |
@@ -158,7 +159,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | 前の日の廃棄が「最近の動き」に出ている | その行は押せない。「在庫の履歴を見る」から取り消す |
 | 「今日 廃棄・破損」が出たまま日が替わり、その行を押す。ダイアログを開いたまま日が替わる | 取り消さず、在庫の履歴から取り消すことを出す |
 | 廃棄を取り消すが、その後に数えてある | ダイアログに「在庫　変わりません」。取り消しても在庫は同じ |
-| 5個と数えた日に、後から 1個捨てるか、取り消した廃棄を入れ直す | 捨てたのが数える前か後か、記録からは決まらないので、「（＋4個）」の括弧が消える |
+| 5個（＋4個）と数えた後に、その前の廃棄を取り消す | 「（＋4個）」は保存した時のまま。次にその数を取り消す時のダイアログは「5個 → 2個」で、差は 3 |
 | 棚の数を打ったまま日が替わり、「在庫数を直す」を押す | 在庫は直らず、「日付が変わりました。棚を見て、もう一度数を打ってください」と出る |
 | 廃番にして、一覧を見る | 行は元の所に残り、探し直すと消える。間違えたら、同じ「廃番」をもう一度押す |
 | 先週 5玉と打った廃棄を、3玉に直す | 履歴で取り消し、欄の 5 を 3 に直して「入れ直す」を押す。先週の日付のまま 3玉になる |
@@ -171,7 +172,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - AC1: `npm test` が exit 0。下絵との比べは、操作のたびに違い 0 で、許す違いを増やさない。
 - AC2: Test Plan の誤り（M の番号）を 1 つずつ入れると、同じ行の試験の、確かめの文（`AssertionError`、Rust は panic の文）が落ちる。強制終了は「落ちた」に数えない。
 - AC3: `cargo test`・`cargo run --bin generate_traceability -- --check`・`bash scripts/check-command-drift.sh`・`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build`・`bash scripts/doc-consistency-check.sh` が exit 0。
-- AC4: `git diff --name-only origin/main...HEAD -- src-tauri/src/db/migration.rs package.json package-lock.json` が何も出さない。
+- AC4: `git diff --name-only origin/main...HEAD -- package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock` が何も出さない。`git diff origin/main...HEAD -- src-tauri/src/db/schema_v_base.rs` で変わるのは、起点の番号と `stock_change` だけ。実装の直前の main の最大の版（今は 34）の DB とバックアップを開くと断られ、中が変わらない。
 - AC5: `rg -n 'HISTORY_KEYWORD_MAX_LEN|filter\.words' src-tauri/src` が何も出さない。
 - AC6: 画面の字にも属性にも、商品のキーが出ない（`hist.test.ts` の M34 と、今在る `load.test.ts`）。
 - AC7: Ready の前に、この PR の HEAD から `overflow.mjs` で書き出した page を Windows の Chrome で流す。`DONE` で、main の結果に無い誤りの行が無い。幅は 1366×768 を含め、右の枠は 360 と 280 の両方で見る。`tour.mjs` の道に、次の面を足す: 年つきの日と m の数を含む一覧、取り消した後の面、直し方の文が出た面、押せる行が 3 つ（売価と、最近の動き 2 件）の右の面、小さいダイアログ 3 つ（長い商品の名、「1998.75m（−1998.75m）」、範囲の在庫、5 桁の売価）。同じ page が次も測り、外れたら「誤り」に出す。(1) 枠 280 で、見出し・売価の行・動きの日付と名・ダイアログの値が、途中で折れない。(2) 黄色の印の全部で、字の上と下の空きの差が 1px 以内。(3) 番号も入れる探す欄に 13 桁を入れて、欠けない。
@@ -182,29 +183,12 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Design Readiness
 
-- 引用する設計正本: [56](../function-design/56-ui-history.md)、[52](../function-design/52-ui-write.md) の UI-WRITE-D1〜D3・D5・D7〜D9・D11・D12、[50](../function-design/50-ui-read.md) の UI-READ-D1〜D4・D7、[44](../function-design/44-cmd-inventory.md) §23.7b・§23.8〜§23.10、[42](../function-design/42-cmd-sales-stocktake.md)、[21](../function-design/21-io-inventory-repo.md)、[31](../function-design/31-biz-inventory-service.md) §12.6c、[35](../function-design/35-biz-stocktake-service.md) の「計数の取り消し」と「読取り」、[65](../function-design/65-inventory-record-traceability.md)、[ADR](../adr/2026-10-16-stocktake-count-placement.md)、D-200・D-203・D-214・D-217・D-220・D-223・D-226・D-251・D-252・D-253。
-- 必要な設計成果物: この改訂で、56・52・31・35・42・44、D-217・D-220・D-226・D-252、`docs/architecture/cmd-task-specs.md`・`docs/FUNCTION_DESIGN.md`・`docs/backlog.md` を直した。
+- 引用する設計正本: [56](../function-design/56-ui-history.md)、[52](../function-design/52-ui-write.md) の UI-WRITE-D1〜D3・D5・D7〜D9・D11・D12、[50](../function-design/50-ui-read.md) の UI-READ-D1〜D4・D7、[22](../function-design/22-mnt-migration.md) §3.3、[44](../function-design/44-cmd-inventory.md) §23.7b・§23.8〜§23.10、[42](../function-design/42-cmd-sales-stocktake.md)、[21](../function-design/21-io-inventory-repo.md)、[31](../function-design/31-biz-inventory-service.md) §12.6c、[35](../function-design/35-biz-stocktake-service.md) の「計数の取り消し」と「読取り」、[65](../function-design/65-inventory-record-traceability.md)、[ADR](../adr/2026-10-16-stocktake-count-placement.md)、D-200・D-203・D-214・D-217・D-220・D-223・D-226・D-251・D-252・D-253。
+- 必要な設計成果物: この改訂で、56・52・21・22・31・35・42・44、ADR、[DB の表](../db-design/tracking-system-tables.md)、D-201・D-217・D-220・D-226・D-252、`docs/architecture/cmd-task-specs.md`・`docs/FUNCTION_DESIGN.md`・`docs/backlog.md` を直した。
 - plan にしかない durable な判断の昇格先: 無い。
 - 前提・制約: 店の PC は 1 台、窓は 1 つ、使う人は同時に 1 人（52 の前提と同じ）。
 - 確かめた前提（code を読んだ物は、そう書く）:
-  - 直した幅の出し方。`stock_ledger.rs` の判定を写した script（repo の外。`python3 -I diff.py`）の出力。「隣の行」は、1 つ古い行の「その後の在庫」との差。
-
-    | 場面 | 隣の行 | 帳簿（採る） |
-    |---|---|---|
-    | 2個、廃棄 1、5 と数える | ＋4 | ＋4 |
-    | 上の廃棄を取り消す | ＋3 | ＋3 |
-    | 続けて、同じ日付で入れ直す | ＋3 | 出さない |
-    | 2個、5 と数え、同じ日に 1 を捨てる | ＋3 | 出さない |
-    | 10個、8 と数えた日に 1 を捨て、7 と数える | 0 | どちらの数にも出さない |
-    | 10個、廃棄 1、廃棄 2、5 と数え、廃棄 1 を取り消す | −2 | −3 |
-    | 10個、8 と数えた後に、前の日の廃棄 1 を入れる | 0 | −1 |
-    | 1個、5 と数え、4個の仕入れに「もう数えました」 | ＋4 | 0 |
-    | 10個、8 と数え、「まだ」と答えた仕入れ 3、10 と数える | −1 | −1 |
-    | いちばん古い行が、数（5） | 出せない | ＋5 |
-    | 2個、9 と打ち、5 と打ち直す。前の 9 を取り消す | −4、＋3 | 同じ |
-    | 同じ数を 2 回数える | 0 | 0 |
-
-    出さないのは、この数に入っているか決まらない記録（数えた後に打った、同じ日の記録）が在るか、直前の帳簿が範囲なら。期間や種類で絞ると隣の行も替わるので、画面では出せない。数えた後に出入りも別の数も無ければ、幅は、ダイアログの「今 − 後」と同じになる。
+  - 計数を書く製品の道は `insert_count` 1 つで、「在庫数を直す」・棚卸し・「まとめて 0 にする」のどれも通る。直前の在庫と範囲は、同じ TX で、書く前に商品の写しから読める（code）。
   - `cancel_stock_count` は返事を持たず、もう取り消した数には何もせず成功する。`cancel_inventory_record` は 2 度目を断る。どちらも 1 つの TX で、在庫を求め直す（code）。
   - 廃棄を書くのは、商品の右の面と、履歴の「入れ直す」で、どちらも 1 件に 1 商品（`askLoss`。code）。1 件に何商品も入れる画面を作る PR は、ダイアログと読み直しを直す。
   - 後で数えた商品の廃棄を、今日の日付で打ち直すと、打った数だけ在庫が少なくなる（`judge`）。元の日付で入れ直せば、56 の D6 の表のとおり。
@@ -214,9 +198,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - 確かめていない前提:
   - 描いた形。右の枠 280 の行の幅は 232px。「1998.75m（−1998.75m）」と「›」は、数字 1 つを字の 0.57 倍とした手の計算で約 240px なので、「（」の前で折れる見込み。AC7 で見る。
   - 13 桁の番号が、狭い一覧でも探す欄に入ること。18px で約 134px、置ける幅はいちばん狭い売価の一括変更で約 140px（どちらも手の計算）。AC7 と L3-4 で見る。
-  - `change` を足した時の速さ（未実測）。200 行が全部計数の時がいちばん重い。T4 の 1 で、動き数万件の時間と一緒に 1 回測り、PR に書く。
+  - 店の PC での速さ（未実測）。T4 の 1 で、動き数万件の時間を 1 回測り、PR に書く。
   - 直した後と取り消した後に、右の面が上へ戻ること（happy-dom では見られない）。L3-1・L3-2 で見る。
-- 延期した design gap: 会計が入ってから 200 件を越える分の見方と、数えた日に売れた商品の、直した幅の出し方（L6）。
+- 延期した design gap: 会計が入ってから 200 件を越える分の見方（L6）。
 - 絶対保証の抜け道: 56 と 52 の「受け入れる穴」のとおり。
 - 判定: ready。ダイアログの文だけは、絵 2838 の合格の後に確定する。
 
@@ -230,12 +214,13 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | UI-HIST-D4、SPEC-UNIT-D2 | 56、10 | `toRow`・`hist.tsx` | T1 の 1・20・24 | 非対象（同じ） |
 | UI-HIST-D5 | 56 | `hist.tsx` | T1 の 5・8 | 非対象 |
 | UI-HIST-D6、REQ-208 | 56 | `hist.tsx`・`data/goods.ts` | T1 の 5〜7・15・16 | L3-2 |
-| UI-HIST-D7、D-203 | 56、35 の「読取り」 | `goods.tsx`・`data/hist.ts`・`stock_ledger.rs`・`list.rs` | T1 の 9・10・13・17〜19・21・22・27、T4 の 6、T6 | L3-1 |
+| UI-HIST-D7、D-203、SPEC-STK-CNT-D5 の幅 | 56、35 の「計数の保存」 | `goods.tsx`・`data/hist.ts`・`stocktake_service.rs`・`inventory_repo.rs`・`list.rs` | T1 の 9・10・13・17〜19・21・22・27、T4 の 6、T6 | L3-1 |
 | UI-WRITE-D1〜D3・D5・D11 | 52 | `send` と `look` を使う。列は変えない | T1 の 5・7・15・17・18・25・26、今在る `receive.test.ts`・`send.test.ts` | L3-2 |
 | UI-WRITE-D7 | 52 | `askNow` で読み直す | T1 の 5・7、T5 | 非対象 |
 | UI-WRITE-D8、D-217 の 1〜3 | 52、decision-log | `goods.tsx`・`next.css` | T1 の 6・13・19、T5 | L3-1・L3-3 |
 | 31 §12.6c、44 §23.7b、35・42、SPEC-STK-CNT-D7 | 31、44、35、42、ADR | `cancel.rs`・`stocktake_service.rs` と 2 つの command | T4 の 4・5、今在る `cancel.rs`・`stocktake_service.rs` の試験 | L3-2 |
 | 44 §23.8〜§23.10 | 44、21 | `product_codes`、async、`change` | T4 の 1〜3・6 | 非対象 |
+| 起点の版と、断る版 | 22 §3.3、D-201 | `schema_v_base.rs`・`migration.rs` ほか | T4 の 7 | 非対象（断る仕組みは変えない） |
 | D-252 の 6 | decision-log | `next.css`・下絵 | T8 の 1・2、AC7 | L3-4 |
 | D-252 の、確認の窓の見出し | decision-log | `next.css`・下絵 | T8 の 3 | L3-4 |
 | D-220 の 7、UI-WRITE-D9 | decision-log、52 | `next.css`・下絵 | T8 の 4 | L3-4 |
@@ -252,7 +237,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 T1 は `src/ui/check/hist.test.ts`。店の版の入口を happy-dom で開き、裏側の返事を好きな時に返す。名の頭に REQ-303・REQ-208 か UI-HIST・UI-WRITE の番号を付ける。T2 は `load.test.ts`・`port.test.ts`・`parts.test.ts`。T3 は下絵との比べ。T4 は Rust。T5 は `edit.test.ts`。T6 は `widths.mjs`（`port.test.ts` が流す）。T7 は `receive.test.ts`。T8 は見た目だけの 4 つ。
 
-T1 の 14・25〜27、T4 の 4〜6、T8 と、M124 から後が、この改訂で足すか替える分。ほかは `51cbda81` までに書いてある。番号の抜けは欠番。
+T1 の 14・25〜27、T4 の 4〜7、T8 と、M124 から後が、この改訂で足すか替える分。ほかは `51cbda81` までに書いてある。番号の抜けは欠番。
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
@@ -287,7 +272,8 @@ T1 の 14・25〜27、T4 の 4〜6、T8 と、M124 から後が、この改訂�
 | UI-HIST-D7・D4 | 直した幅が違うか、分からないのに出る | integration | T1 の 27「数を直した行に、いくつ動いたかを括弧で出す」（＋・−・0・null・m。最近の動きの「数を直した」と「棚卸しで数えた」、ダイアログの記録。履歴の一覧の増減は「—」のまま） | M138 null を 0 と出す。M139 m を 100 で割らない。M140 履歴の一覧にも出す |
 | 31 §12.6c、35、SPEC-STK-CNT-D7 | 見ただけで取り消される。見せた数と、取り消した後の数が違う | unit | T4 の 4 `test_preview_record_cancel_req208_matches_cancel_and_writes_nothing`（`84f0d814` と一緒に移す）と `test_preview_stock_count_cancel_req205_matches_cancel_and_writes_nothing`（前の数へ戻る・記録の和へ戻る・範囲へ戻る・途中の棚卸しで数えた数。見る前後の DB の全部の行を比べ、続けて取り消した在庫・範囲と比べる。終えた棚卸しの数・無い番号・もう取り消した数を断る） | M141 見るほうも書き終える。M142 前を、求め直した後に読む。M143 範囲を返さない。M144 もう取り消した数で成功を返す |
 | UI-WRITE-D5 | 待つ間に窓が固まる | unit | T4 の 5 今在る async の試験 2 つ（`inventory_cmd.rs`・`stocktake_cmd.rs`）の名の並びに、足す command を入れる。`test_stocktake_cmd_req205_new_commands_registered` の期待を 15 本にする | M145 `#[tauri::command]` に戻す（1 つずつ） |
-| 35 の「読取り」、UI-HIST-D7 | 直した幅が、残っている記録と合わない | unit | T4 の 6 `test_list_stock_history_req303_count_change_follows_active_records`（「確かめた前提」の表の全部。出入りも別の数も後に無い数では、`preview_stock_count_cancel` の今 − 後とも比べる） | M146 1 つ古い行の、その後の在庫との差にする。M149 取り消した計数を、1 つ前の計数に使う。M150 直前の帳簿が範囲でも、数を返す。M164 この数に入っているか決まらない記録を外して、数を返す |
+| 35 の「計数の保存」、UI-HIST-D7 | 直した幅が違う。後の出来事で替わる | unit | T4 の 6 `test_save_stock_count_req205_keeps_the_stock_change`（増える・減る・同じ・初めの数・直前が範囲。まとめて 0 にした数、終えた棚卸しの数。後から前の廃棄を取り消し、前の日付の廃棄を入れても、`list_stock_history` の `change` は同じ） | M164 書いた後の在庫から引く。M166 直前が範囲でも数を書く。M167 まとめて 0 にする道で書かない |
+| 起点の版、D-201 | 前の形の DB をそのまま開く | unit | T4 の 7 今在る `base_version` の試験と、列の一覧（断る版に 34 を、数で足す） | M168 起点の番号を上げない |
 | D-252 の 6 | 大きさの違う探す欄が残る。横のボタンがそろわない | integration | T8 の 1（`parts.mjs`。`kinds.json` の「探す言葉」の全部の、計算した高さ・字の大きさ・線。横のボタンと選ぶ欄の高さ） | M151 絞り込みのメーカーの欄を外す。M152 売上のボタンだけ 50px にする。M165 登録の 2 つを 2px の黒に戻す |
 | D-252 の 6 | 13 桁の番号が入らない | integration | T8 の 2（`widths.mjs`。横に物が並ばない欄。並ぶ欄は AC7） | M153 売価の一括変更の欄の右の余白を 90px にする |
 | D-252 の、確認の窓の見出し | 列の見出しに帯が残る。まとまりの見出しが行より小さい | integration | T8 の 3（`parts.mjs`。まとまりの在る窓と無い窓で、列の見出し・まとまりの見出し・行の名の、計算した大きさ・太さ・地と、まとまりの間の空き） | M154 まとまりの見出しを 16px に戻す。M155 行の名を太字に戻す。M156 列の見出しに帯を戻す。M157 ほかの画面の列の見出しまで替える。M162 まとまりの間の空きを消す |

@@ -32,6 +32,7 @@ pub(crate) fn list_ledger_movements_for_product(conn: &DbConnection, product_cod
 pub(crate) struct NewStockCount {
     product_code: String, count_value: i64, business_date: String,
     seen_movement_id: i64, // MAX(inventory_movements.id)（無ければ 0）
+    stock_change: Option<i64>, // この保存で在庫が動いた数。直前の在庫が範囲なら None（35 の「計数の保存」）
 }
 // stock_counts へ 1 行 INSERT し id を返す。呼ぶのは BIZ-06 の save_stock_count・zero_uncounted_items だけ
 pub(crate) fn insert_stock_count(conn: &DbConnection, count: &NewStockCount) -> Result<i64, DbError>

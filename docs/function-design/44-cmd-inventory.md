@@ -768,7 +768,7 @@ struct StockCountHistory {
     count_value: i64,
     stock_unit: ProductStockUnit,     // 計数の商品の今の products.stock_unit
     stocktake_id: Option<i64>,        // この計数で評価した棚卸しのうち、いちばん新しいもの
-    change: Option<i64>,              // 数えた数 − 数える直前の帳簿の在庫（35 の count_change）。直前の在庫が範囲なら None
+    change: Option<i64>,              // stock_counts.stock_change（35 の「計数の保存」）。直前の在庫が範囲だったら None
     source: Option<MovementSourceLink>, // stocktake_id があるときだけ Some
 }
 struct MovementRecord {               // 形は変えない（業務記録の詳細の movements と同じ型）
@@ -1031,7 +1031,7 @@ fn list_history_movements(
 fn list_history_counts(
     conn: &DbConnection,
     filter: &HistoryFilter,
-) -> Result<Vec<HistoryCountRow>, DbError>      // id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name
+) -> Result<Vec<HistoryCountRow>, DbError>      // id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name・stock_change
 ```
 
 **SQL概要**:
@@ -1049,7 +1049,7 @@ WHERE m.is_voided = 0
 
 SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
        (SELECT MAX(si.stocktake_id) FROM stocktake_items si WHERE si.count_id = sc.id),
-       sc.product_code, p.name
+       sc.product_code, p.name, sc.stock_change
 FROM stock_counts sc
 JOIN products p ON p.product_code = sc.product_code
 WHERE sc.canceled_at IS NULL
@@ -1120,7 +1120,7 @@ fn list_stock_history(
 2. 対応するrepo関数を呼び出し
 3. `DbError` → `BizError::DatabaseError` に変換して返す
 
-`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、`product_codes` も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → 出す計数の行にだけ `change` を求め（[35](35-biz-stocktake-service.md)）、`source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
+`list_movements` と `list_stock_history` は、条件を `HistoryFilter` に直して同じ内部関数 `read_history` を呼ぶ。`list_stock_history` は、その前に、`product_codes` も `date_from` も無い要求を断る。`read_history` は、ページの検査 → 日付の検査（`validate_business_date`）→ §23.9 の 2 つの読取り（計数は種別が None か `stocktake` のときだけ）→ 分類で絞る → 鍵で並べる（§23.8）→ 件数 → ページを切る → `source` を補う（movement は `reference_type/reference_id` から、計数は `stocktake_id` から棚卸しの行で）の順に処理する。source を解決できない行も一覧に残し（`source=None`）、一覧取得全体をエラーにはしない。
 
 #### product_service に追加する関数
 
