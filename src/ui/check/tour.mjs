@@ -214,6 +214,8 @@ const PATHS = [
     ...link,
     N("home"),
   ],
+  // 今すぐとる。とれた結果を閉じる
+  [N("backup"), "#ugo", "[data-act=uclose]"],
   // 今の内容を残せずに止まり、やめて選び直す。2 度目は「戻しています」のまま（読み直しは enlarge が消す）
   [N("backup"), "#umore", "[data-act=ufail]", ...restore, "[data-act=ustop]", ...restore],
   [

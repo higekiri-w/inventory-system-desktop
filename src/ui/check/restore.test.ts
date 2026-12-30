@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// バックアップから戻す所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（UI-RST-D1〜D4・D6）
+// バックアップから戻す所。店の版を開き、裏側の返事だけを偽の物にして、好きな時に返す（UI-RST-D1〜D4・D6・D7）
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { RestoreMissingProduct } from "../../lib/bindings";
@@ -128,6 +128,8 @@ const press = async (box: string, t: string, after?: number) => {
 };
 const rows = () =>
   [...$("ulist").querySelectorAll("tr")].map((r) => [...r.children].map(text).join(" "));
+/** 日と時刻は、この切れ目でだけ折れる */
+const parts = (css: string) => [...document.querySelectorAll(`${css} .nw`)].map(text);
 const main = () => text($("upane").querySelector("strong"));
 const win = () => ($("udlg").hasAttribute("open") ? text($("udlg")) : "");
 const pane = () => text($("upane"));
@@ -404,6 +406,9 @@ it("UI-RST-D2・REQ-901: 今と戻した後を並べる。戻せない物は理�
   await press("#ulist", LAST);
   expect(pane()).toContain("商品の数21");
   expect(pane()).toContain("最後の記録12月22日 16時00分12月21日 17時30分");
+  expect(parts("#upane h2")).toEqual(["12月21日", "23時00分"]);
+  // 秒か年が付いても入るように、項目の名を上の段に置く
+  expect(parts("#upane .tall td")).toEqual(["12月22日", "16時00分", "12月21日", "17時30分"]);
   for (const [v, t] of [
     [() => broken, "こわれています"],
     [() => ({ ...fine, newer_than_app: true }), "新しい版のアプリで作った"],
@@ -701,7 +706,9 @@ it("UI-RST-D4・REQ-901: 戻した後に窓を読み直せなければ、戻し�
 const restored = async (v: object = back) => {
   await visit();
   await choose();
-  await press("#upane", `${BACK}に戻す`);
+  // 本物の mouse と同じく、ボタンの中の字を押す
+  expect(parts("#upane [data-act=urun]")).toEqual(["12月20日", "23時00分に戻す"]);
+  await click(document.querySelector("#upane [data-act=urun] .nw"));
   await reply("ok", saved);
   await reply("ok", v);
   expect([took().length, reloads]).toEqual([2, 1]);
@@ -714,7 +721,8 @@ const restored = async (v: object = back) => {
 const wait = () => vi.advanceTimersByTimeAsync(5000);
 it("UI-RST-D4・REQ-901: 読み直した後に、結果と、新しいバックアップの今が出る。とれなくても閉じられる", async () => {
   await restored();
-  expect(pane()).toContain(`${BACK}に戻しました`);
+  expect(pane()).toMatch(new RegExp(`^戻しました${BACK}の時点`));
+  expect(parts("#upane p")).toEqual(["12月20日", "23時00分の時点"]);
   // 戻す前の物も、後の名の物も、「とりました」にしない
   world.pc = [bak("1222 230000"), bak("1222 160530"), ...world.pc];
   await wait();
@@ -722,7 +730,9 @@ it("UI-RST-D4・REQ-901: 読み直した後に、結果と、新しいバック�
   expect(pane()).toContain(
     "消えた商品 5糸3（廃番）2412000000012糸4番号なし糸42412000000029布14900000000013名前が分からない商品2412000000043",
   );
-  expect(pane()).toContain("読んで商品が出ないラベルは、はがしてください。");
+  expect(pane()).toContain(
+    "読み取っても商品が表示されないラベルは、貼り替えるか、はがしてください。",
+  );
   world.failure = { since: "", message: "自動のバックアップをとれませんでした" };
   await wait();
   expect(pane()).toContain("とれません。自動で、とり直します");
@@ -747,9 +757,9 @@ it("UI-RST-D4・REQ-901: 読み直した後に、結果と、新しいバック�
   // ほかの画面へ移って戻っても、閉じるまで残る
   await press("nav", "取引先");
   await press("nav", "バックアップ");
-  expect(pane()).toContain("に戻しました");
+  expect(pane()).toContain("の時点新しいバックアップ");
   await press("#upane", "閉じる");
-  expect(pane()).not.toContain("に戻しました");
+  expect(pane()).not.toContain("の時点新しいバックアップ");
   await open();
   expect($("goods").hidden).toBe(false);
 });
@@ -775,7 +785,7 @@ it.each([false, true])(
     expect([text($("unow")), text($("uauto"))]).toEqual(["最後は、12月22日 16時06分です。", ""]);
     expect(rows()).toEqual(["12月22日 16時06分 このパソコン"]);
     expect(pane()).toContain(
-      closed ? "バックアップの決まり" : `${BACK}に戻しました新しいバックアップとりました`,
+      closed ? "バックアップの決まり" : `戻しました${BACK}の時点新しいバックアップとりました`,
     );
     await wait();
     expect(lists()).toBe(1);
@@ -843,7 +853,7 @@ it.each(["確かめの面", "残せない面"])(
       expect(took()).toEqual(["create_backup"]);
     }
     await press("#upane", "やめる");
-    expect(pane()).toContain(`${BACK}に戻しました`);
+    expect(pane()).toContain(`戻しました${BACK}の時点`);
     made();
     await wait();
     expect([text($("unow")), lists()]).toEqual(["最後は、12月22日 16時06分です。", 1]);
@@ -871,7 +881,7 @@ it("UI-RST-D4・REQ-901: 残さずに戻すと、「戻す前の内容に戻す�
   expect(took()).toEqual(["create_backup", "restore_backup"]);
   await open();
   await press("nav", "バックアップ");
-  expect(pane()).toContain("に戻しました");
+  expect(pane()).toContain("の時点新しいバックアップ");
   expect(find("#upane", "戻す前の内容に戻す")).toBeUndefined();
 });
 
@@ -898,7 +908,7 @@ it("UI-RST-D4・REQ-901: 「戻す前の内容に戻す」は、残した物そ�
   world.pc = [];
   await press("nav", "バックアップ");
   expect(rows()).toEqual(["12月22日 16時05分 USBメモリ"]);
-  expect(pane()).toContain("に戻しました");
+  expect(pane()).toContain("の時点新しいバックアップ");
   expect(find("#upane", "戻す前の内容に戻す")).toBeUndefined();
 });
 
@@ -1018,7 +1028,7 @@ it("UI-RST-D3・REQ-901: USB メモリの物から戻して元のままなら、
   );
 });
 
-it("REQ-901: 今すぐバックアップ。2 度押しでも 1 回。とった物が一覧に出る。失敗は上の帯、断りは下の帯に出る", async () => {
+it("UI-RST-D7・REQ-901: 今すぐバックアップ。2 度押しでも 1 回。とった物が右の面と一覧に出る。失敗は上の帯、断りは下の帯に出る", async () => {
   await visit();
   await click($("ugo"));
   await click($("ugo"), 0);
@@ -1027,17 +1037,87 @@ it("REQ-901: 今すぐバックアップ。2 度押しでも 1 回。とった�
   vi.setSystemTime(new Date(2026, 11, 22, 16, 5, 10));
   await reply("ok", saved);
   await click($("ugo"), 150);
-  expect([took(), text($("uwill"))]).toEqual([["create_backup"], "バックアップをとりました。"]);
-  await late.ok(); // USB メモリの一覧が遅くても、文は先に出る
+  // USB メモリの一覧が遅くても、とれたことと時刻は先に出る。下の帯には重ねない
+  const DONE = "バックアップしました12月22日 16時05分閉じる";
+  expect([took(), pane(), text($("uwill"))]).toEqual([["create_backup"], DONE, ""]);
+  expect(onTitle()).toBe(true);
+  await late.ok();
   expect(rows()).toEqual(["12月22日 16時05分 このパソコン"]);
+  expect(pane()).toBe(DONE);
   await click($("ugo"));
+  expect(pane()).toBe(RULES); // 次をとる間も、とれなかった後も、前の「しました」を残さない
   await reply("no", err("validation"));
-  expect([took().length, text($("uwill"))]).toEqual([1, "裏側の文"]);
+  expect([took().length, text($("uwill")), pane()]).toEqual([1, "裏側の文", RULES]);
   await click($("ugo"));
   expect(text($("uwill"))).toBe(""); // 待つ間も、失敗した後も、前の文を残さない
   await reply("no", err("internal"));
   expect(took()).toHaveLength(1);
   expect(text($("lost"))).toContain("保存できませんでした。（E-1）");
+  expect(pane()).toBe(RULES);
+  await press("#lost", "もう一度保存"); // 送り直してとれたら、同じ結果を出す
+  // このパソコンの一覧だけ読めず、同じ分の別の物が USB メモリに在る。どちらにも秒を出し、選んだ後も見分けられる
+  world.usb = [bak("1222 160510", "E:\\InventoryBackup")];
+  const lost = await hold("list_backups");
+  await reply("ok", { ...saved, ...bak("1222 160520") });
+  await lost.no();
+  expect([took(), text($("unow"))]).toEqual([["create_backup"], "裏側の文（E-1）"]);
+  expect(pane()).toBe("バックアップしました12月22日 16時05分20秒閉じる");
+  expect(rows()).toEqual(["12月22日 16時05分10秒 USBメモリ"]);
+  await press("#ulist", "12月22日 16時05分10秒");
+  await press("#upane", "この時点に戻す");
+  expect(parts("#upane :is(h2, [data-act=urun])")).toEqual([
+    ...["12月22日", "16時05分10秒"],
+    ...["12月22日", "16時05分10秒に戻す"],
+  ]);
+});
+
+it("UI-RST-D7・REQ-901: とれた結果は、閉じるか、行を選ぶか、入り直すと外れる。戻した結果の上に出したら、閉じるとそれに戻る", async () => {
+  const take = async (min: number) => {
+    vi.setSystemTime(new Date(2026, 11, 22, 16, min, 10));
+    await click($("ugo"));
+    const b = bak(`1222 160${min}11`);
+    world.pc = [b, ...world.pc];
+    await reply("ok", { ...saved, ...b });
+    expect(took()).toEqual(["create_backup"]);
+    expect(pane()).toBe(`バックアップしました12月22日 16時0${min}分閉じる`);
+  };
+  await visit();
+  await take(6);
+  await press("#upane", "閉じる");
+  expect([pane(), onTitle()]).toEqual([RULES, true]);
+  await take(7);
+  await press("#ulist", "12月22日 16時07分");
+  expect(pane()).toContain("この時点に戻す");
+  await press("#upane", "この時点に戻す");
+  await press("#upane", "やめる");
+  expect(pane()).toBe(RULES);
+  await take(8);
+  await press("nav", "取引先");
+  await press("nav", "バックアップ");
+  expect(pane()).toBe(RULES);
+  world = first();
+  // 戻す前に残した物（10 秒）、自分でとった物（20 秒）、自動の物（30 秒）が、同じ分に並ぶ
+  await restored();
+  const [mine, auto] = [bak("1222 160520"), bak("1222 160530")];
+  const DONE = "バックアップしました12月22日 16時05分20秒閉じる";
+  await click($("ugo"));
+  world.pc = [mine, ...world.pc];
+  vi.setSystemTime(new Date(2026, 11, 22, 16, 5, 21));
+  await reply("ok", { ...saved, ...mine });
+  expect([took().length, pane()]).toEqual([1, DONE]);
+  world.pc = [auto, ...world.pc];
+  world.made = auto.file_name;
+  vi.setSystemTime(new Date(2026, 11, 22, 16, 5, 31));
+  await wait();
+  expect([rows(), pane()]).toEqual([["12月22日 16時05分30秒 このパソコン"], DONE]);
+  await press("#upane", "閉じる");
+  expect(pane()).toContain(`戻しました${BACK}の時点新しいバックアップとりました`);
+  // 次をとれなかった文が下の帯に在っても、閉じるのは戻した結果
+  await click($("ugo"));
+  await reply("no", err("validation"));
+  expect([took().length, text($("uwill"))]).toEqual([1, "裏側の文"]);
+  await press("#upane", "閉じる");
+  expect(pane()).toBe(RULES);
 });
 
 // ---- 決まり

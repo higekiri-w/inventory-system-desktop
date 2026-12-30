@@ -1,4 +1,4 @@
-// バックアップ（#backup）。初めは最新の 1 つだけを出し、確かめてから戻す。何も選んでいなければ、とる時刻を選べる（UI-RST-D1〜D4・D6）
+// バックアップ（#backup）。初めは最新の 1 つだけを出し、確かめてから戻す。何も選んでいなければ、とる時刻を選べる（UI-RST-D1〜D4・D6・D7）
 import { Fragment, type MouseEvent } from "react";
 import {
   askBackup,
@@ -17,9 +17,10 @@ import {
 } from "../data/backup";
 import { everything } from "../data/goods";
 import { send } from "../data/send";
-import { Btn, H2, List, Pane, Slim, Table, dataOf, view } from "../parts";
+import { Btn, H2, List, Pane, Slim, Tall, Words, dataOf, view } from "../parts";
 import { dlgopen, focusIn, soon } from "../shared";
 import { S, on } from "../state";
+import { BACKUP } from "../words";
 
 /** 両方の一覧。読む間は null */
 let got: Awaited<ReturnType<typeof readLists>> | null = null;
@@ -34,7 +35,10 @@ let seen: Look | null = null;
 let asked = 0;
 /** 右の面の段。ask 確かめる / keep 残している / none 残せない / back 戻している。null は、選んだ所 */
 let step: "ask" | "keep" | "none" | "back" | null = null;
-let said = "";
+/** 下の帯の文。true は、とれた結果を右の面に出している間 */
+let said: string | true = "";
+/** 最後に自分でとった物の時刻。一覧に出なくても、同じ分の別の物と見分けるために、結果を閉じた後も持つ */
+let made = "";
 let why = "";
 /** 右の面の押しか返事で、右の面の中身が替わった時。左の押しで替わったら 0 */
 let turned = 0;
@@ -58,12 +62,16 @@ const say = (at: string, twin: boolean) => {
   const year = +y === new Date().getFullYear() ? "" : `${y}年`;
   return `${year}${+m}月${+d}日 ${+h}時${min}分${twin ? `${sec}秒` : ""}`;
 };
-/** バックアップの時刻。同じ分の物が 2 つ在るときだけ、秒も出す */
-const when = (at: string) => say(at, list().rows.filter((b) => sameMinute(b.at, at)).length > 1);
+/** バックアップの時刻。同じ分に別の物が在るときだけ、秒も出す */
+const when = (at: string) =>
+  say(
+    at,
+    [made, ...list().rows.map((b) => b.at)].some((x) => x !== at && sameMinute(x, at)),
+  );
 /** 今と戻した後の、最後の記録。同じ分で違えば、消える記録が在ると分かるように、両方に秒まで出す */
 const pair = (a: string | null | undefined, b: string | null) => {
   const twin = !!a && !!b && a !== b && sameMinute(a, b);
-  return [a, b].map((t) => (t ? say(t, twin) : "—"));
+  return [a, b].map((t, k) => <Words t={t ? say(t, twin) : "—"} key={k} />);
 };
 /** 戻す直前にとった、このパソコンの物。残す日数を過ぎて消えていれば無い */
 const before = (): Bak | null => {
@@ -324,23 +332,34 @@ function More() {
 }
 
 // ---- 右の面
+/** 今すぐとれた結果（UI-RST-D7） */
+const Took = () => (
+  <>
+    <H2>{BACKUP.made}</H2>
+    <p>
+      <Words t={when(made)} />
+    </p>
+    <div className="ask">
+      <Btn act="uclose">{BACKUP.close}</Btn>
+    </div>
+  </>
+);
 const Result = ({ v }: { v: NonNullable<typeof done.v> }) => (
   <>
-    <H2>{`${when(v.at)}に戻しました`}</H2>
-    <Slim
-      rows={[
-        [
-          "新しいバックアップ",
-          !now
-            ? "確かめています"
-            : now.mark
-              ? "とりました"
-              : now.auto
-                ? "とれません。自動で、とり直します"
-                : "この後、自動でとります",
-        ],
-      ]}
-    />
+    <H2>{BACKUP.back}</H2>
+    <p>
+      <Words t={BACKUP.backAt(when(v.at))} />
+    </p>
+    <p className="label">新しいバックアップ</p>
+    <p>
+      {!now
+        ? "確かめています"
+        : now.mark
+          ? "とりました"
+          : now.auto
+            ? "とれません。自動で、とり直します"
+            : "この後、自動でとります"}
+    </p>
     {!now?.mark && now?.auto && <p className="ng">{now.auto}</p>}
     {v.gone.length > 0 && (
       <>
@@ -348,15 +367,20 @@ const Result = ({ v }: { v: NonNullable<typeof done.v> }) => (
         <Slim rows={v.gone} />
       </>
     )}
-    {v.blank && <p>{`${when(v.at)}より後に登録した商品は、このパソコンからは分かりません。`}</p>}
-    <p>読んで商品が出ないラベルは、はがしてください。</p>
+    {v.blank && (
+      <p>
+        <Words t={when(v.at)} />
+        より後に登録した商品は、このパソコンからは分かりません。
+      </p>
+    )}
+    <p>{BACKUP.label}</p>
     <div className="ask">
       {before() && (
         <Btn act="uundo" cls="sub2">
           戻す前の内容に戻す
         </Btn>
       )}
-      <Btn act="uclose">閉じる</Btn>
+      <Btn act="uclose">{BACKUP.close}</Btn>
     </div>
   </>
 );
@@ -383,7 +407,7 @@ const Step = ({ b }: { b: Bak }) => {
           : "このまま戻すと、今の内容は取り返せません。"}
       </p>
       <Btn act={step === "ask" ? "urun" : "ugone"} cls={step === "ask" ? "" : "drop"}>
-        {step === "ask" ? `${when(b.at)}に戻す` : "残さずに戻す"}
+        {step === "ask" ? <Words t={`${when(b.at)}に戻す`} /> : "残さずに戻す"}
       </Btn>
       <Btn act="ustop" cls="undo drop">
         やめる
@@ -395,12 +419,14 @@ function One({ b }: { b: Bak }) {
   const v = seen;
   return (
     <>
-      <H2>{when(b.at)}</H2>
+      <H2>
+        <Words t={when(b.at)} />
+      </H2>
       {!v && <p>確かめています。</p>}
       {v && "no" in v && <p className="ng">{v.no}</p>}
       {v && !("no" in v) && (
         <>
-          <Table
+          <Tall
             heads={["", "今", "戻した後"]}
             rows={[
               ["商品の数", everything().length, v.goods ?? "—"],
@@ -416,7 +442,7 @@ function One({ b }: { b: Bak }) {
   );
 }
 function press(e: MouseEvent) {
-  const a = dataOf(e)?.act;
+  const a = dataOf(e, "button")?.act;
   if (!a || soon(e, turned)) return;
   if (a === "urun" || a === "ugone") {
     start(a === "ugone");
@@ -429,14 +455,26 @@ function press(e: MouseEvent) {
     next(stop());
   }
   if (a === "uundo") choose(before());
-  if (a === "uclose") forgetDone();
+  if (a === "uclose") {
+    if (said === true) said = "";
+    else forgetDone();
+  }
   show();
 }
 function Detail() {
   const n = backView.useKey();
   return (
     <Pane id="upane" aria-label="選んだバックアップ" onClick={press}>
-      {n > 0 && (pick ? <One b={pick} key={n} /> : done.v ? <Result v={done.v} /> : <Rules />)}
+      {n > 0 &&
+        (pick ? (
+          <One b={pick} key={n} />
+        ) : said === true ? (
+          <Took />
+        ) : done.v ? (
+          <Result v={done.v} />
+        ) : (
+          <Rules />
+        ))}
       {on("all") && (
         <p className="bare">
           <Btn act="ufail" cls="undo">
@@ -476,10 +514,12 @@ function take(e: MouseEvent) {
   backView.patch();
   send({
     ask: askBackup,
-    done: () => {
-      turned = Date.now();
-      said = "バックアップをとりました。";
+    done: (v) => {
+      said = true;
+      // 一覧を待たず、名から出す（名の形は 71 の §71.4）
+      made = v.file_name.replace(/^\D*(....)(..)(..)_(..)(..)(..).*/, "$1-$2-$3 $4:$5:$6");
       void reload();
+      show();
     },
     refused: (t) => {
       said = t;
