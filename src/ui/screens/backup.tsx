@@ -39,6 +39,8 @@ let step: "ask" | "keep" | "none" | "back" | null = null;
 let said: string | true = "";
 /** 最後に自分でとった物の時刻。一覧に出なくても、同じ分の別の物と見分けるために、結果を閉じた後も持つ */
 let made = "";
+/** 秒を出すかを決める、在ると分かっている物の時刻。読み直す間も持ち、読めたら入れ替える */
+let times: string[] = [];
 let why = "";
 /** 右の面の押しか返事で、右の面の中身が替わった時。左の押しで替わったら 0 */
 let turned = 0;
@@ -66,7 +68,7 @@ const say = (at: string, twin: boolean) => {
 const when = (at: string) =>
   say(
     at,
-    [made, ...list().rows.map((b) => b.at)].some((x) => x !== at && sameMinute(x, at)),
+    times.some((x) => x !== at && sameMinute(x, at)),
   );
 /** 今と戻した後の、最後の記録。同じ分で違えば、消える記録が在ると分かるように、両方に秒まで出す */
 const pair = (a: string | null | undefined, b: string | null) => {
@@ -115,6 +117,9 @@ async function reload() {
   if (!wanted(n)) return;
   now = v;
   got = lists;
+  // 読めない一覧が在れば、前の時刻も残す
+  const read = [...lists.pc, ...lists.usb].map((b) => b.created_at);
+  times = [made, ...(lists.bad ? times : []), ...read];
   backView.patch();
   next(n);
 }
@@ -518,6 +523,7 @@ function take(e: MouseEvent) {
       said = true;
       // 一覧を待たず、名から出す（名の形は 71 の §71.4）
       made = v.file_name.replace(/^\D*(....)(..)(..)_(..)(..)(..).*/, "$1-$2-$3 $4:$5:$6");
+      times.push(made);
       void reload();
       show();
     },

@@ -1120,6 +1120,75 @@ it("UI-RST-D7・REQ-901: とれた結果は、閉じるか、行を選ぶか、�
   expect(pane()).toBe(RULES);
 });
 
+/** 今とった時刻の分 */
+const AT = "12月22日 16時05分";
+const got = (sec: string) => `バックアップしました${AT}${sec}閉じる`;
+/** slow の一覧の返事を待たせたまま、sec 秒にとる */
+const takeAt = async (sec: number, slow: string) => {
+  await click($("ugo"));
+  const late = await hold(slow);
+  const b = bak(`1222 1605${sec}`);
+  world.pc = [b, ...world.pc];
+  vi.setSystemTime(new Date(2026, 11, 22, 16, 5, sec + 1));
+  await reply("ok", { ...saved, ...b });
+  expect(took()).toEqual(["create_backup"]);
+  return late;
+};
+it("UI-RST-D7・REQ-901: 前から在る同じ分の物が在れば、一覧を読み直す間も秒を出す。その物が消えたら出さない", async () => {
+  const again = async () => {
+    await press("nav", "取引先");
+    await press("nav", "バックアップ");
+  };
+  await restored(); // 戻す前に残した 10 秒の物が、もう一覧に在る
+  const late = await takeAt(20, "list_medium_backups");
+  expect(pane()).toBe(got("20秒"));
+  await late.ok();
+  expect(pane()).toBe(got("20秒"));
+  world.pc = [kept]; // 今とった物が一覧に出なくても数える
+  await again();
+  expect(rows()).toEqual([`${AT}10秒 このパソコン`]);
+  world.pc = [bak("1222 160520")];
+  await again();
+  expect(rows()).toEqual([`${AT} このパソコン`]);
+});
+
+it("UI-RST-D7・REQ-901: 結果を閉じた後に、このパソコンの一覧だけが読めなくても、USB メモリの物と見分ける", async () => {
+  world.usb = [bak("1222 160510", "E:\\InventoryBackup")];
+  await visit();
+  const late = await takeAt(20, "list_backups");
+  expect(pane()).toBe(got("20秒"));
+  await press("#upane", "閉じる");
+  await late.no();
+  expect(rows()).toEqual([`${AT}10秒 USBメモリ`]);
+});
+
+it("UI-RST-D7・REQ-901: 同じ分の別の物が無ければ、読む間も、読めた後も、読めなかった後も、秒を出さない", async () => {
+  await visit();
+  const late = await takeAt(20, "list_medium_backups");
+  expect(pane()).toBe(got(""));
+  await late.ok();
+  expect([pane(), rows()]).toEqual([got(""), [`${AT} このパソコン`]]);
+  world = first();
+  await visit();
+  const lost = await takeAt(20, "list_backups");
+  expect(pane()).toBe(got(""));
+  await lost.no();
+  expect(pane()).toBe(got(""));
+});
+
+it("UI-RST-D7・REQ-901: このパソコンの一覧が読めない間も、前に読めた物と、続けてとった物を数える", async () => {
+  await restored();
+  const late = await takeAt(20, "list_backups");
+  await late.no();
+  expect(pane()).toBe(got("20秒"));
+  world = first();
+  await visit();
+  await takeAt(20, "list_backups");
+  expect(pane()).toBe(got(""));
+  await takeAt(30, "list_backups"); // 20 秒の物は、まだ一覧で読めていない
+  expect(pane()).toBe(got("30秒"));
+});
+
 // ---- 決まり
 const times = () => document.querySelector<HTMLSelectElement>("#utime");
 /** 選んである時刻。欄が無ければ null。selectedOptions は、happy-dom が初めの答えを覚えたまま返す */

@@ -163,7 +163,8 @@ export const commands = {
     restored
       ? refuse("restore_durability_unknown")
       : reply("", {
-          backup_created_at: baks("").find((b) => backup_path.endsWith(b.file_name))?.created_at,
+          backup_created_at: [...made, ...baks("")].find((b) => backup_path.endsWith(b.file_name))
+            ?.created_at,
           missing_products: [],
         }),
   updateProduct: (key: string, { selling_price: price }: { selling_price: number }) => {
