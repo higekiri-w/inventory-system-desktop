@@ -323,6 +323,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::inventory_cmd::list_movements,
         cmd::inventory_cmd::list_stock_history,
         cmd::inventory_cmd::cancel_inventory_record,
+        cmd::inventory_cmd::preview_record_cancel,
         // CMD-10: 棚卸し
         cmd::stocktake_cmd::get_active_stocktake,
         cmd::stocktake_cmd::start_stocktake,
@@ -334,6 +335,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::stocktake_cmd::set_receiving_item_year,
         cmd::stocktake_cmd::save_stock_count,
         cmd::stocktake_cmd::cancel_stock_count,
+        cmd::stocktake_cmd::preview_stock_count_cancel,
         cmd::stocktake_cmd::zero_uncounted_items,
         cmd::stocktake_cmd::list_recheck_products,
         cmd::stocktake_cmd::preview_completion,
@@ -1131,9 +1133,9 @@ mod bindings_generation_tests {
 
     #[test]
     fn test_startup_req903_db_before_base_version_stops_without_backup_or_writes() {
-        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27〜33 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
+        // REQ-903 / MNT-03-D11・D26: 起点より前の版（負と、前の起点の 27〜34 も）の DB の起動は、控えも作らず、表・行・版・操作ログを
         // 変えずに止まり、開けない理由を出す
-        for version in [-1_i64, 1, 27, 28, 29, 30, 31, 32, 33] {
+        for version in [-1_i64, 1, 27, 28, 29, 30, 31, 32, 33, 34] {
             let root = tempfile::tempdir().unwrap();
             let app_data = root.path().join("app_data");
             std::fs::create_dir_all(&app_data).unwrap();
@@ -1775,6 +1777,7 @@ pub fn run() {
             cmd::inventory_cmd::list_movements,
             cmd::inventory_cmd::list_stock_history,
             cmd::inventory_cmd::cancel_inventory_record,
+            cmd::inventory_cmd::preview_record_cancel,
             // CMD-10: 棚卸し
             cmd::stocktake_cmd::get_active_stocktake,
             cmd::stocktake_cmd::start_stocktake,
@@ -1786,6 +1789,7 @@ pub fn run() {
             cmd::stocktake_cmd::set_receiving_item_year,
             cmd::stocktake_cmd::save_stock_count,
             cmd::stocktake_cmd::cancel_stock_count,
+            cmd::stocktake_cmd::preview_stock_count_cancel,
             cmd::stocktake_cmd::zero_uncounted_items,
             cmd::stocktake_cmd::list_recheck_products,
             cmd::stocktake_cmd::preview_completion,

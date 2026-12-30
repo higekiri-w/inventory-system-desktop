@@ -93,6 +93,24 @@ pub fn cancel_inventory_record(
         .map_err(CmdError::from)
 }
 
+/// 記録を取り消したら在庫がいくつになるかを、書かずに返す
+///
+/// 44-cmd-inventory.md §23.7b preview_record_cancel
+#[tauri::command(async)]
+#[specta::specta]
+pub fn preview_record_cancel(
+    state: State<AppState>,
+    record_type: inventory_service::ReferenceType,
+    record_id: i64,
+) -> Result<inventory_service::RecordCancelResult, CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    inventory_service::preview_record_cancel(&mut conn, record_type, record_id)
+        .map_err(CmdError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::biz::inventory_service::{self, ReferenceType};
@@ -451,10 +469,11 @@ mod tests {
         }
         assert!(serde_json::from_value::<ReferenceType>(serde_json::json!("receiving")).is_err());
 
-        // 取消の応答を待つ間の close の止め（UI-USW-D5 の 8）のため、main thread で動かさない
+        // 取消の応答を待つ間の close の止め（UI-USW-D5 の 8）と、読む間の「読んでいます」
+        // （UI-WRITE-D5）のため、main thread で動かさない
         crate::cmd::assert_commands_run_off_main_thread(
             include_str!("inventory_cmd.rs"),
-            &["cancel_inventory_record"],
+            &["cancel_inventory_record", "preview_record_cancel"],
         );
     }
 

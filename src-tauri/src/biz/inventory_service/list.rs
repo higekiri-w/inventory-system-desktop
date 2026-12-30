@@ -179,6 +179,8 @@ pub enum StockHistoryKind {
 pub struct StockCountHistory {
     pub id: i64,
     pub count_value: i64,
+    /// 保存した時に在庫が動いた数。直前の在庫が範囲なら None（35「計数の保存」）
+    pub change: Option<i64>,
     /// 計数の商品の今の単位（画面は計数の値をこの単位で描く）
     pub stock_unit: ProductStockUnit,
     pub stocktake_id: Option<i64>,
@@ -401,6 +403,7 @@ fn count_row(row: HistoryCountRow) -> (HistoryKey, StockHistoryRow) {
             count: Some(StockCountHistory {
                 id: row.id,
                 count_value: row.count_value,
+                change: row.stock_change,
                 stock_unit: row.stock_unit,
                 stocktake_id: row.stocktake_id,
                 source: None,

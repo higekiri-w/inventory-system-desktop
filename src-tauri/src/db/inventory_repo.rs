@@ -126,6 +126,8 @@ pub(crate) struct NewStockCount {
     pub count_value: i64,
     pub business_date: String,
     pub seen_movement_id: i64,
+    /// この保存で在庫が動いた数。直前の在庫が範囲なら None（35「計数の保存」。表示用）
+    pub stock_change: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -268,21 +270,22 @@ pub(crate) fn insert_stock_count(
 ) -> Result<i64, DbError> {
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     conn.execute(
-        "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO stock_counts (product_code, count_value, business_date, seen_movement_id, counted_at, stock_change)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             count.product_code,
             count.count_value,
             count.business_date,
             count.seen_movement_id,
             now,
+            count.stock_change,
         ],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
 /// 計数を 1 行取り消し、その中身を返す。もう取り消してあれば None、無い番号は `DbError::NotFound`
-/// （21。BIZ-06 の `cancel_stock_count` だけが呼ぶ）
+/// （21。BIZ-06 の `cancel_stock_count` と、その先読みだけが呼ぶ）
 pub(crate) fn mark_stock_count_canceled(
     conn: &DbConnection,
     id: i64,
@@ -291,7 +294,7 @@ pub(crate) fn mark_stock_count_canceled(
     let canceled = conn
         .query_row(
             "UPDATE stock_counts SET canceled_at = ?2 WHERE id = ?1 AND canceled_at IS NULL
-             RETURNING product_code, count_value, business_date, seen_movement_id",
+             RETURNING product_code, count_value, business_date, seen_movement_id, stock_change",
             rusqlite::params![id, now],
             |row| {
                 Ok(NewStockCount {
@@ -299,6 +302,7 @@ pub(crate) fn mark_stock_count_canceled(
                     count_value: row.get(1)?,
                     business_date: row.get(2)?,
                     seen_movement_id: row.get(3)?,
+                    stock_change: row.get(4)?,
                 })
             },
         )
@@ -461,6 +465,8 @@ pub(crate) struct HistoryCountRow {
     pub stocktake_id: Option<i64>,
     pub product_code: String,
     pub product_name: String,
+    /// `NewStockCount` の同じ名の欄
+    pub stock_change: Option<i64>,
 }
 
 /// `is_voided = 0` の movement を、条件で絞って返す（並べない。44 §23.9）
@@ -521,7 +527,7 @@ pub(crate) fn list_history_counts(
     let mut stmt = conn.prepare(&format!(
         "SELECT sc.id, sc.count_value, sc.business_date, sc.counted_at, p.stock_unit,
                 (SELECT MAX(si.stocktake_id) FROM stocktake_items si WHERE si.count_id = sc.id),
-                sc.product_code, p.name
+                sc.product_code, p.name, sc.stock_change
          FROM stock_counts sc
          JOIN products p ON p.product_code = sc.product_code
          WHERE {}",
@@ -540,6 +546,7 @@ pub(crate) fn list_history_counts(
                     stocktake_id: row.get(5)?,
                     product_code: row.get(6)?,
                     product_name: row.get(7)?,
+                    stock_change: row.get(8)?,
                 })
             },
         )?

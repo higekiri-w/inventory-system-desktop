@@ -54,7 +54,10 @@ pub use month_sheet::{get_month_stock_sheet, MonthStockSheet};
 
 // 記録の取消（D-163、31 §12.6c）。種類は IO の enum（44 §23.7b の入力型）で、CMD が db を直に参照しないよう BIZ から出す
 pub use crate::db::inventory_repo::ReferenceType;
-pub use cancel::{cancel_inventory_record, RecordCancelResult};
+pub(crate) use cancel::recompute_for_cancel;
+#[allow(unused_imports)] // generated wire 型として公開する
+pub use cancel::CancelStockValue;
+pub use cancel::{cancel_inventory_record, preview_record_cancel, CancelStock, RecordCancelResult};
 
 // 一覧取得
 pub use list::{

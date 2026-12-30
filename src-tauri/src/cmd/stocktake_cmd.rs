@@ -2,7 +2,7 @@
 //!
 //! docs/function-design/42-cmd-sales-stocktake.md §22.5 に基づく実装。
 
-use crate::biz::inventory_service::YearAnswer;
+use crate::biz::inventory_service::{CancelStock, YearAnswer};
 use crate::biz::stocktake_service::StocktakeRecordDetail;
 use crate::biz::stocktake_service::{
     self, CompleteStocktakeRequest, CompletionPreview, CountRecoveryTarget, SaveStockCountRequest,
@@ -209,6 +209,20 @@ pub fn cancel_stock_count(state: State<AppState>, count_id: i64) -> Result<(), C
     stocktake_service::cancel_stock_count(&mut conn, count_id).map_err(CmdError::from)
 }
 
+/// 保存した数を取り消したら在庫がいくつになるかを、書かずに返す（42、35「計数の取り消し」）
+#[tauri::command(async)]
+#[specta::specta]
+pub fn preview_stock_count_cancel(
+    state: State<AppState>,
+    count_id: i64,
+) -> Result<CancelStock, CmdError> {
+    let mut conn = state
+        .db
+        .lock()
+        .map_err(|error| CmdError::internal("DB接続エラー", error))?;
+    stocktake_service::preview_stock_count_cancel(&mut conn, count_id).map_err(CmdError::from)
+}
+
 /// 選んだ商品のうち、まだ数えていないものをまとめて 0 にする（42、35「完了」）
 #[tauri::command]
 #[specta::specta]
@@ -244,7 +258,11 @@ pub fn list_recheck_products(state: State<AppState>) -> Result<Vec<CountRecovery
 fn test_stock_count_req205_runs_off_main_thread() {
     crate::cmd::assert_commands_run_off_main_thread(
         include_str!("stocktake_cmd.rs"),
-        &["save_stock_count", "cancel_stock_count"],
+        &[
+            "save_stock_count",
+            "cancel_stock_count",
+            "preview_stock_count_cancel",
+        ],
     );
 }
 
@@ -345,6 +363,7 @@ mod tests {
             "set_receiving_item_year",
             "save_stock_count",
             "cancel_stock_count",
+            "preview_stock_count_cancel",
             "zero_uncounted_items",
             "list_recheck_products",
             "preview_completion",
