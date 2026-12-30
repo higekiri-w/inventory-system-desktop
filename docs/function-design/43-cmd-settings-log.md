@@ -163,10 +163,10 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 **シグネチャ**:
 ```
 #[tauri::command(async)]
-fn record_ui_failure(text: String)
+fn record_ui_failure(text: String) -> Result<(), CmdError>
 ```
 
-**処理**: `text` の初めの 1,000 字を、改行を記号に替えて（`{:?}`）、`tracing::error!` で書く。DB を使わず、lock も取らない。返す物は無く、失敗も返さない。
+**処理**: `text` の初めの 1,000 字を、改行を記号に替えて（`{:?}`）、`tracing::error!` で書く。DB を使わず、lock も取らない。いつも `Ok(())` を返す。`Result` にするのは、ほかの command と同じ形で `bindings.ts` に出し、`scripts/check-command-drift.sh` が数えられるようにするため。
 
 **呼ぶ所**: `src/ui/data/fail.ts` の `tell` だけ。何を送ってよいかと、同じ失敗を 1 回にする所は、画面の側が持つ（MNT-04-D4）。裏側の長さの上限は、画面の側が誤っても file を埋めないための物。
 

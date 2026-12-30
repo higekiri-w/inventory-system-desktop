@@ -1,6 +1,6 @@
-# Plan Packet: 診断ログを PC の時刻で書き、panic と画面の側の失敗も残す
+# Plan Packet: 診断ログを書けなくても起動し、panic と画面の側の失敗を残し、PC の時刻で書く
 
-店に届く物: 画面は何も変わらない。店でおかしくなった時に、後から管理者が診断ログを見ると、画面に出た番号と同じ時刻で行を探せて、裏側が panic した所と、「この画面を開けません」になった訳の場所も分かる（owner の決定、repo 外の回答台帳 TD-2205 の目的）。
+店に届く物: 画面は何も変わらない。その日の診断ログの file に書けない時も、アプリが開くようになる。店でおかしくなった時は、後から管理者が診断ログを見ると、裏側が panic した所と、「この画面を開けません」「データを読めませんでした」「保存できませんでした」になった所が、画面に出た番号と同じ時計で残っている（owner の決定、repo 外の回答台帳 TD-2205 の目的）。
 
 始められる時: 計画が固まれば、すぐ。画面をつなぐ列・整理・「点検」の画面（`docs/behind-screen-plan`）を待たない。「点検」は、この PR が書く 70 の決まりを使う。
 
@@ -14,9 +14,7 @@
 
 Risk: R3
 
-Reason: Tauri command を 1 つ足し、`Cargo.toml`・`Cargo.lock` を変える（[Risk Tiers](../DEV_WORKFLOW.md#risk-tiers)）。DB・画面の文・画面の動きは変えない。
-
-依存: `tracing-subscriber` の版（0.3.23）は変えず、機能 `chrono` を足す。引く crate `chrono` は、もう直に使っている物なので、`Cargo.lock` に増えるのは、`tracing-subscriber` の依存の並びの 1 行だけの見込み（crate の `Cargo.toml` の `[dependencies.chrono]` を読んだ。組み立ては流していない）。npm の依存は変えないので、D-030 の決まりは当たらない。
+Reason: Tauri command を 1 つ足し、起動の順の初めと、書込みの列の失敗の受け口に触れる（[Risk Tiers](../DEV_WORKFLOW.md#risk-tiers)）。DB・画面の文・画面の動き・依存は変えない。
 
 ## Goal
 
@@ -24,14 +22,14 @@ Goal Invariant:
 
 ### 最小完了条件
 
-- 診断ログの行の時刻が、操作ログと、画面に出る番号の時刻と同じ時計で読める。
-- 裏側のどの thread の panic も、起きた場所が 1 行残る。
-- 画面の側の、受けていない例外・受けていない `Promise` の失敗・「この画面を開けません」の元の例外が、種類と場所の 1 行で残る。
+1. その日の診断ログの file を開けなくても、アプリは起動し、ふだんどおり使える。
+2. 裏側のどの thread の panic も、画面の側で受けて捨てていた失敗も、受けていない失敗も、種類と場所の 1 行が残る。
+3. 行の時刻が、操作ログと、画面に出る番号の時刻と同じ時計で読める。
 
 ### 失敗定義
 
-- 商品の名・打った字・会計の中身・鍵が、新しく診断ログに入る。
-- ログを書けない時や、送る口が失敗した時に、アプリの動きか画面が変わる。
+- ログを書けない時・送る口が失敗した時・panic の hook が動いた時に、アプリの動きか画面が変わる。
+- 商品の名・打った字・会計の中身・鍵が、この PR の足す口から診断ログに入る。
 - 同じ失敗の続け打ちで、file が埋まる。
 
 ### 非目的
@@ -39,8 +37,8 @@ Goal Invariant:
 - file の区切りを PC の 0 時にすること（70 の MNT-04-D2 に訳）。
 - 失敗を店の人に知らせること、画面の文を足すこと、外へ送ること。
 - 診断ログを画面で読むこと（「点検」の計画が持つ）。
+- 前から在る行の中身を替えること。断りの文に商品の名が入ること、自動のバックアップの panic の文が入ることは、70 に事実として書くだけにする。
 - `(async)` の command が panic した時に、画面が返事を待ち続けること。残すだけで、直さない。
-- 書込みの返事を失った時（`data/send.ts`）と、初めの読取りの失敗を送ること。どちらも、画面が文で言い、裏側が断った物は番号つきで残っている。
 - 場所を元の code の行に直して書くこと。
 
 Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
@@ -51,49 +49,75 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | file | 変更 |
 |---|---|
-| `src-tauri/Cargo.toml`・`src-tauri/Cargo.lock` | `tracing-subscriber` に機能 `chrono` |
-| `src-tauri/src/mnt/diagnostic_log.rs` | `init_diagnostics` に timer と panic の hook。試験 |
+| `src-tauri/src/mnt/diagnostic_log.rs` | `init_diagnostics`: 失敗を返す `builder` に替え、ずれを覚える時計（tracing の timer と hook が共に使う）と、panic の hook を足す。試験 |
 | `src-tauri/src/cmd/settings_cmd.rs` | `record_ui_failure`。試験 |
-| `src-tauri/src/lib.rs` | command の登録 2 か所 |
+| `src-tauri/src/lib.rs` | command の登録 2 か所。`init_diagnostics` に版を渡す |
 | `src/lib/bindings.ts`・`docs/function-design/90-traceability.md` | 生成し直す |
-| `src/ui/data/fail.ts`（新しい） | `tell(where, e)`。`console.error` にも、今と同じに出す |
-| `src/main.tsx` | `window` の `error` と `unhandledrejection` を受ける 2 行を、`watch()` より前に置く。今の `console.error` 4 か所を `tell` に替える |
-| `src/ui/data/backup.ts` | 今の `console.error` 2 か所を `tell` に替える |
-| `src/ui/parts.tsx`・`src/ui/Frame.tsx` | `Catch` の `broke` に、受けた例外を渡す。`Frame.tsx` の `broke` が `tell` を呼ぶ |
+| `src/ui/data/fail.ts`（新しい） | `tell(where, e, parts?)` |
+| `src/main.tsx` | `window` の `error` と `unhandledrejection`、`createRoot` の `onCaughtError`、`open()` の 3 つの受け口、× の受け口の 1 つ |
+| `src/ui/data/load.ts` | `read` が、例外と断りを `tell` に渡す |
+| `src/ui/data/send.ts` | 返事を失った所と、断られた所で `tell` を呼ぶ |
+| `src/ui/data/goods.ts` | `askNow` が、窓を読み直す前に `tell` を待つ |
+| `src/ui/data/box.ts` | 途中の仕入れ 1 件を開けない所 |
+| `src/ui/data/backup.ts` | 復元の `ask`・`saved`・`forgetDone`・`newId` と、今 `console.error` に書いている 2 か所。結果を置けない所だけ `tell` を待つ |
 | `src/ui/check/sample/back.ts` | 見本の裏側に `recordUiFailure` |
-| `src/ui/check/fail.test.ts`（新しい） | U1〜U3 |
-| `src/ui/check/port.test.ts` | command を呼んでよい `data/` の file の一覧に `fail` を足す。ほかの期待は替えない |
+| `src/ui/check/fail.test.ts`（新しい） | U1〜U5 |
+| `src/ui/check/port.test.ts` | command を呼んでよい `data/` の file の一覧に `fail` を足す |
+| `src/ui/check/load.test.ts`・`partner.test.ts`・`edit.test.ts` | 偽の裏側の頭に 1 行ずつ。下の「在る試験の足場」 |
+
+変えない物: `src/ui/Frame.tsx`・`src/ui/parts.tsx`（`Catch`）、`src-tauri/Cargo.toml`・`Cargo.lock`、`package.json`、`scripts/check-command-drift.sh`。
 
 `tell` の書き方で決めておくこと:
 
 - 送る所は `async` の関数にして、`await` を `try` で囲む。`.catch` を直に呼ばない。見本の裏側の返事は `then` だけを持つためだ。
-- `Error` の `stack` のうち、空白と `at ` で始まる行だけを取る。初めの行には例外の文が入るので、使わない。
-- 数える 5 つ・50 件・1,000 字には、名を付ける。
+- 今 `console.error` に出している物は、`tell` の中で今と同じに出す。
+- 裏側の断り（`CmdError`）を捨てるのは `tell` の中の 1 か所。呼ぶ側は、受けた物をそのまま渡す。
+- 数える 5 つ・50 件・1 秒と、裏側の 1,000 字には、名を付ける。
 
-この計画と一緒に書いた設計: [70](../function-design/70-mnt-diagnostic-log.md)（MNT-04-D2〜D4、「書いてはいけない物」、§70.2・§70.4・§70.8）、[43](../function-design/43-cmd-settings-log.md) §43.5.2、[50](../function-design/50-ui-read.md) の UI-READ-D5、REQ-701、`docs/architecture/cmd-task-specs.md`、`docs/FUNCTION_DESIGN.md`。
+### 在る試験の足場
+
+3 つの試験の file は、偽の裏側に届いた command を全部数えて比べる。この PR の後は、失敗の場面で `record_ui_failure` が 1 つ増え、その分で落ちる。見たいのは、読む・書く command の順なので、偽の裏側の頭で、この command だけを数えずに返す 1 行を足す。期待する値と確かめの文は 1 字も変えない。
+
+### 一緒に書いた設計
+
+[70](../function-design/70-mnt-diagnostic-log.md)（MNT-04-D2〜D4、「書いてはいけない物と、入ることがある物」、§70.2・§70.4・§70.6・§70.8）、[43](../function-design/43-cmd-settings-log.md) §43.5.2、[50](../function-design/50-ui-read.md) の UI-READ-D5、REQ-701、`docs/architecture/cmd-task-specs.md`、`docs/FUNCTION_DESIGN.md`。
 
 ## Acceptance Criteria
 
 Rust は `src-tauri/` で `cargo slot` を付けて流す。
 
-- AC1　`cargo slot test` が全部 `ok`（R1〜R3 と integration を含む）。`cargo slot fmt --check`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`cargo slot run --bin generate_traceability -- --check`、`bash scripts/check-command-drift.sh` が exit 0。
-- AC2　`npm test` が全部通る（U1〜U3 を含む）。下絵との比べは、操作のたびに違い 0。`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build` が exit 0。
-- AC3　Test Plan の誤り M1〜M17 を 1 つずつ入れると、名指しの試験が `FAILED`（画面は `AssertionError`）になり、戻すと `ok` になる。
-- AC4　`git diff <起点> -- src-tauri/Cargo.lock` の足した行が `"chrono",` の 1 行だけで、`package.json`・`package-lock.json`・`src-tauri/capabilities` の差が空。
-- AC5　`rg -n 'console\.error' src --glob '!src/ui/check/**'` の当たりが `src/ui/data/fail.ts` の 1 行だけ。
-- AC6　`bash scripts/doc-consistency-check.sh` と `--target plan` が ERROR 0。
+- AC1　`cargo slot test` が全部 `ok`（R1〜R6 と integration を含む）。`cargo slot fmt --check`、`cargo slot clippy --all-targets --all-features -- -D warnings`、`cargo slot run --bin generate_traceability -- --check`、`bash scripts/check-command-drift.sh` が exit 0。
+- AC2　`npm test` が全部通る（U1〜U5 を含む）。下絵との比べは、操作のたびに違い 0。`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build` が exit 0。
+- AC3　Test Plan の誤り M1〜M27 を 1 つずつ入れると、名指しの試験が `FAILED`（画面は `AssertionError`）になり、戻すと `ok` になる。
+- AC4　`git diff <起点> -- src-tauri/Cargo.toml src-tauri/Cargo.lock package.json package-lock.json src-tauri/capabilities scripts src/ui/Frame.tsx src/ui/parts.tsx` が空。
+- AC5　`rg -n 'console\.error|catch \{|catch\(\(\) =>' src --glob '!src/ui/check/**' --glob '!src/lib/bindings.ts'` の当たりが、次だけ: `fail.ts` の 2 つ、`main.tsx` の × の受け口を置けない所、`fit.ts` の 2 つ、`sales.tsx` と `sheet.tsx` の印刷。
+- AC6　`rg -n 'rolling::daily|ChronoLocal' src-tauri/src` の当たりが無い。
+- AC7　`git diff <起点> -- src/ui/check/load.test.ts src/ui/check/partner.test.ts src/ui/check/edit.test.ts` が、file ごとに足した 1 行だけ。
+- AC8　`bash scripts/doc-consistency-check.sh` と `--target plan` が ERROR 0。
 
 ## Design Readiness
 
-- **引用する設計正本**: 70 の §70.2・§70.4・§70.5・§70.7・§70.8 と MNT-04-D1〜D4、43 §43.5.2、40 の CMD-ERR-D1・D2、45 の SPEC-LINK-D6、50 の UI-READ-D5、52 の UI-WRITE-D11、71 の MNT-01-D16、ADR-002、D-153。
-- **設計成果物**: updated in this PR。packet にだけ在る判断は、`tell` の書き方の 3 つだけ。
-- **時刻の見立て**: 今の code は timer を渡さず、0.3.23 の既定 `SystemTime` は世界標準時で書く（crate の source）。設計（70 §70.4）は、初めからローカルと書いていた。
-- **panic を書く形の比べ**: 文も書く形は、字の途中を切る panic で、切ろうとした字が残る。製品の code で panic しうる所は、決まった文の `expect`・`unreachable!`・`assert!` と、文に値の出ない `unwrap` だけなので（試験を除いて `rg` で見た）、場所で足りる。
-- **画面の側を送る形の比べ**: 今ある command に字を残す口は無い。event と `tauri-plugin-log` を採らない訳は MNT-04-D4。
-- **くり返しの止め方**: 画面は、窓を読み直すまで同じ字を 1 回、違う字も 50 件まで。裏側は 1 件 1,000 字まで。1 回の読み直しで足せるのは、多くて 5 万字。panic は数を絞らない（MNT-04-D3 に訳）。
-- **前提・制約と延期した design gap**: 例外の文を残さないので、同じ場所で違う訳の失敗は見分けられない。場所は、まとめた後の file の行と桁になる。同じ commit を組み立て直せば引ける見込みだが、確かめていない。起動の `setup` より前の panic と、画面の file を読み込む前の失敗は残らない。thread が終わる途中（thread の値を片付けた後）の panic で hook が書こうとすると、アプリが止まりうる。製品の code に、その時に動く物は無い。
-- **絶対保証の抜け道**: 「中身を書かない」は、この PR が足す 3 つの口に言う。前から在る行は、70 の「書いてはいけない物」のとおり。
-- **実機の確かめ**: 要らない。時刻と panic は、子のプロセスで本当の `init_diagnostics` を動かして見る。呼び出しの跡の形は、WebView2 も試験の Node も同じ V8 の物。店の版での見え方は、「点検」の L3-2 が見る。
+- **引用する設計正本**: 70 の §70.2・§70.4〜§70.8 と MNT-04-D1〜D4、43 §43.5.2・§43.7、40 の CMD-ERR-D1・D2、45 の SPEC-LINK-D6、50 の UI-READ-D1・D5、51 の UI-RST-D3・D4、52 の UI-WRITE-D1・D3・D7・D11、71 の MNT-01-D16、REQ-701〜703、ADR-002、D-153。
+- **設計成果物**: updated in this PR。packet にだけ在る判断は、`tell` の書き方の 4 つだけ。
+- **当日の file を開けない時**: 今は `rolling::daily` が、DB の初期化より前に panic し、アプリが開かない。小さい試しで、その日の名の folder を置いて再現した（`initializing rolling file appender failed`）。`builder` は失敗を返し、`lib.rs` の今の `if let Err` が受けて続く。途中で次の日の file を開けない時は、crate が前の日の file に書き続ける（0.2.4 の `refresh_writer`）。
+- **hook の確かめ**: 同じ試しで、別の thread の panic と、`catch_unwind` で受けた panic の後も動き続けた。その日の file を開けない時も、サブスクライバーを登録できない時も同じで、後の場合は hook の行が残った。hook の行と tracing の行は、同じ file に、起きた順に入った。
+- **画面の側の確かめ**: `tell` を写しに下書きし、裏側だけを偽にして開いた。
+
+| 場面 | 送った字 |
+|---|---|
+| 開く途中で画面の code が落ちる | `open TypeError load.ts:49:30 main.tsx:57:5` |
+| 売価の保存を、文字で断られる | `send goods string` |
+| 保存した後の読み直しで落ちる | `reread goods TypeError goods.ts:31:28 goods.ts:157:42`。窓の読み直しは 1 回 |
+| 描けない物を子に渡す | 5 つとも React の中で、最後の 1 つが描いていた部品 `goods.tsx:627:16` |
+| 文が 3 行で、2 行目が `at 見本の毛糸`、`name` も商品の名 | `error goods other` と、本当の跡の場所だけ |
+| 裏側が番号つきで断る | 送らない |
+
+- **在る試験**: 同じ下書きで、`load`・`partner`・`edit`・`send`・`restore`・`receive` の 6 つを流した。足場の 1 行ずつを足すと全部通り、期待は変えていない。型の検査も通った。`port` と、下絵との比べは流していない。
+- **くり返しの止め方**: 画面は、窓を読み直すまで同じ字を 1 回、違う字も 50 件まで。裏側は 1 件 1,000 字まで。panic は数を絞らない（MNT-04-D3 に訳）。
+- **`tell` を待つ 2 か所**: 窓を読み直す直前だけ。送る口は DB の lock を取らないので、ふつうはすぐ返る。返らなくても 1 秒で進む。待つ間は、前から窓が止まっている。
+- **前提・制約と延期した design gap**: 例外の文を残さないので、同じ場所で違う訳の失敗は見分けられない。文字だけの断りは、どの command かが残らず、画面の名と時刻から絞る。起動の時に Windows へ時刻のずれを聞けないと、今と同じに起動が止まる（すぐ後の、古い file の掃除も `chrono::Local` を使う。この PR は変えない）。起動の `setup` の初めより前の panic と、`main.tsx` を読み込む前の失敗は残らない。WebView2 で、跡の形と、読み直す前に送り終えるかは未実測。跡の形は、試験の Node と同じ V8 の物。取り出せない時も、受けた所・画面・種類は残る。
+- **絶対保証の抜け道**: 「中身を書かない」は、この PR が足す口に言う。file の名の形をした字（`abc.js:1:2`）が例外の文の行の終わりに在れば、その字は場所として残る。英数字だけなので、商品の名にはならない。前から在る行に入る物は、70 の表のとおり。
+- **実機の確かめ**: 要らない。起動・panic・時刻は、子のプロセスで本当の `init_diagnostics` を動かして見る。店の版での見え方は、「点検」の L3-2 が見る。
 - **owner に聞くこと**: 無い。
 - **判定**: ready。
 
@@ -101,32 +125,39 @@ Rust は `src-tauri/` で `cargo slot` を付けて流す。
 
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
-| MNT-04-D2 | 70 §70.4 | `diagnostic_log.rs`・`Cargo.toml` | R1 | 非対象 |
-| MNT-04-D3 | 70 §70.4 | `diagnostic_log.rs` | R1 | 非対象 |
-| MNT-04-D4 | 70 §70.4 | `fail.ts`・`main.tsx`・`backup.ts`・`parts.tsx`・`Frame.tsx` | U1・U2・U3 | 非対象 |
-| 43 §43.5.2 | 43 | `settings_cmd.rs`・`lib.rs` | R2・R3、`check-command-drift.sh` | 非対象 |
-| 書いてはいけない物 | 70 §70.4 | 3 つの口 | R1・U1 | 非対象 |
+| REQ-702（初期化に失敗しても起動を続ける） | REQ-700 の文書、70 §70.4 | `diagnostic_log.rs` の `builder` | R1 | 非対象 |
+| MNT-04-D3 | 70 §70.4 | `diagnostic_log.rs` の hook、`lib.rs` の版 | R1・R2 | 非対象 |
+| MNT-04-D2 | 70 §70.4 | `diagnostic_log.rs` の時計 | R3・R6 | 非対象 |
+| MNT-04-D4 | 70 §70.4 | `fail.ts` と、呼ぶ 6 file | U1〜U5、AC5 | 非対象 |
+| 43 §43.5.2 | 43 | `settings_cmd.rs`・`lib.rs` | R4・R5、`check-command-drift.sh` | 非対象 |
+| 書いてはいけない物 | 70 §70.4 | 足す口だけ | R2・U2 | 非対象 |
 | MNT-04-D1 | 70 §70.5 | 変えない | 在る `test_cleanup_req700_*` | 非対象 |
+| MNT-01-D16、43 §43.7（自動のバックアップの panic は、訳の文を書き、次の回へ進む） | 71、43 | 変えない。hook の行が 1 つ増える | 在る `test_auto_backup_timer_req901_d16_*` | 非対象 |
 | CMD-ERR-D1・D2 | 40 | 変えない | 在る `error_boundary_static_test.rs` と `cmd/mod.rs` の試験 | 非対象 |
 | SPEC-LINK-D6 | 45 | 変えない | 在る `square_api.rs` の試験 | 非対象 |
-| UI-READ-D5 | 50 | 画面の見え方は変えない | 在る `load.test.ts` の「描く間の例外は、その画面だけで受ける」 | 非対象 |
-| D-153 の (4)（受け口が壊れても閉じられる） | decision-log、52 の UI-WRITE-D11 の 4 | `main.tsx` の × の受け口。`console.error` を `tell` に替えるだけ | U3、在る × の試験 | 非対象 |
-| UI-RST-D3 | 51 | `backup.ts`。記録の口だけを替える | 在る `restore.test.ts` | 非対象 |
+| UI-READ-D1・D5 | 50 | 見え方は変えない | 在る `load.test.ts` の「読めなければ 0 商品と言わず…」と「描く間の例外は、その画面だけで受ける」 | 非対象 |
+| UI-WRITE-D1・D3・D7・D11 | 52 | 見え方と列は変えない | 在る `send.test.ts`・`partner.test.ts`・`edit.test.ts` の「書けた後に読めなければ…」 | 非対象 |
+| UI-RST-D3・D4 | 51 | 見え方は変えない | 在る `restore.test.ts` の「戻した後に窓を読み直せなければ…」「結果を置けないか、返事の形が違っても、読み直す…」 | 非対象 |
+| UI-RCV-D1（開けない 1 件） | 53 | 見え方は変えない | 在る `receive.test.ts` の「読めない 1 件だけを「開けません」にする」 | 非対象 |
+| D-153 の (4)（受け口が壊れても閉じられる） | decision-log、52 の UI-WRITE-D11 の 4 | `main.tsx` の × の受け口 | U5、在る `send.test.ts` の × の試験 | 非対象 |
 | REQ-700 | `90-traceability.md` | 試験の名に付ける | `generate_traceability -- --check` | 非対象 |
-
-除外: MNT-01-D16（自動のバックアップの panic の受け方）は変えない。場所の行が 1 つ増えるだけ。
 
 ## Test Plan
 
-Rust は `diagnostic_log.rs` と `settings_cmd.rs`、画面は `src/ui/check/fail.test.ts`（店の版 `src/main.tsx` を、偽の裏側で開く。`load.test.ts` と同じ形）。
+R1〜R3 は、試験の実行 file を子のプロセスで呼び直す（`--exact` と `--nocapture`）。登録も hook もプロセスに 1 つなので、ほかの試験と混ぜない。親は、子の試験が 1 件動いたことと exit 0 と、子の出した字と、出来た file を見る。子は、本当の `init_diagnostics` を呼ぶ。画面は `src/ui/check/fail.test.ts`（店の版 `src/main.tsx` を、偽の裏側で開く。開き直すたびに `window` の受け口が重なるので、試験ごとに外す）。
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| MNT-04-D2・D3 | 時刻がずれる。panic が残らないか、中身まで残る | integration | R1 `test_init_req700_writes_local_time_and_panic_place`: 試験の実行 file を、子のプロセスで `TZ=Asia/Tokyo` にして呼び直す。子は本当の `init_diagnostics` を呼び、別の thread で、見本の商品の名を文に入れて panic する。親が file を読む。行の時刻の終わりは `+09:00`、panic の行に `diagnostic_log.rs` と行の番号が在り、商品の名は無い。子の標準のエラー出力には、今までどおり文が出る | M1 timer を外す。M2 hook を置かない。M3 hook が文も書く。M4 前の hook を呼ばない |
-| 43 §43.5.2 | 長い字か改行で、file が崩れる | unit | R2 `test_record_ui_failure_req700_writes_one_short_line`: 1,000 字ちょうど、1,001 字（多 byte）、改行の入った字。1 行だけ増え、残る字の数を比べる | M5 上限を外す。M6 改行をそのまま書く |
-| 43 §43.5.2 | 書く間、窓が止まる | static | R3 在る `test_inspect_backup_cmd_req901_runs_off_main_thread` の名の一覧に足す | M7 `(async)` を外す |
-| MNT-04-D4、書いてはいけない物 | 残らない。中身まで送る | integration | U1「受けていない失敗と、開けない画面を、種類と場所だけで送る」: 押した時の例外、受けていない `Promise`、`Error` でない失敗、描く間の例外、画面の file を読み込めない時の 5 通り。どれも文に見本の商品の名を入れる。送った字の全部に、受けた所・種類の名・`at` の行が在り、商品の名が無い。`at` の行は 5 つまで | M8 `error` を受けない。M9 `unhandledrejection` を受けない。M10 `Catch` が渡さない。M11 `main.tsx` の読込みの失敗を送らない。M12 例外の文も送る。M13 `stack` を初めの行から取る |
-| MNT-04-D4 | 続け打ちで file が埋まる | integration | U2「同じ失敗は 1 回、違う失敗も 50 件まで」: 同じ例外を 3 回、場所の違う例外を 60 通り | M14 同じ字も送る。M15 上限を外す |
-| MNT-04-D4、D-153 の (4) | 送る失敗で、画面が変わるか、送り続ける | integration | U3「送れなくても、何も変わらない」: 裏側が断る、返事をしない、の 2 通り。送るのは 1 回だけで、受けていない `Promise` が増えない。画面の字は、送れた時と同じ。× を押すと閉じる | M16 `try` を外す。M17 返事を待ってから画面を替える |
+| REQ-702、MNT-04-D3 | ログを書けないと、アプリが起動しないか、panic の後に止まる | integration | R1 `test_init_req700_unwritable_log_never_stops_the_app`: その日の名の folder を先に置く。`init_diagnostics` は `Err` を返す。続けて、別の thread の panic と、`catch_unwind` で受ける panic の後も、子は終わりの字まで出す | M1 `rolling::daily` に戻す。M2 hook が、file を開けない時に `unwrap` する |
+| MNT-04-D3、書いてはいけない物 | panic が残らない。中身まで残る。前の hook が消える | integration | R2 `test_init_req700_panic_leaves_time_version_and_place`: 文に見本の商品の名を入れた panic。行は、時刻・`ERROR panic`・版・場所の 1 行で、商品の名は無い。その名は、子の標準のエラー出力には出る。サブスクライバーを先に登録しておき `init_diagnostics` が `Err` を返す時も、同じ行が残る | M3 hook を置かない。M4 hook が文も書く。M5 前の hook を呼ばない。M6 hook が tracing を通す。M7 版を書かない |
+| MNT-04-D2 | 時刻がずれる。2 種類の行が別の file に入る | integration | R3 `test_init_req700_all_lines_use_the_pc_clock_and_one_file`: tracing の行 → panic → tracing の行。3 行が、`cleanup_old_log_files` が見る名の 1 つの file に、この順に在る。どの行の時刻のずれも、`chrono::Local` のずれと同じ字で、`Z` でない（世界標準時の PC では `+00:00`） | M8 timer を外す。M9 hook が、名を別に作る（`panic.log` ほか） |
+| MNT-04-D2・D3 | 朝 9 時より前の panic が、別の名の file に入る | unit | R6 `test_log_file_name_req700_is_the_utc_day`: hook が使う、時刻から file の名を作る関数に、日本の 12月31日 8時59分と 9時00分を渡す。名は `app.2026-12-30` と `app.2026-12-31` | M10 ローカルの日で名を作る |
+| 43 §43.5.2 | 長い字か改行で、file が崩れる | unit | R4 `test_record_ui_failure_req700_writes_one_short_line`: 1,000 字ちょうど、1,001 字（多 byte）、改行の入った字。1 行だけ増え、残る字の数を比べる | M11 上限を外す。M12 改行をそのまま書く |
+| 43 §43.5.2 | 書く間、窓が止まる | static | R5 在る `test_inspect_backup_cmd_req901_runs_off_main_thread` の名の一覧に足す | M13 `(async)` を外す |
+| MNT-04-D4 | 受けて捨てた失敗が残らない | integration | U1「失敗の所ごとに、1 行を送る」: 70 の「受けた所」の表の全部。`error`・`promise` は、試験が event を作って渡す（happy-dom では、押した時の例外が `window` に届かない）。どれも、受けた所・画面の `id`・種類が決めた値と同じ。例外なら場所が 1〜5 つ、描く間の例外なら部品の場所も 1 つ。例外でない物は、型の名だけで、場所は無い | M14 `error` を受けない。M15 `unhandledrejection` を受けない。M16 `onCaughtError` を渡さない。M17 `open()` の初めの読取りで呼ばない。M18 `send.ts` の返事を失った所で呼ばない。M19 文字の断りを捨てる。M20 `askNow` で呼ばない |
+| 書いてはいけない物 | 商品の名・打った字を送る | integration | U2「文も、文に似せた跡も、名も送らない」: 見本の商品の名を、文の 1 行目、`at` で始まる 2 行目、`at` で始まり `.js:1:2` の後に字が続く 3 行目、`name` に入れた例外と、字だけの失敗。送った字の全部に、商品の名が無い。裏側が番号つきで断った時は、1 件も送らない | M21 跡の行をそのまま送る。M22 `name` をそのまま送る |
+| MNT-04-D4 | 続け打ちで file が埋まる | integration | U3「同じ失敗は 1 回、違う失敗も 50 件まで」: 同じ例外を 3 回、受けた所の違う 60 通り | M23 同じ字も送る。M24 上限を外す |
+| MNT-04-D4、UI-WRITE-D7、UI-RST-D4 | 窓を読み直す時に、送りかけが消える。送れないと、読み直さない | integration | U4「送ってから読み直し、返事が無くても 1 秒で読み直す」: `askNow` と、復元の結果を置けない時。口が返す・断る・返事をしない、の 3 通り。どれも `reload` は 1 回で、口に届いた後 | M25 待たずに読み直す。M26 1 秒の上限を外す |
+| MNT-04-D4、D-153 の (4) | 送る失敗で、画面が変わるか、送り続ける | integration | U5「送れなくても、何も変わらない」: 口が断る、返事をしない、の 2 通りで、保存の失敗と、描けない画面を起こす。送るのは 1 回だけで、受けていない `Promise` が増えない。画面の字は、送れた時と同じ。× を押すと閉じる | M27 送る所の `try` を外す |
 
-状態の移り変わり: 開く前・開いている途中・開いた後のそれぞれの失敗、同じ失敗のくり返し、上限の後、送れない時、窓の読み直しの後（数え直す）。
+状態の移り変わり: 開く前・開いている途中・開いた後のそれぞれの失敗、同じ失敗のくり返し、上限の後、送れない時、窓の読み直しの後（数え直す）、初期化が 3 つの所のどれかで失敗した後（folder・file・登録）。
