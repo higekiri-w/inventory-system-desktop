@@ -18,17 +18,16 @@ src-tauri/src/
 ### 70.2 依存クレート
 
 ```toml
-# Cargo.toml [dependencies] に追加
+# Cargo.toml [dependencies]
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "local-time"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
-time = { version = "0.3", features = ["formatting", "local-offset"] }
 ```
 
 - tracing: ログマクロ（error!, warn!, info!, debug!）
 - tracing-subscriber: フォーマッター、フィルタ、レイヤー合成
 - tracing-appender: 日次ファイルローテーション
-- time: ローカルのタイムスタンプのフォーマット（tracing-subscriber の local-time 機能が、このクレートに依存する）
+- 行の時刻は、もう入れてある `chrono` で作る（MNT-04-D2）
 
 ---
 
@@ -63,27 +62,105 @@ enum DiagnosticLogError {
 
 **シグネチャ**:
 ```
-fn init_diagnostics(config: DiagnosticLogConfig) -> Result<(), DiagnosticLogError>
+fn init_diagnostics(config: &DiagnosticLogConfig, version: &str) -> Result<(), DiagnosticLogError>
 ```
 
 **処理ステップ**:
-1. `config.log_dir` のディレクトリが存在するかを確かめる。存在しなければ、`std::fs::create_dir_all` で作る
+1. このパソコンの時刻のずれを覚え（MNT-04-D2）、panic の hook を置く（MNT-04-D3）
+2. `config.log_dir` のディレクトリが存在するかを確かめる。存在しなければ、`std::fs::create_dir_all` で作る
    - 作成に失敗したら、`DiagnosticLogError::DirectoryCreationFailed` を返す
-2. `tracing_appender::rolling::daily(config.log_dir, config.file_prefix)` で、日次ローテーションのアペンダーを作る
-   - ファイル名の形式は `{prefix}.YYYY-MM-DD` だ（tracing-appenderのデフォルト動作）。日付と切替えは UTC で決まる（tracing-appender 0.2.4 の `rolling` は `OffsetDateTime::now_utc()` で決める）。そのため、日本時間の 0:00〜8:59 に書いた行は、前の日の名の file に入る。一方、行の時刻（手順 3 の `LocalTime`）は、ローカル時刻のままだ
-3. `tracing_subscriber::fmt()` で、フォーマッターを次のように組み立てる:
+3. `RollingFileAppender::builder().rotation(Rotation::DAILY).filename_prefix(…).build(…)` で、日次ローテーションのアペンダーを作る
+   - 当日の file を開けなければ、`DiagnosticLogError::SubscriberInitFailed` を返す。`rolling::daily` は、同じ時に panic して、アプリが起動しなくなるので使わない
+   - ファイル名の形式は `{prefix}.YYYY-MM-DD` だ（tracing-appenderのデフォルト動作）。日付と切替えは UTC で決まる（tracing-appender 0.2.4 の `rolling` は `OffsetDateTime::now_utc()` で決める）。そのため、日本時間の 0:00〜8:59 に書いた行は、前の日の名の file に入る。一方、行の時刻（手順 4 の timer）は、ローカル時刻だ
+4. `tracing_subscriber::fmt()` で、フォーマッターを次のように組み立てる:
    - `.with_writer(file_appender)` — ファイルに出力する
    - `.with_ansi(false)` — ファイルに出力するので、ANSI のカラーコードを無効にする
    - `.with_target(true)` — モジュール名を出力する（例: `biz::stocktake_service`）
-   - `.with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())` — 時刻を ISO 8601 のローカル時刻で書く
+   - `.with_timer(…)` — 時刻を ISO 8601 のローカル時刻で書く、この module の `FormatTime`（MNT-04-D2）
    - `.with_env_filter("inventory_system_tauri_scaffold_lib=info")` — デフォルトは INFO。クレート名でフィルタして、外部の依存のログを抑える
-4. `.try_init()` で、グローバルのサブスクライバーとして登録する
+5. `tracing::subscriber::set_global_default` で、グローバルのサブスクライバーとして登録する
    - 失敗したら、`DiagnosticLogError::SubscriberInitFailed` を返す
-5. `tracing::info!("診断ログ初期化完了")` を出力して、正常に終わる
+6. `tracing::info!("診断ログ初期化完了")` を出力して、正常に終わる
 
 **エラーハンドリング**:
 - この関数が返すエラーは、呼び出し元（lib.rs の run()）でキャッチする。そのうえで、stderr にフォールバックして出力し、アプリの起動を続ける
 - ログの初期化の失敗は、アプリの致命的なエラーにしない。ログが書けなくても、アプリは動くべきだからだ
+
+**MNT-04-D2: 行の時刻はこのパソコンの時刻、file の区切りは世界標準時**
+
+- 決定: 行の時刻は、ずれ（`+09:00`）の付いたローカルの時刻で書く。ずれは、初期化の時に `chrono::Local` から 1 回だけ読んで覚え、後は世界標準時に足す。診断ログの行（tracing の timer）と、panic の行（D3）が、同じ時計を使う
+- file の日と区切りは `tracing-appender` のままで、世界標準時の 0 時に替わる。日本では、`app.2026-12-30` に、12月30日の 9 時から翌日の 9 時までが入る
+- Why: 操作ログの時刻も、画面に出る番号（`E-20261230-210503-…`。CMD-ERR-D1）も、このパソコンの時刻。行の時刻だけが 9 時間ずれると、突き合わせる人が読み違える
+- `tracing-subscriber` の機能 `chrono`（`ChronoLocal`）を使わない訳: 1 行ごとに Windows へずれを聞き、聞けなければ panic する（chrono 0.4.44 の `offset_from_utc_datetime` の `unwrap`）。覚えておけば、書く時に失敗する所が無く、依存の機能も足さずに済む。夏時間の在る所では、替わる日にアプリを開いたままだと、開き直すまで 1 時間ずれる。店は日本なので受け入れる
+- 区切りを替えない訳: 0.2.4 の `RollingFileAppender` は `OffsetDateTime::now_utc` だけを見て、時計を渡す口が無い。店が開く時刻と区切りが近いので、読む人が「朝 9 時から」と知っていれば足りる
+- 替えた日の file には、前の形（終わりが `Z`）と新しい形（`+09:00`）の行が混ざる。ずれが行に書いてあるので、読み分けられる
+- 掃除（§70.5）は、ローカルの今日と file の名の日を比べる。ずれは 1 日までで、30 日の保持には障らない
+
+**MNT-04-D3: panic は、tracing を通さずに、時刻・版・場所の 1 行だけを書く**
+
+- 決定: `init_diagnostics` が、初めに `std::panic::set_hook` で hook を 1 つ置く。hook は、診断ログと同じ file（`{log_dir}/{prefix}.<世界標準時の今日>`）を標準の追記で開き、次の 1 行を 1 回で書いて、前から在る hook を呼ぶ。開けないか書けなければ、何もしない
+
+  ```
+  2026-12-30T21:37:26.909600864+09:00 ERROR panic 0.1.2 〈file〉:〈行〉:〈桁〉
+  ```
+
+- Why: 配る版は黒い窓を出さない（`windows_subsystem = "windows"`）ので、標準の hook の文はどこにも残らない。別の thread か `(async)` の command で起きると、画面は返事を待ち続け、後から訳を引けない
+- tracing を通さない訳: hook の中でもう一度 panic すると、Rust はアプリごと止める。`catch_unwind` で受けて次の回に備えている所（71 の MNT-01-D16）まで巻き込む。tracing の書込みは、lock と thread の値を使うので、起きないと言い切れない。標準の追記なら、失敗は全部、返り値で来る。サブスクライバーを登録できなかった時も残る
+- 時刻も、panic しない取り方だけを使う（`SystemTime::duration_since` の失敗は捨てる。ずれは D2 で覚えた物）
+- panic の文を書かない訳: `unwrap` の文には、受けた失敗の中身が入る。製品の code の `expect`・`unreachable!` は決まった文なので、場所が分かれば文も分かる
+- 版は、`tauri.conf.json` の `version`（`app.package_info()`）を `init_diagnostics` に渡す。行の番号は、版が分からないと、どの code の行か分からないためだ
+- 数を絞らない: panic は 1 回の操作か、60 秒に 1 回の時計で 1 つまで。時計が落ち続けても、1 日に 1,440 行
+
+**MNT-04-D4: 画面の側の例外は、種類と場所だけを裏側へ送る**
+
+- 決定: 画面は `src/ui/data/fail.ts` の `tell` 1 つを通し、command `record_ui_failure`（[43](43-cmd-settings-log.md) §43.5.2）で 1 行を送る
+
+| 送る物 | 中身 |
+|---|---|
+| 受けた所 | 呼ぶ code に書いた、決まった字（下の表） |
+| 今の画面 | 見えている `main` の `id`。開いている途中は `boot`、見えている物が無ければ空 |
+| 種類 | `Error`・`TypeError`・`ReferenceError`・`RangeError`・`SyntaxError` のどれか。ほかの名の例外は `other` |
+| 場所 | 呼び出しの跡（`stack`）の、いちばん後ろに在る例外の文より後ろから、アプリの file の名（英数字と `.`・`-`・`_` で、終わりが `.js`・`.ts`・`.tsx`）と行・桁だけを取り出した物。上から 5 つ。描く間の例外は、描いていた部品の場所も 1 つ |
+
+- **跡の行も、例外の文も、`name` も、そのまま送らない。** 文には、商品の名や、読めない JSON の一部が入りうる。`stack` は `name` と文と跡をつないだ 1 つの字で、行の形では見分けられない。`message` を終わりから探し、その後ろだけを見る。文が空か、見つからなければ、場所を送らない
+- **送るのは、例外（`Error`）だけ。** 裏側の断りは送らない。番号つきは、裏側がもう書いている（CMD-ERR-D1・§70.7.1）。文字の断りは残さない。断りを `Error` に替えて投げる所は、起動の読取り（`data/load.ts` の `read`）と仕入れの取り消し（`data/box.ts` の `cancelJob`）の 2 つで、断られた時も 1 行が残る
+
+| 受けた所 | 場面 |
+|---|---|
+| `error`・`promise` | 誰も受けていない例外と、`Promise` の失敗（`window` の `error`・`unhandledrejection`） |
+| `draw` | 画面を描く間の例外。`createRoot` の `onCaughtError` で受ける。`Catch` は変えない |
+| `open`・`import`・`start` | 初めの読取りの失敗、画面の file を読み込めない、初めの画面を開けない（`main.tsx`） |
+| `close` | 窓の × を受けた後の例外（`main.tsx`） |
+| `read` | 読取りの例外（`data/load.ts` の `read`。バックアップの画面の読取りも通る） |
+| `lost` | 書込みの返事を失った（`data/send.ts`） |
+| `reread` | 書けた後の読み直しの例外（`data/goods.ts` の `askNow`） |
+| `draft` | 途中の仕入れ 1 件を開けない（`data/box.ts`） |
+| `restore` | 復元の、返事と結果の失敗（`data/backup.ts`） |
+
+- 例外を受けて捨てる所を新しく書く PR は、`tell` を通す。通さないのは、窓の × の受け口を置けない時（裏側へ話す口が壊れているので、送っても届かない）と、失敗しても見せる物が変わらない所（`fit.ts` の幅の記憶、印刷の窓）だけ
+- 同じ字は、窓を読み直すまで 1 回だけ送る。違う字も 50 件まで。描くたびに落ちる誤りが続いても、file を埋めない。2 回目からの時刻は残らない
+- 送るのに失敗しても、何もしない。`tell` は例外を投げず、画面にも何も出さない。送る失敗が、また `unhandledrejection` になって回り続けないようにするためだ
+- 呼ぶ所は、返事を待たない。送り終える前に窓が替わると、残らないことがある
+- 書く物の列（52 の UI-WRITE-D11）には積まない。列が止まっている時こそ、残す物があるため
+- 場所は、まとめた後の file（`index-….js` の行と桁）で出る。名の印は中身で決まるので、版が分かる。元の code の場所は、同じ commit を source map つきで組み立て直して引く
+- 送る口を command にした訳: 今ある command に、字を残す物が無い。Tauri の event なら登録は要らないが、画面と裏側の口を `bindings.ts` の 1 つにそろえる形（ADR-002）から外れる。`tauri-plugin-log` は、依存が増え、例外の文もそのまま書く
+
+**書いてはいけない物と、入ることがある物**
+
+| 物 | 今の code |
+|---|---|
+| Square の鍵 | 入らない。型 `Secret` の `Debug` は中身を出さず、`Display` と `Serialize` を持たない（[45](45-cmd-register-link.md)）。通信の失敗には、GET か POST か・path・status・code だけを書き、reqwest の失敗の文は書かない（query が入るため。SPEC-LINK-D6） |
+| 会計・支払いの中身 | 入らない。読めない応答も、本文でなく「知っている形ではありません」とだけ書く（`biz/register_sales_sync.rs`） |
+| 商品の表と入庫の下書きに打った中身 | 入らない。種類だけを書く（CMD-ERR-D2、§70.7.1） |
+| 店の人の名、お客さんの名 | 入らない。アプリに入れる所が無い |
+| 商品の名と番号、CSV の列の名 | **入ることがある。** 裏側が断った文を、そのまま書くため（例: 「この番号は「（商品の名）」の店内コードです」。§70.7.1） |
+| 自動のバックアップと、レジの command（`off_runtime`）が panic した訳 | **文も入る**（71 の MNT-01-D16、43 §43.7、`cmd/register_link_cmd.rs`）。D3 の行とは別に、受けた所が書く |
+| そのほかの panic と、画面の側の例外 | 文は入らない（D3・D4） |
+| Windows の利用者の名 | 入ることがある。folder の path の中 |
+
+入ることがある物は、店のパソコンの中で管理者が見てよい物として受け入れる。新しい口（D3・D4）は、文を書かない。
+
+抜け道: 環境変数 `RUST_LOG` を付けて起動すると、ほかの crate の細かい記録も出る。鍵の header は `set_sensitive(true)` なので伏せられるが、通信先の URL は出うる。店のパソコンでは `RUST_LOG` を設定しない。
 
 ---
 
@@ -192,7 +269,7 @@ pub fn run() {
                 retention_days: 30,
                 file_prefix: "app".to_string(),
             };
-            if let Err(e) = mnt::diagnostic_log::init_diagnostics(&log_config) {
+            if let Err(e) = mnt::diagnostic_log::init_diagnostics(&log_config, &app.package_info().version.to_string()) {
                 eprintln!("警告: 診断ログの初期化に失敗しました: {}", e);
             }
 
@@ -384,10 +461,9 @@ tracing::info!(
 - `test_cleanup_req700_delete_failure_warns_and_continues`: remove failure を warn し、後続の削除を継続すること
 
 **init_diagnostics のテスト**:
-- `test_init_creates_log_directory`: 存在しないディレクトリが作成されること
-- `test_init_writes_log_file`: 初期化の後に tracing::info! を呼び、ログファイルが生成されること
+- `test_init_req700_*`: 当日の file を開けなくても、失敗を返して続く。panic の後もアプリは続き、版と場所の 1 行が残り、文は残らない。行の時刻のずれが、このパソコンのずれと同じ（MNT-04-D2・D3）
 
-※ `tracing::subscriber::set_global_default` は、プロセスで 1 回しか呼べない。そのため、init_diagnostics の統合テストは、次のどちらかで行う。`#[cfg(test)]` の中で `tracing_subscriber::fmt().with_writer(...)` のテスト用サブスクライバーを使うか、各テストをバイナリごとに分けて（`tests/` ディレクトリの統合テスト）実行する
+※ `tracing::subscriber::set_global_default` は、プロセスで 1 回しか呼べず、panic の hook もプロセスに 1 つ。そのため、`init_diagnostics` の試験は、試験の実行 file を子のプロセスで呼び直し、出来た file を親が読む
 
 #### 手動検証
 

@@ -198,7 +198,7 @@ it("command を呼ぶのは data/ の決まった file だけで、見本を読�
     // main.tsx は、窓の × を受ける所だけ
     [
       "main.tsx",
-      ...["backup", "box", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
+      ...["backup", "box", "fail", "goods", "load", "regist", "send"].map((f) => `ui/data/${f}.ts`),
     ],
   );
   expect(uses(/["']\.{1,2}\/.*\bcheck\b/)).toEqual([]);

@@ -6,6 +6,7 @@ import {
   type BackupScreenState,
   type CmdError,
 } from "../../lib/bindings";
+import { tell } from "./fail";
 import { read } from "./load";
 
 interface Place {
@@ -116,7 +117,8 @@ const KEY = "restored";
 const saved = (): Done | null => {
   try {
     return JSON.parse(window.sessionStorage.getItem(KEY) ?? "null") as Done | null;
-  } catch {
+  } catch (e) {
+    void tell("restore", e);
     return null;
   }
 };
@@ -127,7 +129,8 @@ export const forgetDone = () => {
   try {
     window.sessionStorage.removeItem(KEY);
     return true;
-  } catch {
+  } catch (e) {
+    void tell("restore", e);
     return false;
   }
 };
@@ -139,7 +142,8 @@ async function ask<T>(f: () => Promise<Reply<T>>): Promise<{ v: T } | { e: CmdEr
     const r = await f();
     if (r.status === "ok") return { v: r.data };
     return { e: typeof r.error === "string" ? null : r.error };
-  } catch {
+  } catch (e) {
+    void tell("restore", e);
     return { e: null };
   }
 }
@@ -152,7 +156,8 @@ export interface Failed {
 const newId = () => {
   try {
     return crypto.randomUUID();
-  } catch {
+  } catch (e) {
+    void tell("restore", e);
     return "";
   }
 };
@@ -191,13 +196,13 @@ export async function restore(
     const now: Done = { at: r.v.backup_created_at, kept, gone, blank };
     window.sessionStorage.setItem(KEY, JSON.stringify(now));
   } catch (e) {
-    console.error(e); // 結果を見せられないだけで、データは戻っている
+    void tell("restore", e); // 結果を見せられないだけで、データは戻っている
   }
   try {
     window.location.reload();
   } catch (e) {
     // ここで受けないと、古い画面へ戻れて、戻したデータへ書ける
-    console.error(e);
+    void tell("restore", e);
     return end("stuck", null, "戻しました。窓を読み直せませんでした。");
   }
   return new Promise<never>(() => undefined);

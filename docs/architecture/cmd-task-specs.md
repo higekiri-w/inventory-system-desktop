@@ -89,6 +89,7 @@ D-191。[CMD-01](../function-design/40-cmd-product.md) は番号照合・表の�
 | update_setting | key, value | BIZ-09 | Result（success） |
 | list_logs | LogQuery（page, per_page, operation_type?, start_date?, end_date?） | BIZ-09（日付validation所有） | LogList（items[], total_count） |
 | list_log_operation_types | なし | BIZ-09 | operation_type一覧（distinct） |
+| record_ui_failure | text | なし（診断ログに 1 行書く。43 §43.5.2） | null |
 | create_backup | なし | MNT-01 | BackupResult（43 §43.6） |
 | list_backups | なし | MNT-01 | BackupInfo[]（43 §43.8） |
 | list_medium_backups | なし | MNT-01（offsite::list_medium_backups） | 差してある USB メモリの BackupInfo[]（43 §43.8） |

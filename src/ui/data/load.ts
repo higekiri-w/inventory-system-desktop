@@ -1,6 +1,7 @@
 // 商品と取引先を、店のデータから読む。command を呼ぶのは、この folder だけ
 import { commands, type CmdError } from "../../lib/bindings";
 import { byText } from "../shared";
+import { tell } from "./fail";
 import { items, toItem } from "./goods";
 import { brands, houses } from "./regist";
 import type { Item } from "./types";
@@ -9,7 +10,13 @@ import type { Item } from "./types";
 export async function read<T>(
   r: Promise<{ status: "ok"; data: T } | { status: "error"; error: CmdError | string }>,
 ) {
-  const v = await r;
+  let v;
+  try {
+    v = await r;
+  } catch (e) {
+    void tell("read", e);
+    throw e;
+  }
   if (v.status === "ok") return v.data;
   const e = v.error; // 型に無い断り方（引数の誤りなど）は、文字で来る
   if (typeof e === "string") throw new Error(e);

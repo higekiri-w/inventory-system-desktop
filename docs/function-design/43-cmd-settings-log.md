@@ -17,10 +17,10 @@ src-tauri/src/
     integrity_cmd.rs   -- 既存（CMD-11の整合性チェック部分）
   biz/
     system_service.rs  -- BIZ-09 設定・操作ログロジック（38-biz-system-service.md）
-  lib.rs               -- invoke_handler に 16 コマンドを登録（§43.11）
+  lib.rs               -- invoke_handler に登録（§43.11）
 ```
 
-**層経路（D-060）**: 層経路の正本は `ARCHITECTURE.md`「レイヤー間の呼び出し原則」。設定・操作ログ系 4 command は `biz::system_service`（BIZ-09）経由の標準経路、backup/restore 系 11 command は CMD→MNT 正規経路（DB 接続所有権の交換を要する保守 orchestration 限定）で構成する。`get_auto_backup_failure`（§43.7）は memory の値を返すだけで、BIZ も MNT も呼ばない。
+**層経路（D-060）**: 層経路の正本は `ARCHITECTURE.md`「レイヤー間の呼び出し原則」。設定・操作ログ系 4 command は `biz::system_service`（BIZ-09）経由の標準経路、backup/restore 系 11 command は CMD→MNT 正規経路（DB 接続所有権の交換を要する保守 orchestration 限定）で構成する。`get_auto_backup_failure`（§43.7）は memory の値を返すだけ、`record_ui_failure`（§43.5.2）は診断ログに書くだけで、どちらも BIZ も MNT も呼ばない。
 
 ---
 
@@ -153,6 +153,22 @@ fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, CmdEr
 **元の業務記録**: 入庫・廃棄・振替の記録と、その取消の 4 種（`receiving_create`・`disposal_create`・`transfer_create`・`inventory_record_cancel`）は、`detail_json` に `record_type` と、その記録の主キーの `record_id` を必ず持つ（[31](31-biz-inventory-service.md) の各手順）。`record_type` は `receiving_record`・`disposal_record`・`transfer_record` のどれか。画面が元の記録へ進めるのは、`record_type` がこの 3 つのどれかで、`record_id` が正の整数（JavaScript の安全な整数）のときだけにする。ほかの key から推し量らない。入庫の下書きの 2 種は、対象の下書きの ID（`draft_id`）だけを持ち、入力の本文は残さない（D-191）。
 
 `integrity_fix` の `detail_json` は、在庫の補正の唯一の記録になる（補正は在庫の動きに行を残さない。D-051）。
+
+---
+
+### 43.5.2 record_ui_failure
+
+**関数要求**: 画面の側で起きた例外を、診断ログに 1 行残す（[70](70-mnt-diagnostic-log.md) の MNT-04-D4）
+
+**シグネチャ**:
+```
+#[tauri::command(async)]
+fn record_ui_failure(text: String) -> Result<(), CmdError>
+```
+
+**処理**: `text` の初めの 1,000 字を、改行を記号に替えて（`{:?}`）、`tracing::error!` で書く。DB を使わず、lock も取らない。いつも `Ok(())` を返す。`Result` にするのは、ほかの command と同じ形で `bindings.ts` に出し、`scripts/check-command-drift.sh` が数えられるようにするため。
+
+**呼ぶ所**: `src/ui/data/fail.ts` の `tell` だけ。何を送ってよいかと、同じ例外を 1 回にする所は、画面の側が持つ（MNT-04-D4）。裏側の長さの上限は、画面の側が誤っても file を埋めないための物。
 
 ---
 
@@ -369,6 +385,7 @@ PR #164 以降、この文書の command はすべて `#[specta::specta]` を付
     cmd::settings_cmd::update_setting,
     cmd::settings_cmd::list_logs,
     cmd::settings_cmd::list_log_operation_types,
+    cmd::settings_cmd::record_ui_failure,   // §43.5.2、#[tauri::command(async)]
     cmd::settings_cmd::create_backup,
     cmd::settings_cmd::get_auto_backup_failure,
     cmd::settings_cmd::get_backup_screen_state,

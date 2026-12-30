@@ -132,6 +132,7 @@ beforeEach(() => {
   unread = undefined;
   document.body.innerHTML = "";
   mockIPC((cmd, a) => {
+    if (cmd === "record_ui_failure") return null; // 失敗を残す口（70 の MNT-04-D4）。送った物の数に入れない
     if (cmd === "search_products")
       return { items: db, total_count: db.length, page: 1, per_page: 200 };
     if (cmd === "list_suppliers_with_usage" || cmd === "list_wholesalers") return [];

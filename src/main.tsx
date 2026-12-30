@@ -3,11 +3,16 @@ import "./ui/next.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { tell } from "./ui/data/fail";
 import { load } from "./ui/data/load";
 
 const box = document.getElementById("root");
 if (!box) throw new Error("#root がない");
-const root = createRoot(box);
+const root = createRoot(box, {
+  onCaughtError: (e, { componentStack }) => void tell("draw", e, componentStack),
+});
+window.addEventListener("error", (e) => void tell("error", e.error));
+window.addEventListener("unhandledrejection", (e) => void tell("promise", e.reason));
 
 /** 窓の ×。画面を開くまでは無く、そのまま閉じる */
 let shut: ((bye: () => void) => void) | undefined;
@@ -20,7 +25,7 @@ async function watch() {
       try {
         shut(bye);
       } catch (x) {
-        console.error(x);
+        void tell("close", x);
         return;
       }
       e.preventDefault();
@@ -51,6 +56,7 @@ async function open() {
   try {
     await load();
   } catch (e) {
+    void tell("open", e);
     show(
       <>
         <h2 className="ng">データを読めませんでした</h2>
@@ -66,7 +72,7 @@ async function open() {
   }
   // 画面の file は、読み込まれた時に商品を取る。読み終えるまで読み込まない
   const ui = await import("./ui/start").catch((e: unknown) => {
-    console.error(e);
+    void tell("import", e);
   });
   if (!ui) {
     show(
@@ -81,7 +87,7 @@ async function open() {
   try {
     ui.start(root);
   } catch (e) {
-    console.error(e); // 初めの画面を描けなかった。その画面は Catch が受けてあり、ほかの画面は使える
+    void tell("start", e); // 初めの画面を描けなかった。その画面は Catch が受けてあり、ほかの画面は使える
   }
 }
 void open();

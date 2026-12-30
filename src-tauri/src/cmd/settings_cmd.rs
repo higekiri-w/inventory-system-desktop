@@ -272,6 +272,18 @@ pub fn list_log_operation_types(state: State<AppState>) -> Result<Vec<String>, C
     Ok(biz::system_service::list_distinct_operation_types(&conn)?)
 }
 
+/// 画面が誤っても、診断ログの file を埋めないための上限（§43.5.2）
+const UI_FAILURE_MAX_CHARS: usize = 1_000;
+
+/// 画面の側の例外を、診断ログに 1 行残す（§43.5.2）
+#[tauri::command(async)]
+#[specta::specta]
+pub fn record_ui_failure(text: String) -> Result<(), CmdError> {
+    let text: String = text.chars().take(UI_FAILURE_MAX_CHARS).collect();
+    tracing::error!(?text, "画面の例外");
+    Ok(())
+}
+
 /// バックアップを作成する（§43.6）
 #[tauri::command(async)]
 #[specta::specta]
@@ -1021,6 +1033,24 @@ mod tests {
     }
 
     #[test]
+    fn test_record_ui_failure_req700_writes_one_short_line() {
+        // REQ-700 / 43 §43.5.2: 1,000 字までを、改行を記号に替えて 1 行で書く
+        let line = |text: &str| {
+            let (result, logs) =
+                crate::test_tracing::capture(|| record_ui_failure(text.to_string()));
+            assert!(result.is_ok());
+            assert_eq!(logs.lines().count(), 1, "{logs}");
+            assert!(logs.contains("ERROR"), "{logs}");
+            logs
+        };
+        for chars in [1_000, 1_001] {
+            let logs = line(&"糸".repeat(chars));
+            assert_eq!(logs.matches('糸').count(), 1_000);
+        }
+        assert!(line("open TypeError\ngoods.ts:1:2").contains(r"open TypeError\ngoods.ts:1:2"));
+    }
+
+    #[test]
     fn test_inspect_backup_cmd_req901_runs_off_main_thread() {
         // REQ-901 / 43 §43.8.2「実行の thread」: 待つ command は main thread で動かない
         let file = syn::parse_file(include_str!("settings_cmd.rs")).unwrap();
@@ -1038,6 +1068,8 @@ mod tests {
             "get_offsite_backup_status",
             "reset_offsite_state",
             "stop_offsite_backup",
+            // バックアップの画面の外（43 §43.5.2）。診断ログの file に書く
+            "record_ui_failure",
         ];
         for name in names {
             let command = file
