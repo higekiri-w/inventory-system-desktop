@@ -273,8 +273,8 @@ export const Err = ({ children }: { children: ReactNode }) => (
     <span className="ng">{children}</span>
   </p>
 );
-/** 額が 3 つ並ぶ結果の表。右の面に横 1 列では入らないので、名を上の段に置く */
-const Tall = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
+/** 額が 3 つか、日と時刻が並ぶ表。右の面に横 1 列では入らないので、名を上の段に置く */
+export const Tall = ({ heads, rows }: { heads: string[]; rows: [string, ...ReactNode[]][] }) => (
   <table className="res tall">
     <thead>
       <tr>

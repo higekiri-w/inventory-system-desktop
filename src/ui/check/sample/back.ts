@@ -29,6 +29,8 @@ const baks = (where: string) =>
     const name = `inventory_backup_${day.replaceAll("-", "")}_160000.db`;
     return { file_name: name, file_path: where + name, created_at: `${day} 16:00:00` };
   });
+/** 今すぐとった物。このパソコンにだけ在る */
+const made: ReturnType<typeof baks> = [];
 let time = "16:00";
 /** 戻した後の場面。自動でとれず、もう一度戻すと、結果が分からない */
 const restored = SCENE === "restored";
@@ -124,7 +126,7 @@ export const commands = {
   },
   commitReceivingDraft: () => reply("", { receipt: { record_id: ++last } }),
   setReceivingDraftDeleted: (_: string, revision: number) => reply("", revision + 1),
-  listBackups: () => reply("", SCENE === "empty" ? [] : baks("このパソコン")),
+  listBackups: () => reply("", [...made, ...(SCENE === "empty" ? [] : baks("このパソコン"))]),
   listMediumBackups: () => reply("", SCENE === "empty" ? [] : baks("USBメモリ")),
   inspectBackup: () =>
     reply("", {
@@ -151,13 +153,18 @@ export const commands = {
   createBackup: () => {
     const bad = S.failNext;
     S.failNext = false;
-    return reply(bad ? "失敗の見本" : "", { file_path: "" });
+    const sec = String(made.length).padStart(2, "0"); // 名は、とるたびに違う
+    const file_name = `inventory_backup_20261222_1605${sec}.db`;
+    const b = { file_name, file_path: file_name, created_at: `2026-12-22 16:05:${sec}` };
+    if (!bad) made.unshift(b);
+    return reply(bad ? "失敗の見本" : "", b);
   },
   restoreBackup: ({ backup_path }: { backup_path: string }) =>
     restored
       ? refuse("restore_durability_unknown")
       : reply("", {
-          backup_created_at: baks("").find((b) => backup_path.endsWith(b.file_name))?.created_at,
+          backup_created_at: [...made, ...baks("")].find((b) => backup_path.endsWith(b.file_name))
+            ?.created_at,
           missing_products: [],
         }),
   updateProduct: (key: string, { selling_price: price }: { selling_price: number }) => {

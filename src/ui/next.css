@@ -472,4 +472,8 @@
   main[inert]:has(.busy) { opacity: 1; }
   /* 時刻が読めないときの長い言葉は、狭い枠で「とりません」が切れないように縮める */
   #utime:has([value=""]) { font-size: min(20px, 6cqi); }
+  /* 右の面の題は、狭い枠でも 1 行に入るように縮め、文は言葉の途中で折らない */
+  #upane :is(h2, strong) { font-size: min(24px, 9.9cqi); } #upane :is(h2, strong, p) { word-break: auto-phrase; }
+  /* 消えた商品の名と番号の間は、いつも空ける。入らなければ、番号を次の行の右へ送る */
+  #upane .slim div { flex-wrap: wrap; column-gap: 12px; } #upane .slim dd { margin-left: auto; }
   #udlg, #bdlg { width: 560px; max-width: 90vw; padding: 26px 28px; border: 2px solid var(--ink); border-radius: 6px; font: inherit; color: inherit; } #udlg::backdrop, #bdlg::backdrop { background: #0006; } #udlg h2, #bdlg h2 { font-size: 24px; margin-bottom: 8px; } #udlg .go, #bdlg .go { margin-top: 20px; } #bdlg .link { margin-left: 20px; font-size: 18px; }
