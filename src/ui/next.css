@@ -400,7 +400,7 @@
   /* ---- 取り消す前の小さいダイアログ（UI-WRITE-D12）。題・1 つの表・ボタンを、細い線で区切る。字は、題 24px・後の値 28px・ほか 18px ---- */
   #adlg { width: min(460px, 90vw); padding: 0; border: 0; border-radius: 10px; box-shadow: 0 12px 40px #0005; font: inherit; color: inherit; } #adlg::backdrop { background: #0006; } #adlg > div { max-height: 90vh; overflow: auto; }
   #adlg h2 { padding: 20px 24px 14px; font-size: 24px; line-height: 1.35; border-bottom: 1px solid var(--rule); word-break: auto-phrase; text-wrap: balance; }
-  #arows { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr); align-items: baseline; gap: 6px 10px; padding: 16px 24px 18px; } #arows > div { display: contents; } #arows dt { margin-right: 6px; } #arows dd { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; } #arows .all { grid-column: 2 / -1; } #arows .aft { font-size: 28px; line-height: 1.35; font-weight: 700; }
+  #arows { display: grid; grid-template-columns: max-content max-content max-content minmax(0, 1fr); align-items: baseline; gap: 6px 10px; padding: 16px 24px 18px; } #arows > div { display: contents; } #arows dt { margin-right: 6px; } #arows dd { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; } #arows .all { grid-column: 2 / -1; } #arows .aft { font-size: 28px; line-height: 1.35; font-weight: 700; }  /* 4 桁の範囲が 2 つ並ぶ時だけ、後の値を「〜」の後で折る */
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* 読み上げにだけ出す字 */
   .afoot { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 24px 16px; border-top: 1px solid var(--rule); } .afoot button:not(#_) { height: 48px; min-width: 120px; padding: 0 20px; }
   /* 決めるボタンだけは塗る（D-220 の 2）。#_ は無い id で、.drop と .tlink2 の、載せた時の薄い地に負けないための物 */

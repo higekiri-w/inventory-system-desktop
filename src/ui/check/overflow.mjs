@@ -245,7 +245,7 @@ function* measure(w, fields, found) {
   for (const e of parts) {
     yield;
     const word = e.matches(
-      ".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) :is(dt, .rowb > span), .mv2 .nw, #arows :is(dt, .nw)",
+      ".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) :is(dt, .rowb > span), .mv2 .nw, #arows :is(dt, .nw, .aft)",
     );
     if (e.matches("#adlg button") && parseFloat(style(e).height) !== 48)
       found("誤り", nameOf(e), `ダイアログのボタンの高さが ${style(e).height}`, 48);

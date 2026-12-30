@@ -480,7 +480,7 @@ const Line = ({ r: [name, now, after] }: { r: Question["rows"][number] }) => (
           {now}
         </dd>
         <dd aria-hidden="true">→</dd>
-        <dd className="nw aft">
+        <dd className="aft">
           <span className="vh">{UNDO.after}</span>
           {after}
         </dd>
