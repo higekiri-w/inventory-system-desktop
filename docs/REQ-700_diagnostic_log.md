@@ -18,7 +18,7 @@
 
 ## REQ-701: アプリケーション診断ログの記録
 
-アプリケーションの全Rust層（CMD/BIZ/IO/MNT）の処理状況をファイルに記録する
+アプリケーションの全Rust層（CMD/BIZ/IO/MNT）の処理状況をファイルに記録する。裏側の panic と、画面の側の受けていない失敗も残す（[70](function-design/70-mnt-diagnostic-log.md) の MNT-04-D3・D4）
 
 ### ログレベル定義
 
