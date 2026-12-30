@@ -100,8 +100,8 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | `src/ui/data/hist.ts`・`src/ui/data/types.ts` | 行に、直した幅（無ければ null） |
 | `src/ui/screens/goods.tsx` | 最近の動きと売価の行を、行の全部を受けるボタンにする。大きい数の「前 → 後」、`Undo`、`came` を消す |
 | `src/ui/screens/hist.tsx` | 「この記録を取り消す」がダイアログを通る。取り消した後の面の「前 → 後」を消す |
-| `src/ui/next.css` | 小さいダイアログと押せる行。`.unb` を消す。探す欄と、横のボタンと選ぶ欄の大きさを 1 か所に置き、画面ごとの高さと字の大きさを消す（D-252 の 6）。`#cdlg` の見出し（D-252）と `#vpane .search.half`（D-220 の 7）は、元の決まりを直し、`!important` を足さない。黄色の線と地は `:root` の変数 2 つにし、`.mk` も使う |
-| `src/ui/check/mock/nimotsu-46.html` | 上の全部を、下絵にも同じに入れる。並べ方と字は、絵 2838（repo の外の `dialog-inside-2838.html`）のとおり。ただし売価の「値札」の行は入れない（店の版に無い） |
+| `src/ui/next.css` | 小さいダイアログと押せる行。`.unb` を消す。探す欄と、横のボタンと選ぶ欄の大きさを 1 か所に置き、画面ごとの高さと字の大きさを消す（D-252 の 6）。`#cdlg` の見出し（D-252）と `#vpane .search.half`（D-220 の 7）は、元の決まりを直し、`!important` を足さない。黄色の線と地は `:root` の変数 2 つにし、`.mk` も使う。赤 `#b3261e` も変数にし、ダイアログの塗りと `.drop` が使う |
+| `src/ui/check/mock/nimotsu-46.html` | 上の全部を、下絵にも同じに入れる。並べ方と字は、repo の外の絵 `dialog-variants-2851.html` の案 2（TD-2203）のとおり。ただし売価の「値札」の行は入れない（店の版に無い） |
 | `src/ui/check/sample/back.ts`・`sample/hist.ts` | 2 つの `preview_…` と `change` に、その場で答える |
 | `src/ui/check/` の `hist.test.ts`・`edit.test.ts`・`partner.test.ts`・`port.test.ts`・`load.test.ts`・`parts.mjs`・`widths.mjs`・`overflow.mjs`・`tour.mjs`・`steps.mjs`・`names.mjs`・`confirm.mjs`・`kinds.json`・`mock/checks/` | Test Plan。`kinds.json` は、`.unb` を押せる行とダイアログの 2 つのボタンに替える。「探す言葉」の 15 個は替えない |
 | `src/lib/bindings.ts`・`docs/function-design/90-traceability.md` | 生成し直す |
@@ -120,13 +120,13 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 #### この PR で出る文の全部
 
-店の版で新しく出るか、替わるか、消える文。商品の名と数は例。ダイアログの文は、絵 2838 の合格の後に確定する。
+店の版で新しく出るか、替わるか、消える文。商品の名と数は例。ダイアログの文は、owner が選んだ絵のとおり（TD-2203）。
 
 | 場面 | 文 | |
 |---|---|---|
 | 小さいダイアログの題 | 「廃棄・破損を取り消しますか」「数を直した記録を取り消しますか」「売価の変更を取り消しますか」 | 足す |
 | 同じく、対象 | 「商品　毛糸 赤」「記録　今日　廃棄・破損　1個」「記録　今日　数を直した　5個（＋4個）」「記録　売価の変更　500 → 620円」 | 足す |
-| 同じく、どうなるか | 見出し「取り消すと」。「在庫　4個 → 5個」（同じなら「在庫　変わりません」）、「在庫の履歴　この記録が消えます」、「売価　620円 → 500円」 | 足す |
+| 同じく、どうなるか（対象と同じ表に続ける。見出しは無い） | 「在庫　4個 → 5個」（同じなら「在庫　変わりません」）、「在庫の履歴　この記録が消えます」、「売価　620円 → 500円」 | 足す |
 | 同じく、ボタン | 「閉じる」「取り消す」 | 足す |
 | 数の取り消しを押したが、もう取り消してあった | 「この記録は取り消し済みです」 | 足す |
 | 最近の動きの、数の行 | 「数を直した　5個」→「数を直した　5個（＋4個）」。減れば「（−4個）」、同じなら「（0個）」、決まらなければ括弧なし。「棚卸しで数えた」も同じ | 替える |
@@ -175,7 +175,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 - AC4: `git diff --name-only origin/main...HEAD -- package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock` が何も出さない。`git diff origin/main...HEAD -- src-tauri/src/db/schema_v_base.rs` で変わるのは、起点の番号と `stock_change` だけ。実装の直前の main の最大の版（今は 34）の DB とバックアップを開くと断られ、中が変わらない。
 - AC5: `rg -n 'HISTORY_KEYWORD_MAX_LEN|filter\.words' src-tauri/src` が何も出さない。
 - AC6: 画面の字にも属性にも、商品のキーが出ない（`hist.test.ts` の M34 と、今在る `load.test.ts`）。
-- AC7: Ready の前に、この PR の HEAD から `overflow.mjs` で書き出した page を Windows の Chrome で流す。`DONE` で、main の結果に無い誤りの行が無い。幅は 1366×768 を含め、右の枠は 360 と 280 の両方で見る。`tour.mjs` の道に、次の面を足す: 年つきの日と m の数を含む一覧、取り消した後の面、直し方の文が出た面、押せる行が 3 つ（売価と、最近の動き 2 件）の右の面、小さいダイアログ 3 つ（長い商品の名、「1998.75m（−1998.75m）」、範囲の在庫、5 桁の売価）。同じ page が次も測り、外れたら「誤り」に出す。(1) 枠 280 で、見出し・売価の行・動きの日付と名・ダイアログの値が、途中で折れない。(2) 黄色の印の全部で、字の上と下の空きの差が 1px 以内。(3) 番号も入れる探す欄に 13 桁を入れて、欠けない。
+- AC7: Ready の前に、この PR の HEAD から `overflow.mjs` で書き出した page を Windows の Chrome で流す。`DONE` で、main の結果に無い誤りの行が無い。幅は 1366×768 を含め、右の枠は 360 と 280 の両方で見る。`tour.mjs` の道に、次の面を足す: 年つきの日と m の数を含む一覧、取り消した後の面、直し方の文が出た面、押せる行が 3 つ（売価と、最近の動き 2 件）の右の面、小さいダイアログ 3 つ（長い商品の名、「1998.75m（−1998.75m）」、範囲の在庫、5 桁の売価）。同じ page が次も測り、外れたら「誤り」に出す。(1) 枠 280 で、見出し・売価の行・動きの日付と名・ダイアログの値が、途中で折れず、ダイアログのボタンの高さが 48px。(2) 黄色の印の全部で、字の上と下の空きの差が 1px 以内。(3) 番号も入れる探す欄に 13 桁を入れて、欠けない。
 - AC8: owner が L3-1〜L3-4 を見て、結果が `PASS`。
 - AC9: `rg -n '\bflash\(|\.animate\(|\bpin\b|\bcame\b' src/ui/shared.ts src/ui/screens/goods.tsx`、`rg -n 'before="前"' src/ui/screens`、`rg -n '\.un[b1]?\b|tr\.did|\.mv2 \{ min-height|box-decoration-break|#5c4000|#ffefb0' src/ui/next.css` が、何も出さない。`rg -o '!important' src/ui/next.css` の数が、80（`51cbda81`）を超えない。`rg -o '#ffc800|#fffbea' src/ui/next.css` が、`:root` の 1 つずつだけを出す。
 
@@ -202,7 +202,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
   - 直した後と取り消した後に、右の面が上へ戻ること（happy-dom では見られない）。L3-1・L3-2 で見る。
 - 延期した design gap: 会計が入ってから 200 件を越える分の見方（L6）。
 - 絶対保証の抜け道: 56 と 52 の「受け入れる穴」のとおり。
-- 判定: ready。ダイアログの文だけは、絵 2838 の合格の後に確定する。
+- 判定: ready。
 
 ## Contract Ledger
 
@@ -224,6 +224,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | D-252 の 6 | decision-log | `next.css`・下絵 | T8 の 1・2、AC7 | L3-4 |
 | D-252 の、確認の窓の見出し | decision-log | `next.css`・下絵 | T8 の 3 | L3-4 |
 | D-220 の 7、UI-WRITE-D9 | decision-log、52 | `next.css`・下絵 | T8 の 4 | L3-4 |
+| D-220 の 2 の例外、UI-WRITE-D12 | decision-log、52 | `next.css`・下絵 | T8 の 5、AC7 | 非対象（絵で決めた。大きさは AC7 の page で見る） |
 | D-251 の 5 | decision-log | `next.css` | T6 | 非対象（`8027bd1c` で PASS。替えない） |
 | UI-READ-D1〜D4・D7、D-214 の 1 | 50、decision-log | 開くときには読まない。`live` に `hist`。商品はキーで結び、画面に出さない | T1 の 2・5・11、T2、T5 | 非対象 |
 | SPEC-STK-CNT-D5 | ADR、56 | `goods.tsx`・`state.ts`・`data/goods.ts` | T1 の 19 | 非対象（日をまたぐ手順が要る） |
@@ -235,7 +236,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ## Test Plan
 
-T1 は `src/ui/check/hist.test.ts`。店の版の入口を happy-dom で開き、裏側の返事を好きな時に返す。名の頭に REQ-303・REQ-208 か UI-HIST・UI-WRITE の番号を付ける。T2 は `load.test.ts`・`port.test.ts`・`parts.test.ts`。T3 は下絵との比べ。T4 は Rust。T5 は `edit.test.ts`。T6 は `widths.mjs`（`port.test.ts` が流す）。T7 は `receive.test.ts`。T8 は見た目だけの 4 つ。
+T1 は `src/ui/check/hist.test.ts`。店の版の入口を happy-dom で開き、裏側の返事を好きな時に返す。名の頭に REQ-303・REQ-208 か UI-HIST・UI-WRITE の番号を付ける。T2 は `load.test.ts`・`port.test.ts`・`parts.test.ts`。T3 は下絵との比べ。T4 は Rust。T5 は `edit.test.ts`。T6 は `widths.mjs`（`port.test.ts` が流す）。T7 は `receive.test.ts`。T8 は見た目だけの 5 つ。
 
 T1 の 14・25〜27、T4 の 4〜7、T8 と、M124 から後が、この改訂で足すか替える分。ほかは `51cbda81` までに書いてある。番号の抜けは欠番。
 
@@ -278,6 +279,7 @@ T1 の 14・25〜27、T4 の 4〜7、T8 と、M124 から後が、この改訂�
 | D-252 の 6 | 13 桁の番号が入らない | integration | T8 の 2（`widths.mjs`。横に物が並ばない欄。並ぶ欄は AC7） | M153 売価の一括変更の欄の右の余白を 90px にする |
 | D-252 の、確認の窓の見出し | 列の見出しに帯が残る。まとまりの見出しが行より小さい | integration | T8 の 3（`parts.mjs`。まとまりの在る窓と無い窓で、列の見出し・まとまりの見出し・行の名の、計算した大きさ・太さ・地と、まとまりの間の空き） | M154 まとまりの見出しを 16px に戻す。M155 行の名を太字に戻す。M156 列の見出しに帯を戻す。M157 ほかの画面の列の見出しまで替える。M162 まとまりの間の空きを消す |
 | D-220 の 7、UI-WRITE-D9 | 打ちかけが、ふつうの欄と見分けられない | integration | T8 の 4（`partner.test.ts` の、今在る名の欄の線と地を比べる試験の全部。期待を 2px・`#ffc800`・`#fffbea` に） | M158 前の色に戻す。M159 打ちかけでない欄にも付ける |
+| D-220 の 2 の例外、UI-WRITE-D12 | 決めるボタンと「閉じる」が見分けられない。画面の中の「取り消す」まで塗る | integration | T8 の 5（`parts.mjs`。小さいダイアログの決めるボタンは赤の塗りに白い字、「閉じる」は塗らない。どちらも高さ 48px。ほかの `.drop` は塗らない。決めるボタンにも `drop` を付けるので、「取り消す」で終わる字は `drop` という今の検査は、そのまま通る） | M169 決めるボタンを塗らない |
 | UI-HIST-D7、D-217 | 狭い枠で、動きの名や見出しが途中で折れる。見出しが中身より小さい | integration | T6 の 1「右の面の行は、右の枠 280 でも、語の途中で折れない」（字の幅と CSS から計算する。「−1」・「−1000」・「9999本」・「1998.75m（−1998.75m）」、前の年の日付、売価が前も後も 5 桁） | M85 動きの名を折れるようにする。M86 行か「（」の前の、折り返しを外す。M87 「最近の動き」を折れるようにする。M88 「売価」を折れるようにする。M89 見出しを 16px に戻す |
 | D-251 の 5 | 印が太る。字の上と下の空きがずれる | integration | T6 の 2「黄色の印は、どの画面でも、字の上と下の空きがそろう」（開いて回る面の印の全部。商品の一覧とカレンダーを含む。差は 1px 以内、高さは字の大きさの 1.3 倍まで） | M90 `.mk` を、前の `padding: 2px 6px` だけに戻す。M91 `#cal .mk` の `padding: 0 4px` を残す。M92 `line-height` を消す |
 | AC6、UI-READ-D4 | キーが出る。まだ使えない所が出る | integration | T1 の 11「キーを出さず、会計・ばらした・紙の所を出さない」 | M34 行の属性にキーを書く |
@@ -310,6 +312,7 @@ T1 の 14・25〜27、T4 の 4〜7、T8 と、M124 から後が、この改訂�
 | 同じく、最近の動きの数の行 | 「数を直した9玉」→ 幅の括弧つき | 同じ |
 | `kinds.json`・`port.test.ts`・`widths.mjs`・`overflow.mjs` の `.unb` | 押せる行に替える。`port.test.ts` の `.unb` の枠の 1 行は消す | ボタンが無くなる |
 | `widths.mjs`・`load.test.ts` の、探す欄の大きさを使う所 | 44px・18px | D-252 の 6 |
+| `port.test.ts` の `.drop` の 1 行 | `#b3261e` → 赤の変数 | D-253 の 3 |
 | `partner.test.ts` の `HALF` | 4px・`#ffefb0` → 2px・`#fffbea`。線の色も見る | D-220 の 7 |
 
 `51cbda81` までに替えたか消した試験は、1 件ずつの前と後と理由を、その版のこの packet の「今在る試験で、期待を替える物」が持つ。要点: 一覧の「取り消す」と、先頭に残す行、青い光を無くしたので、それを試す `edit.test.ts` の 7 本を消し、4 本を T5 の 2 に替えた。裏側の検索語を無くしたので、`list.rs` の 2 本を消し、入力の表を T1 の 2 へ移した。
