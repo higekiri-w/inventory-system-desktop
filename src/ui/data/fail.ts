@@ -12,26 +12,27 @@ const MOST = 50;
 const told = new Set<string>();
 const placesOf = (stack?: string | null) =>
   (stack ?? "").split("\n").flatMap((l) => PLACE.exec(l)?.slice(1).join(":") ?? []);
-/** 跡は、文の後ろに在る。文を場所と読み違えないよう、その後ろだけを見る。文が見つからなければ、場所は無い */
-const traceOf = ({ message, stack = "" }: Error) => {
-  const at = stack.indexOf(message);
-  return at < 0 ? "" : stack.slice(at + message.length);
+/** 跡は、名と文の後ろに在る。どちらも場所と読み違えないよう、いちばん後ろの文より後ろだけを見る。文が空か、見つからなければ、場所は無い */
+const traceOf = (e: Error) => {
+  const stack = e.stack ?? "";
+  const at = stack.lastIndexOf(e.message);
+  return at < 0 ? "" : stack.slice(at + e.message.length);
 };
 
 /** 送るのは例外だけ。裏側の断りは送らない。例外は投げない */
 export async function tell(where: string, e: unknown, parts?: string | null): Promise<void> {
   console.error(e);
   if (!(e instanceof Error)) return;
-  const text = [
-    where,
-    document.querySelector("main:not([hidden])")?.id,
-    KINDS.includes(e.name) ? e.name : "other",
-    ...placesOf(traceOf(e)).slice(0, PLACES),
-    ...placesOf(parts).slice(0, 1),
-  ].join(" ");
-  if (told.has(text) || told.size >= MOST) return;
-  told.add(text);
   try {
+    const text = [
+      where,
+      document.querySelector("main:not([hidden])")?.id,
+      KINDS.includes(e.name) ? e.name : "other",
+      ...placesOf(traceOf(e)).slice(0, PLACES),
+      ...placesOf(parts).slice(0, 1),
+    ].join(" ");
+    if (told.has(text) || told.size >= MOST) return;
+    told.add(text);
     await commands.recordUiFailure(text);
   } catch {
     // 残せないだけで、アプリは続ける

@@ -242,6 +242,9 @@ const undrawn = answer({
 });
 const unread = after(answer({ get_product: lose(bad()) }), save);
 const unsaved = after(answer({ create_disposal: lose(bad()) }), save);
+/** 保存の返事を失い、その例外の跡も読めない */
+const traceless = (stack: PropertyDescriptor) =>
+  after(answer({ create_disposal: lose(Object.defineProperty(bad(), "stack", stack)) }), save);
 const unkept = after(() => {
   spoil("setItem");
 }, restore);
@@ -356,15 +359,38 @@ it("REQ-700・MNT-04-D4: 描く間の例外は、描いていた部品の場所�
   expect(told[0]).toMatch(/( \S+\.js:\d+:\d+){5} goods\.tsx:\d+:\d+$/);
 });
 
-it("REQ-700・MNT-04-D4: 文も、文に似せた跡も、名も送らない", async () => {
+/** 跡の頭に、その名と文が入った例外 */
+const named = (name: string, message: string) => {
+  const e = Object.assign(new Error(message), { name });
+  Error.captureStackTrace(e);
+  return e;
+};
+const FAKE = `\n    at ${NAME}\n    at ${NAME}.js:1:2`;
+it.each([
+  ["文が複数行", named(NAME, `商品が無い: ${NAME}${FAKE}`), SOME],
+  ["名が複数行で、文が空", named(`${NAME}${FAKE}\n`, ""), 0],
+  ["名の中に、文と同じ字", named(`壊れた${FAKE}\n`, "壊れた"), SOME],
+])("REQ-700・MNT-04-D4: 文も、文に似せた跡も、名も送らない（%s）", async (_, e, places) => {
   await open();
-  const e = new Error(`商品が無い: ${NAME}\n    at ${NAME}\n    at ${NAME}.js:1:2`);
-  e.name = NAME;
   drop("unhandledrejection", e);
   await settle();
-  expect(lines()).toEqual([["promise goods other", SOME]]);
-  expect(told[0]).toMatch(/^promise goods other fail\.test\.ts:\d+:\d+ /);
-  expect(told[0]).not.toContain(NAME);
+  expect(told.join()).not.toContain(NAME);
+  expect(lines()).toEqual([["promise goods other", places]]);
+});
+it.each([
+  ["TypeError", () => (null as unknown as string).length],
+  ["SyntaxError", () => JSON.parse(`${NAME}.js:1:2`) as unknown],
+])("REQ-700・MNT-04-D4: ふつうの %s は、起きた場所を送る", async (kind, broke) => {
+  await open();
+  try {
+    broke();
+  } catch (e) {
+    drop("error", e);
+  }
+  await settle();
+  expect(told).toEqual([
+    expect.stringMatching(new RegExp(`^error goods ${kind} fail\\.test\\.ts:\\d+:\\d+ `)),
+  ]);
 });
 it.each([
   ["番号つき", REFUSED],
@@ -406,6 +432,8 @@ it("REQ-700・MNT-04-D4: 同じ失敗は 1 回、違う失敗も 50 件まで。
 /** 送れなくても、送れた時と同じになる所。[動かし方、[送る数、送った書込み、窓の読み直し、閉じた数]] */
 const SAME: [string, () => Promise<void>, [number, string[], number, number]][] = [
   ["保存の失敗", unsaved, [1, ["create_disposal"], 0, 0]],
+  ["跡が null の例外", traceless({ value: null }), [1, ["create_disposal"], 0, 0]],
+  ["跡を読めない例外", traceless({ get: lose(bad()) }), [0, ["create_disposal"], 0, 0]],
   [
     "描けない画面。× で閉じる",
     async () => {
