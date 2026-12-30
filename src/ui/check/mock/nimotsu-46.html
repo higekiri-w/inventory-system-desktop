@@ -1048,11 +1048,6 @@ function serPane() {
 // 直した数が入ったかをその場で見られるよう、新しい2件だけを面のいちばん下に出す。今日の廃棄と数は、その行から取り消せる。続きは履歴で見る
 const recents = i => events().filter(e => e.i === i).slice(0, 2);
 const recent = i => { const v = recents(i); cameAt = Date.now(); return `<div class="mv"><h3>最近の動き</h3><button type="button" class="tlink2 to" data-go="hist" data-name="${i.name}">在庫の履歴を見る</button></div><dl class="slim mv2">${v.map((e, k) => { const today = e.day === "12月22日", n = wcounted(e) ? `${e.after}${i.unit}` : sign(e.n); return `<div><dt><span>${today ? "今日" : e.day}</span> <span>${e.kind}</span></dt><dd class="act">${n}${listed() && today && e.m && ["廃棄・破損", "数を直した"].includes(e.kind) ? unb(k, `今日の「${e.kind} ${n}」`) : ""}</dd></div>`; }).join("")}</dl>`; };
-// 今日の出入り。紙に控えた数を後で打つ人が、控えた後に動いた分に気づくため
-const todayText = i => {
-  const sum = k => { const n = R2(events().filter(e => e.i === i && e.day === "12月22日" && e.kind === k).reduce((a, e) => a + Math.abs(e.n), 0)); return n ? `${n}${i.unit}` : ""; }, a = sum("仕入れた"), b = sum("廃棄・破損");
-  return a || b ? `<p class="quiet">今日、${a && `${a}届${b ? "いて、" : "きました。"}`}${b && `${b}捨てました。`}</p>` : "";
-};
 // 売価を直した間は、前と後と「取り消す」
 const priceRow = i => { const r = listed() && didOf(i, "price"); return r ? `<span class="act">${bare(r.a)} → ${r.b}${unb("price", `売価の変更（${r.a}から${r.b}）`)}</span>` : `${i.price}円`; };
 const headOf = i => `${i.name}${i.gone ? `<span class="gone">廃番</span>` : ""}${i.sale ? `<span class="gone">処分価格</span>` : ""}`;
@@ -1070,7 +1065,7 @@ function gpane(keep = begun()) {  // keep なら、欄と訳を作り直さな�
   }
   const typed = keep && $("gpane").querySelector(".ask");
   $("gpane").innerHTML = `<h2 tabindex="-1">${headOf(i)}</h2>${i.supplier ? `<p class="quiet">${esc(i.supplier)}</p>` : ""}<p class="label">${job?.type === "price" ? "売価" : "店の在庫"}</p><p class="big ${job?.type === "price" ? "yen" : ""}">${big()}</p>`
-    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<div><span><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</span></div>` : `${job.type === "count" ? todayText(i) : ""}<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" && have(i) >= 0 ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
+    + (split ? splitPane(i) : job ? ask(jobs[job.type].ask(i), job.type === "price" ? `<div><span><input data-job data-max="999999" inputmode="numeric" aria-label="${jobs[job.type].ask(i)}"> 円</span></div>` : `<div>${stepper(`<input data-job data-u="${i.unit}" data-max="9999" inputmode="decimal" value="${job.type === "count" && have(i) >= 0 ? have(i) : ""}" aria-label="${jobs[job.type].ask(i)}">`)}</div>`, btn("stop", "やめる", "undo drop"))
       : noteEdit ? `<div class="ask"><strong style="font-size:20px">備考</strong><input class="text" data-note value="${esc(i.note ?? "")}" autocomplete="off" aria-label="備考">${btn("noteok", "この備考にする", "main")}${btn("noteno", "やめる", "undo drop")}</div>` : lowEdit ? lowPane(i) : slim2([[i.unit === "m" ? "1mの売価" : "売価", priceRow(i)], ...regRow(i), ["原価（税抜）", `${i.cost}円${i.once ? "（今回だけ）" : ""}`], ...(i.once ? [["元の原価", `${i.once.cost}円`]] : []), ...(i.gone || i.sale ? [] : [["知らせる数", ruleText(i)]]), ...(coming(i) ? [["次の入荷", "仕入れの途中"]] : []), ...(i.supplier ? [["問屋", dealer(i.supplier)]] : []), [inst(i.no) ? "店内コード" : "JAN", `<span class="jan">${i.no}</span>`], ...(i.code ? [["品番", esc(i.code)]] : []), ...(i.note ? [["備考", esc(i.note)]] : [])])
       + (!listed() ? "" : (i.tagWait ? `<div class="ask"><strong>値札を <span style="margin-left:6px">${mark(`${i.price}円に替える`)}</span></strong>${btn("tagged", "替えた", "main")}</div>` : "")
       + (onceDue(i) ? ask("原価を戻しますか", btn("oncego", `元の${i.once.cost}円に戻す`, "main"), btn("oncekeep", `${i.cost}円のままにする`, "sub2")) : "")

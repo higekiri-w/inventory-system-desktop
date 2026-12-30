@@ -42,7 +42,7 @@ import {
   unmove,
   type Wrote,
 } from "../data/goods";
-import { reader, toRow, todayText, undoable } from "../data/hist";
+import { reader, toRow, undoable } from "../data/hist";
 import { allReach, flush, onceDue, sends, sentText, settleClash, unsent } from "../data/price";
 import { DIRECT, dealer, houseKey, houseOf } from "../data/regist";
 import { pace } from "../data/sales";
@@ -432,54 +432,30 @@ function gpane(keep = begun()) {
 let recent: Happened[] | "lost" | null = null;
 /** 最近の動きが届いた時。続けて押した 2 回目で、上がってきた行を取り消さない（UI-HIST-D7） */
 let came = 0;
-/** 「在庫数を直す」の間に出す、今日の出入り。null なら、次に描く時に読む。ok になるまで、数を決めさせない */
-let today: { ok: boolean; text: string } | null = null;
 const recents = reader();
-const todays = reader(() => {
-  today = { ok: false, text: "今日の出入りを読み込み中です" };
-  paneView.patch();
-});
 /** 右の面に出す動きを読む。前の商品と、書く前の返事は出さない（UI-HIST-D7） */
 function readMoves() {
   recents.stop();
   const i = S.pick as Item | undefined;
-  if (!i || done || S.ser || S.adding) return;
-  const q = { product_codes: [key(i)], group: null };
-  if (S.job?.type === "count") {
-    if (today) return;
-    today = { ok: false, text: "" };
-    todays.ask({ ...q, date_from: now(), per_page: 200 }, (a) => {
-      const known = !("why" in a) && a.total_count <= 200;
-      today = {
-        ok: true,
-        text: known ? todayText(a.items) : "今日の出入りを読み込めませんでした。",
-      };
-      paneView.patch();
-      gfoot();
-    });
-  } else if (!busy())
-    recents.ask({ ...q, date_from: null, per_page: 2 }, (a) => {
-      recent = "why" in a ? "lost" : a.items.map(toRow);
-      came = Date.now();
-      paneView.patch();
-    });
+  if (!i || done || S.ser || S.adding || busy()) return;
+  const q = { product_codes: [key(i)], group: null, date_from: null, per_page: 2 };
+  recents.ask(q, (a) => {
+    recent = "why" in a ? "lost" : a.items.map(toRow);
+    came = Date.now();
+    paneView.patch();
+  });
 }
 /** 画面を離れるとき。読みかけの返事と、直した結果の文を捨てる。直した行の前の値と、打ちかけの数は残る */
 export function leave(): void {
   recents.stop();
-  todays.stop();
-  today = null;
   S.said = "";
 }
-/** 数を打った日と、出入りを読んだ日は、同じ 1 つの日（SPEC-STK-CNT-D5）。日が替わっていたら、打ってある数を捨て、出入りも次に読み直させる */
+/** 数は、打った日の物（SPEC-STK-CNT-D5）。日が替わっていたら、打ってある数を捨て、次に打つ数を今日の物にする */
 function nextDay(job: NonNullable<State["job"]>) {
   if (job.type !== "count" || job.date === now()) return false;
   Object.assign(job, { v: null, date: now() });
-  today = null;
   return true;
 }
-/** 数を決めてよい */
-const may = () => S.job?.type !== "count" || !!today?.ok;
 /** 右の面で、数や字を打っている */
 const busy = () => !!S.job || !!S.split || noteEdit || lowEdit;
 /** 下の帯が「全部の値札を替えた」を出している。1 商品の操作を開いている間は、打った値で決められなくても出さない */
@@ -512,7 +488,7 @@ export function gfoot(): void {
     const d = R2(r.to(pick, r.v) - (price ? (pick.price ?? 0) : have(pick)));
     const unit = price ? "円" : pick.unit === "m" ? "m" : "点";
     foot = {
-      hidden: !may(),
+      hidden: false,
       go: r.go,
       will: (
         <>
@@ -1112,7 +1088,6 @@ function JobAsk({ i, type }: { i: Item; type: string }) {
   const cls = useMark(!!bad, "bad");
   return (
     <Ask title={ask}>
-      {type === "count" && today?.text && <p className="quiet">{today.text}</p>}
       <div>
         {type === "price" ? (
           // label で囲まない。「円」は欄の名ではないので、押しても欄に入らない
@@ -1450,7 +1425,7 @@ function typed(box: HTMLInputElement) {
   const { job, split } = S;
   if (split) cutTyped(box, split);
   else if (job) {
-    if (nextDay(job)) readMoves();
+    nextDay(job);
     const { n, whole, why } = typedIn(box);
     Object.assign(job, { v: why ? null : n, whole });
     err(box, why || (job.v !== null && !ready() ? jobs[job.type].bad(job.v) : ""));
@@ -1469,9 +1444,8 @@ function paneKey(e: KeyboardEvent) {
   else if (S.split) into(empty() ?? box);
   else if (noteEdit && !S.job) focusIn("gpane", "[data-act=noteok]");
   else if (lowEdit && !S.job) focusIn("gpane", "[data-act=lowone]");
-  else if (ready()) {
-    if (may()) $("ggo").focus();
-  } else if (S.job?.v === null && !box.value.trim()) err(box, "数を打つ");
+  else if (ready()) $("ggo").focus();
+  else if (S.job?.v === null && !box.value.trim()) err(box, "数を打つ");
 }
 // ---- 書いて、直した行に前の値を残す（D-217）
 /** 送って、裏側の値に替える。keep は、書けた後に、前の値を残すか消す。look は、返事を失った時に、書けたかを見る */
@@ -1693,7 +1667,6 @@ function press(act: string) {
   if (act === "lowone" && !saveLow([i], i.name)) return;
   if (act === "lowname" && !saveLow(mates(i), serName(i))) return;
   if (act in jobs) S.job = { type: act, v: null, whole: 0, date: now() };
-  today = null;
   ACTS[act]?.(i);
   if (act.startsWith("low") && act !== "lowedit") lowEdit = false;
   gpaint();

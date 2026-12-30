@@ -4,7 +4,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StockHistoryGroup, StockHistoryQuery, StockHistoryRow } from "../../lib/bindings";
-import { todayText } from "../data/hist";
 import { poke } from "./mouse";
 
 const good = (key: string, name: string, o: object = {}) => ({
@@ -1292,28 +1291,13 @@ it("REQ-303 / UI-HIST-D3: 長く待つ間に条件を替えても、読み込み
   await free();
   expect(list()).toEqual([["この30日の記録はありません。すべての期間で見る"]]);
 });
-it("REQ-303 / UI-HIST-D7: 出入りを長く待つ間に数え直しを開き直しても、読み込み中ですと出す", async () => {
-  await open();
-  await goodsRow(1);
-  hold = ["list_stock_history"];
-  await press("gpane", "在庫数を直す");
-  await later(600);
-  await press("gpane", "やめる");
-  await press("gpane", "在庫数を直す");
-  await later(600);
-  expect([note(), ggo()]).toEqual(["今日の出入りを読み込み中です", false]);
-  await free();
-  hold = [];
-  await free();
-  expect(note()).toBe("");
-});
 it("REQ-208 / UI-WRITE-D1: 左の行を押して選んだら、返事から 0.5 秒たたなくても、取り消しを受ける", async () => {
   await disposed({}, []);
   await pick(1, 200);
   await press("wpane", CANCEL, 100);
   expect(took()[1]).toEqual([LOSS[0], { recordType: "disposal_record", recordId: 6 }]);
 });
-it("REQ-303 / UI-HIST-D3・D7: 商品の画面を離れた後の返事は描かない。数を打ちかけて戻ると、出入りを読み直す", async () => {
+it("REQ-303 / UI-HIST-D3・D7: 商品の画面を離れた後の返事は描かない。数を打ちかけて戻ると、すぐ決められる", async () => {
   world.rows = [ct("adjusted", "K-1", 1, 9), mv("received", "K-1", 2, 4, 13)];
   await open();
   hold = ["list_stock_history"];
@@ -1325,17 +1309,14 @@ it("REQ-303 / UI-HIST-D3・D7: 商品の画面を離れた後の返事は描か�
   // 打ちかけた数を残して、仕入れから道筋で戻る道は無いので、道筋の描き直しだけを呼ぶ
   await nav("商品");
   await goodsRow(1);
-  hold = ["list_stock_history"];
   await press("gpane", "在庫数を直す");
   await type(job(), "12");
+  took();
   const { routes } = await import("../Frame");
   routes.goods.leave?.();
-  await free();
-  expect([note(), ggo()]).toEqual(["", false]);
-  hold = [];
   routes.goods.back?.();
   await settle();
-  expect([job()?.value, note(), ggo()]).toEqual(["12", "今日、4玉届きました。", true]);
+  expect([job()?.value, ggo(), took()]).toEqual(["12", true, []]);
 });
 
 it("REQ-303 / UI-HIST-D5: 戻った時に、選んだ記録が無ければ、そう言う", async () => {
@@ -1697,59 +1678,34 @@ it.each([499, 500])(
 
 const ggo = () => !$("ggo").hidden;
 const job = () => $("gpane").querySelector<HTMLInputElement>("[data-job]");
-const note = () => text($("gpane").querySelector(".ask .quiet"));
-it.each<[string, StockHistoryRow[], How | "many" | "", string]>([
-  [
-    "数の記録が混ざる",
-    [
-      ct("adjusted", "K-1", 1, 9),
-      mv("disposed", "K-1", 2, -1, 9, { ref: 1 }),
-      mv("received", "K-1", 3, 2, 10),
-      mv("received", "K-1", 4, 7, 8, { date: "2026-12-27" }),
-      mv("received", "K-3", 5, 7, 8),
-    ],
-    "",
-    "今日、2玉届いて、1玉捨てました。",
-  ],
-  ["今日の動きが無い", [mv("received", "K-1", 4, 7, 8, { date: "2026-12-27" })], "", ""],
-  ["読めない", [], "broken", "今日の出入りを読み込めませんでした。"],
-  ["返事なし", [], "gone", "今日の出入りを読み込めませんでした。"],
-  ["201 件", [mv("received", "K-1", 3, 2, 10)], "many", "今日の出入りを読み込めませんでした。"],
-])("REQ-303 / UI-HIST-D7: 在庫数を直す間、今日の出入りを出す。%s", async (_, rows, how, says) => {
-  world.rows = rows;
+/** 数の欄のまとまりの字の全部 */
+const asked = () => text($("gpane").querySelector(".ask"));
+const ASKED = "棚で数えた数−＋やめる";
+it("UI-HIST-D7: 「在庫数を直す」は、開いてすぐ決められる。今日の出入りは、読みも見せもしない。最近の動きの返事も待たない", async () => {
+  world.rows = [
+    mv("disposed", "K-1", 2, -1, 9, { ref: 1 }),
+    mv("received", "K-1", 3, 2, 10, { ref: 71 }),
+  ];
   await open();
+  hold = ["list_stock_history"];
   await goodsRow(1);
   took();
-  hold = ["list_stock_history"];
-  if (how === "many") world.total = 201;
-  else if (how) next = [["list_stock_history", how]];
   await press("gpane", "在庫数を直す");
-  expect(took()).toEqual([query({ product_codes: ["K-1"], date_from: TODAY })]);
-  const box = job();
-  box?.focus();
-  await type(box, "1");
-  // 届くまでは、決めさせない。打つのは、待たせない
-  expect([ggo(), note()]).toEqual([false, ""]);
-  enter(box);
-  await click($("ggo"));
-  expect([names(), job() === box, document.activeElement === box]).toEqual([[], true, true]);
-  await later(500);
-  expect([note(), ggo()]).toEqual(["今日の出入りを読み込み中です", false]);
-  await type(box, "12");
-  await free();
-  expect([note(), ggo(), box?.value]).toEqual([says, true, "12"]);
-  expect([job() === box, document.activeElement === box]).toEqual([true, true]);
+  await type(job(), "12");
+  expect([asked(), ggo(), took()]).toEqual([ASKED, true, []]);
+  await free(); // 開く前に頼んだ、最近の動き
+  await later(600);
+  expect([asked(), ggo(), took()]).toEqual([ASKED, true, []]);
   hold = [];
-  enter(box);
+  enter(job());
   expect(document.activeElement).toBe($("ggo"));
   await click($("ggo"));
-  expect(names()).toEqual(["save_stock_count", "get_product", "list_stock_history"]);
+  expect(took()).toEqual([COUNTED(12, TODAY), PRODUCT("K-1"), RECENT("K-1")]);
 });
 const COUNTED = (n: number, date: string) => [
   "save_stock_count",
   { request: { product_code: "K-1", count_value: n, business_date: date } },
 ];
-const MOVED = (date: string) => query({ product_codes: ["K-1"], date_from: date });
 it.each<[string, How | ""]>([
   ["決める", ""],
   ["離れて戻ってから決める", ""],
@@ -1757,14 +1713,14 @@ it.each<[string, How | ""]>([
   ["書けずに返事を失った後の「もう一度保存」", "gone"],
   ["書けたのに返事を失った後の「もう一度保存」", "wrote"],
 ])(
-  "REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 日をまたいだ打ちかけの数は、今日の数にしない。商品と出入りを読み直し、打ち直せば決められる（%s）",
+  "REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 日をまたいだ打ちかけの数は、今日の数にしない。商品を読み直し、打ち直せば決められる（%s）",
   async (way, how) => {
     world.rows = [mv("disposed", "K-1", 2, -1, 9, { ref: 1 })];
     await open();
     await goodsRow(1);
     await press("gpane", "在庫数を直す");
     await type(job(), "5");
-    expect([note(), ggo()]).toEqual(["今日、1玉捨てました。", true]);
+    expect(ggo()).toBe(true);
     if (how) {
       next = [["save_stock_count", how]];
       await click($("ggo"));
@@ -1775,20 +1731,17 @@ it.each<[string, How | ""]>([
       vi.setSystemTime(Date.now() + DAY);
       routes.goods.back?.();
       await settle();
-      expect([job()?.value, note(), alert()]).toEqual(["5", "", ""]);
+      expect([job()?.value, alert()]).toEqual(["5", ""]);
     }
     took();
-    hold = ["list_stock_history"];
     await click($(how ? "lostdo" : "ggo"), way.startsWith("離れて") ? 0 : DAY);
-    // 打った日のまま送るので、裏側が断る。前の日に書けていたかもしれないので、商品も読む。出入りは、今日の分
-    expect(took()).toEqual([COUNTED(5, TODAY), PRODUCT("K-1"), MOVED(NEXT)]);
-    expect([alert(), job()?.value, note(), ggo()]).toEqual([LATE, "5", "", false]);
-    await free();
-    hold = [];
-    // 読み終えても、打ち直すまでは決められない
+    // 打った日のまま送るので、裏側が断る。前の日に書けていたかもしれないので、商品も読む
+    expect(took()).toEqual([COUNTED(5, TODAY), PRODUCT("K-1")]);
+    expect([alert(), job()?.value, ggo()]).toEqual([LATE, "5", false]);
+    // 打ち直すまでは決められない
     enter(job());
     await click($("ggo"));
-    expect([alert(), note(), ggo(), names()]).toEqual([LATE, "", false, []]);
+    expect([alert(), ggo(), names()]).toEqual([LATE, false, []]);
     // 書けていたら、棚に在る 9 へ直す。今の数と同じとは言わない
     const [was, n] = how === "wrote" ? [5, 9] : [9, 4];
     await type(job(), String(n));
@@ -1887,46 +1840,22 @@ it.each(
     expect([parts(), shown().filter(Boolean)]).toEqual([["甲社（問屋なし） 1商品"], ["糸3"]]);
   },
 );
-it("REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 開いたまま日が替わり、替わった後に打った数は、出入りを読み直してから、今日の数として決められる", async () => {
+it("REQ-205・SPEC-STK-CNT-D5 / UI-HIST-D7: 開いたまま日が替わり、替わった後に打った数は、今日の数として、すぐ決められる", async () => {
   world.rows = [mv("disposed", "K-1", 2, -1, 9, { ref: 1 })];
   await open();
   await goodsRow(1);
   await press("gpane", "在庫数を直す");
   vi.setSystemTime(Date.now() + DAY);
-  hold = ["list_stock_history"];
   took();
   const box = job();
   box?.focus();
   await type(box, "5");
-  expect([took(), note(), ggo()]).toEqual([[MOVED(NEXT)], "", false]);
-  await free();
-  hold = [];
-  await type(box, "6"); // 同じ日のうちは、読み直さない
   expect([names(), ggo(), alert()]).toEqual([[], true, ""]);
+  await type(box, "6");
   expect([job() === box, document.activeElement === box]).toEqual([true, true]);
   await click($("ggo"));
   expect(took()[0]).toEqual(COUNTED(6, NEXT));
 });
-it("REQ-303 / UI-HIST-D7: m の商品の出入りと、前の商品の遅れた返事", async () => {
-  world.rows = [
-    mv("received", "K-2", 1, 550, 1250),
-    mv("disposed", "K-2", 2, -25, 700, { ref: 1 }),
-    mv("received", "K-1", 3, 2, 9),
-  ];
-  await open();
-  hold = ["list_stock_history"];
-  await goodsRow(1);
-  await free();
-  await press("gpane", "在庫数を直す");
-  await goodsRow(0);
-  await press("gpane", "在庫数を直す");
-  await free(1); // 糸1 の分
-  expect([note(), ggo()]).toEqual(["", false]);
-  await free();
-  await free();
-  expect(note()).toBe("今日、5.5m届いて、0.25m捨てました。");
-});
-
 it("REQ-303 / UI-READ-D4: キーを出さず、会計・ばらした・紙の所を出さない", async () => {
   world.rows = SIX;
   world.lost = { 5: { key: "K-1", date: TODAY, cost: 31050, n: 1 } };
@@ -1960,50 +1889,4 @@ it("REQ-303 / UI-HIST-D1: 200 件を越えたら、全部の件数と、新し�
   world.total = undefined;
   await find("糸1");
   expect(will()).toBe("200件");
-});
-
-// ---- 今日の出入りの文
-/** 裏側の 1 行。数える物（数を直した・棚卸しで数えた）は、増減を持たない */
-const row = (
-  group: StockHistoryGroup,
-  n: number,
-  stock_unit: StockHistoryRow["stock_unit"] = "ball",
-): StockHistoryRow => {
-  const count = group === "adjusted" || group === "stocktaken";
-  return {
-    ...{ group, product_code: "P1", product_name: "糸", stock_unit },
-    item: {
-      ...{ kind: count ? "count" : "movement", business_date: "2026-12-28", saved_at: "" },
-      movement: count
-        ? null
-        : {
-            ...{
-              id: 1,
-              product_code: "P1",
-              movement_type: "receiving",
-              quantity: n,
-              stock_after: 0,
-            },
-            ...{ reference_type: null, reference_id: null, source: null, note: null },
-            created_at: "",
-          },
-      count: count ? { id: 1, count_value: n, stock_unit, stocktake_id: null, source: null } : null,
-    },
-  };
-};
-
-it.each<[string, StockHistoryRow[]]>([
-  ["今日、2玉届いて、1玉捨てました。", [row("disposed", -1), row("received", 2)]],
-  ["今日、5玉届きました。", [row("received", 2), row("received", 3)]],
-  ["今日、3玉捨てました。", [row("disposed", -1), row("disposed", -2)]],
-  // cm の整数のまま足してから直す（0.1m と 0.2m は、小数で足すと 0.30000000000000004m）
-  [
-    "今日、0.3m届いて、1.5m捨てました。",
-    [row("received", 10, "m"), row("received", 20, "m"), row("disposed", -150, "m")],
-  ],
-  // 文にするのは、届いた分と捨てた分だけ
-  ["", [row("adjusted", 5), row("stocktaken", 5), row("transferred", -1), row("registered", 2)]],
-  ["", []],
-])("REQ-303 / UI-HIST-D7: 今日の出入りの文「%s」", (text, rows) => {
-  expect(todayText(rows)).toBe(text);
 });

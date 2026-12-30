@@ -125,9 +125,8 @@ const retype = (e: HTMLInputElement | null, v: string) => {
   type(e, v);
 };
 const box = () => $("gpane").querySelector<HTMLInputElement>("[data-job]");
-const job = async (what: string, v: string) => {
+const job = (what: string, v: string) => {
   press(what);
-  await settle(); // 今日の出入りが届くまで、数を決めさせない（UI-HIST-D7）
   type(box(), v);
   click($("ggo"));
 };
@@ -163,7 +162,7 @@ const change = (id: string, v: string) => {
 /** 直したことが、裏側に書けた所まで */
 const reprice = async (k: number, key: string, v: number) => {
   pick(k);
-  await job("売価を変える", String(v));
+  job("売価を変える", String(v));
   expect(took()).toEqual([price(key, v)]);
   set(key, { selling_price: v });
   await ok({ warnings: [] });
@@ -171,7 +170,7 @@ const reprice = async (k: number, key: string, v: number) => {
 let ids = 100;
 const recount = async (k: number, key: string, v: number) => {
   pick(k);
-  await job("在庫数を直す", String(v));
+  job("在庫数を直す", String(v));
   took();
   set(key, { stock_quantity: v });
   await ok({ id: ++ids, stock: v });
@@ -179,7 +178,7 @@ const recount = async (k: number, key: string, v: number) => {
 };
 const discard = async (k: number, key: string, v: number, left: number) => {
   pick(k);
-  await job("廃棄・破損", String(v));
+  job("廃棄・破損", String(v));
   took();
   set(key, { stock_quantity: left });
   await ok({ record_id: ++ids });
@@ -264,7 +263,7 @@ const price = (key: string, v: number) => [
 it("UI-WRITE-D7・REQ-102: 売価。変えた値だけを送り、行と右の面に前の値と取り消すが残る。取り消すと前の売価を送る", async () => {
   await open();
   pick(1); // 同じ名の 2 行目
-  await job("売価を変える", "700");
+  job("売価を変える", "700");
   expect(took()).toEqual([price("K-2", 700)]);
   expect(row(1)).toEqual(["8玉", "510円", ""]);
   set("K-2", { selling_price: 700, stock_quantity: 9 });
@@ -314,7 +313,7 @@ it("UI-WRITE-D7・REQ-205: 在庫数を直す。今日の数を送り、取り�
 it("UI-WRITE-D3・D7、REQ-204・REQ-208: 廃棄。m は cm で送る。もう一度保存は同じ鍵。範囲で返れば、数え直しを頼む", async () => {
   await open();
   pick(3);
-  await job("廃棄・破損", "1.5");
+  job("廃棄・破損", "1.5");
   const [[cmd, a]] = took() as [string, { req: { idempotency_key: string } }][];
   const key = a.req.idempotency_key;
   const req = {
@@ -384,7 +383,7 @@ it("UI-WRITE-D1・D8: 取り消すを続けて押しても、送るのは 1 回�
 it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られたら、その商品の面に訳を出し、値も取り消すも残る", async () => {
   await open();
   pick(0);
-  await job("在庫数を直す", "9");
+  job("在庫数を直す", "9");
   took();
   await no(denied);
   expect([why(), box()?.value, row(0)[0]]).toEqual(["断る訳", "9", "3玉"]);
@@ -406,7 +405,7 @@ it("UI-WRITE-D3・D8: 断られたら欄の下に訳。取り消しが断られ�
 it("UI-WRITE-D7・REQ-205: 日をまたいで、もう一度保存しても、打った日のまま送る", async () => {
   await open();
   pick(0);
-  await job("在庫数を直す", "9");
+  job("在庫数を直す", "9");
   const first = took();
   await no(broken);
   vi.setSystemTime(new Date(2026, 11, 27, 9));
@@ -418,7 +417,7 @@ it("UI-WRITE-D7・REQ-205: 日をまたいで、もう一度保存しても、�
 it("UI-WRITE-D7・REQ-204: 廃棄も、日をまたいで、もう一度保存しても、打った日のまま送る", async () => {
   await open();
   pick(0);
-  await job("廃棄・破損", "1");
+  job("廃棄・破損", "1");
   const first = took();
   await no(broken);
   vi.setSystemTime(new Date(2026, 11, 27, 9));
@@ -429,7 +428,7 @@ it("UI-WRITE-D7・REQ-204: 廃棄も、日をまたいで、もう一度保存�
 it("UI-WRITE-D8: ほかから値が替わると、取り消すが消える。範囲の在庫は、多いほうまで廃棄できる", async () => {
   await open();
   pick(0);
-  await job("売価を変える", "700");
+  job("売価を変える", "700");
   took();
   set("K-1", { selling_price: 700 });
   await ok({ warnings: [] });
@@ -458,7 +457,7 @@ it("UI-WRITE-D1・D8: 右の面のボタンの 2 回目は、替わった中身�
   expect(took()).toEqual([["set_discontinued", { productCode: "K-1", discontinued: false }]]);
   set("K-1", { is_discontinued: false });
   await ok();
-  await job("売価を変える", "700");
+  job("売価を変える", "700");
   took();
   set("K-1", { selling_price: 700 });
   await ok({ warnings: [] });
@@ -485,7 +484,7 @@ it.each([broken, new Error("届かない")])(
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     unread = e;
     pick(3);
-    await job("廃棄・破損", "1");
+    job("廃棄・破損", "1");
     took();
     expect(reload).not.toHaveBeenCalled();
     await ok({ record_id: 1 });
@@ -499,7 +498,7 @@ it.each([broken, new Error("届かない")])(
 it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、裏側の値。取り消した後も同じ", async () => {
   await open();
   pick(0);
-  await job("在庫数を直す", "9");
+  job("在庫数を直す", "9");
   took();
   set("K-1", { stock_quantity: 8 }); // 待つ間に 1 玉売れた
   await ok({ id: 1, stock: 9 });
@@ -513,7 +512,7 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
     "2玉",
     "糸1の記録を取り消しました。今の在庫は2玉です。",
   ]);
-  await job("廃棄・破損", "1");
+  job("廃棄・破損", "1");
   took();
   set("K-1", { stock_quantity: 1 });
   await ok({ record_id: 5 });
@@ -530,7 +529,7 @@ it("UI-WRITE-D7・D8: 書けた後の在庫は、画面の引き算でなく、�
 it("UI-WRITE-D8: もう取り消してあって断られたら、訳を出し、今の値にする", async () => {
   await open();
   pick(0);
-  await job("廃棄・破損", "1");
+  job("廃棄・破損", "1");
   took();
   set("K-1", { stock_quantity: 2 });
   await ok({ record_id: 5 });
@@ -670,7 +669,7 @@ it("UI-WRITE-D11 の 4: 取り消しを断られた後の、商品の読取り�
   await open();
   const { shut } = await import("../start");
   pick(0);
-  await job("廃棄・破損", "1");
+  job("廃棄・破損", "1");
   took();
   await ok({ record_id: 5 });
   undo("廃棄・破損");
@@ -765,7 +764,6 @@ it("UI-WRITE-D7: 絞り込みを開いている間は、見えない売価や数
     pick(k);
     press(what);
     type(box(), v);
-    await settle(); // 今日の出入りが届くまで、数え直しは決められない
     filter();
     expect([what, $("ggo").hidden, said()]).toEqual([what, true, "7商品"]);
     click($("ggo"));
@@ -777,7 +775,7 @@ it("UI-WRITE-D7: 絞り込みを開いている間は、見えない売価や数
 it("UI-WRITE-D1・D3: 打った数を断られた後も、続けて押した 1 回は受けない。打った字と訳は残る", async () => {
   await open();
   pick(0);
-  await job("在庫数を直す", "9");
+  job("在庫数を直す", "9");
   took();
   await no(denied);
   press("やめる", 100);
@@ -853,7 +851,7 @@ it("UI-WRITE-D7・REQ-205: 「在庫数を直す」の欄は、今の数を選�
     { request: { product_code: "K-2", count_value: n, business_date: "2026-12-26" } },
   ];
   pick(1);
-  await job("在庫数を直す", "12");
+  job("在庫数を直す", "12");
   expect(took()).toEqual([sentAs(12)]);
   set("K-2", { stock_quantity: 12 });
   await ok({ id: 1, stock: 12 });
@@ -1048,7 +1046,7 @@ it("UI-WRITE-D7: 在庫が範囲の商品は、売価・廃番を書いた後と
       "の廃番をやめました。",
     ],
   ] as const) {
-    if (what === "売価") await job("売価を変える", "700");
+    if (what === "売価") job("売価を変える", "700");
     else press("廃番");
     took();
     set("K-3", o);
@@ -1472,7 +1470,6 @@ it.each(
     await open();
     pick(0);
     press(what);
-    await settle(); // 今日の出入りが届くまで、数を決めさせない（UI-HIST-D7）
     const e = box() ?? $("q");
     const ways: [way: string, go: () => unknown][] = [
       [

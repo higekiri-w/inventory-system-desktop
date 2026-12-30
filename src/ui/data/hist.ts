@@ -8,26 +8,10 @@ import {
 } from "../../lib/bindings";
 import { dayName, ymd } from "../shared";
 import { itemOf, now } from "./box";
-import { UNIT } from "./goods";
 import { whyOf } from "./load";
 import type { Happened } from "./types";
 
 export type { StockHistoryGroup, StockHistoryKind };
-
-/** 裏側の整数を、画面の数に。m の商品は cm で来る */
-const shownIn = (unit: StockHistoryRow["stock_unit"], n: number) => (unit === "m" ? n / 100 : n);
-
-/** 1 商品の、今日の `list_stock_history` の行を受けて「今日、2玉届いて、1玉捨てました。」を返す。届いた分も捨てた分も無ければ空の字（UI-HIST-D7） */
-export function todayText(rows: StockHistoryRow[]): string {
-  const sum = (group: StockHistoryRow["group"]) => {
-    const v = rows.filter((r) => r.group === group);
-    const n = v.reduce((a, r) => a + Math.abs(r.item.movement?.quantity ?? 0), 0);
-    return n ? `${shownIn(v[0].stock_unit, n)}${UNIT[v[0].stock_unit]}` : "";
-  };
-  const [got, lost] = [sum("received"), sum("disposed")];
-  if (!got && !lost) return "";
-  return `今日、${got && `${got}届${lost ? "いて、" : "きました。"}`}${lost && `${lost}捨てました。`}`;
-}
 
 /** 何があったか。裏側の group だけから決める（UI-HIST-D4） */
 export const WHAT: Record<StockHistoryGroup, string> = {
@@ -47,7 +31,7 @@ const recordOf = ({ group, item: { movement: m, count } }: StockHistoryRow) => {
 export function toRow(r: StockHistoryRow & { sample?: Partial<Happened> }): Happened {
   const { kind, business_date: date, saved_at, movement: m, count } = r.item;
   const [saved, time = ""] = saved_at.split("T");
-  const n = (v: number) => shownIn(r.stock_unit, v);
+  const n = (v: number) => (r.stock_unit === "m" ? v / 100 : v); // m の商品は cm で来る
   return {
     i: itemOf(r.product_code, r.product_name, r.stock_unit),
     ...{ kind, group: r.group, record: recordOf(r), what: WHAT[r.group] },
