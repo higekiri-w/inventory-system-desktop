@@ -377,6 +377,36 @@ function folds() {
   }
 }
 
+/** 取り消す前のダイアログの「記録」の行。全角の空きでだけ折れ、1 かたまりは、いちばん狭い窓でも 1 行に入る（UI-WRITE-D12） */
+function asked(record) {
+  const win = Math.min(...SIZES.map(([v]) => v));
+  const text = css.replaceAll("90vw", `${0.9 * win}px`);
+  d.querySelector("style").textContent = solve(text, { win, list: 0, pane: 0, z: 1 });
+  const style = (e) => x.w.getComputedStyle(e);
+  const w = (e, t = e.textContent) => sum([...t].map(NOTO)) * px(style(e).fontSize);
+  const [name, all] = $("arows").querySelectorAll(".all");
+  assert.equal(all.textContent, record);
+  assert.equal(name.querySelector(".nw"), null, "長い商品の名が、折れない");
+  const words = [...all.children];
+  assert.deepEqual(
+    words.map((e) => e.textContent),
+    record.split("　"),
+    "「記録」の行が、空きでない所で折れる",
+  );
+  const box = style($("arows"));
+  const names = [...$("arows").querySelectorAll("dt")];
+  const room =
+    px(style($("adlg")).width) -
+    sum([box.paddingLeft, box.paddingRight, box.gap.split(" ").at(-1)].map(px)) -
+    Math.max(...names.map((e) => w(e) + px(style(e).marginRight)));
+  assert.notEqual(style(all).whiteSpace, "nowrap", "「記録」の行が、空きで折れない");
+  for (const e of words) {
+    assert.equal(style(e).whiteSpace, "nowrap", `「${e.textContent}」が、途中で折れる`);
+    for (const t of [e.textContent, "99998 → 99998円"])
+      assert.ok(w(e, t) <= room, `「${t}」（${w(e, t).toFixed(1)}px）が、${room}px に入らない`);
+  }
+}
+
 let { d, $, click, put, ...x } = await open("", (js) => enlarge(js), 1366);
 // 左のメニュー。1 つの項目は 1 行（TD-2086）
 for (const e of d.querySelectorAll("nav button")) {
@@ -467,6 +497,18 @@ see(`#gpane ${act("loss")}`);
 put(one("#gpane [data-job]"), 1);
 click($("ggo"));
 see("#gpane [data-go=hist]", `#wpane ${act("wcancel")}`, "#ago");
+// 数も、直した幅も、cm まで在る m の商品
+go("goods");
+put($("q"), "ゴムひも");
+click(one("#list tr td"));
+for (const n of ["3997.5", "1998.75"]) {
+  click(one(`#gpane ${act("count")}`));
+  put(one("#gpane [data-job]"), n);
+  click($("ggo"));
+}
+click(one('#gpane [data-un="0"]'));
+asked("今日　数を直した　1998.75m（−1998.75m）");
+click($("astop"));
 // 売価を変えた結果の、「前」と「新しい」
 go("reprice");
 put($("xq"), "ファスナー 20cm 紺");

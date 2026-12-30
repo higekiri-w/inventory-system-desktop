@@ -468,11 +468,19 @@ function decided() {
   dlgopen("adlg", false);
   small?.go();
 }
+/** 全角の空きでだけ折る */
+const Chunks = ({ text: t }: { text: string }) =>
+  t.split("　").map((x, k) => (
+    <Fragment key={k}>
+      {k > 0 && "　"}
+      <span className="nw">{x}</span>
+    </Fragment>
+  ));
 const Line = ({ r: [name, now, after] }: { r: Question["rows"][number] }) => (
   <div>
     <dt>{name}</dt>
     {after === undefined ? (
-      <dd className="all">{now}</dd>
+      <dd className="all">{name === UNDO.what ? <Chunks text={now} /> : now}</dd>
     ) : (
       <>
         <dd className="nw">

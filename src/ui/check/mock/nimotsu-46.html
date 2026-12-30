@@ -2862,7 +2862,7 @@ $("cgo").addEventListener("click", () => { dlgopen("cdlg", false); cdo(cbtn, cte
 let abtn = null, arun = null, aout = false;  // aout は、ダイアログの外で押し始めた
 function askUndo(b, title, rows, run) {
   abtn = b; arun = run; aout = false; $("adlgt").textContent = title;
-  $("arows").innerHTML = rows.map(([t, a, c]) => `<div><dt>${t}</dt>${c === undefined ? `<dd class="all">${a}</dd>` : `<dd class="nw"><span class="vh">今 </span>${a}</dd><dd aria-hidden="true">→</dd><dd class="aft"><span class="vh">後 </span>${c}</dd>`}</div>`).join("");
+  $("arows").innerHTML = rows.map(([t, a, c]) => `<div><dt>${t}</dt>${c === undefined ? `<dd class="all">${t === "記録" ? a.split("　").map(x => `<span class="nw">${x}</span>`).join("　") : a}</dd>` : `<dd class="nw"><span class="vh">今 </span>${a}</dd><dd aria-hidden="true">→</dd><dd class="aft"><span class="vh">後 </span>${c}</dd>`}</div>`).join("");
   b.focus(); dlgopen("adlg", true); copened = Date.now(); $("adlgt").focus();
 }
 function askRecord(b, e, run) {

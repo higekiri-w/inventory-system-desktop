@@ -31,7 +31,7 @@ const MUST = [
   ["最近の動きの、4 桁の行", "#gpane .mv2 dd", "^−\\d{4}$", 1],
   ["最近の動きの、cm までの m の行", "#gpane .mv2 dd", "^1998\\.75m（−1998\\.75m）$", 1],
   ["ダイアログの、長い商品の名", "#arows > :first-child dd", "^.{17,}$", 1],
-  ["ダイアログの、cm までの m の記録", "#arows dd", "1998\\.75m（−1998\\.75m）$", 1],
+  ["ダイアログの、cm までの m の記録", "#arows .all .nw", "^1998\\.75m（−1998\\.75m）$", 1],
   ["ダイアログの、範囲の在庫", "#arows .aft", "\\d〜\\d", 1],
   ["ダイアログの、5 桁の売価", "#arows .aft", "\\d{5}円$", 1],
   ["商品の一覧の黄色の印", "#list .mk", ".", 1],
@@ -58,10 +58,11 @@ function* measure(w, fields, found) {
   const root = [...d.querySelectorAll("dialog")].find((x) => x.open) ?? d.body;
   const styles = new Map();
   const style = (e) => styles.get(e) ?? styles.set(e, w.getComputedStyle(e)).get(e);
-  // 隠れた画面の中へは下りない。ほかの画面も、隠れたまま全部 DOM に在る
+  // 隠れた画面と、読み上げにだけ出す字（.vh）の中へは下りない。ほかの画面も、隠れたまま全部 DOM に在る
   const [parts, texts] = [[], []];
   const walker = d.createTreeWalker(root, 5, (n) =>
-    n.nodeType === 1 && n.matches("[hidden], dialog:not([open]), script, style, option, datalist")
+    n.nodeType === 1 &&
+    n.matches("[hidden], dialog:not([open]), .vh, script, style, option, datalist")
       ? NodeFilter.FILTER_REJECT
       : NodeFilter.FILTER_ACCEPT,
   );
@@ -247,17 +248,9 @@ function* measure(w, fields, found) {
     const word = e.matches(
       ".mv h3, .mv2 dt span, .slim:not(.mv2) div:has(.act) :is(dt, .rowb > span), .mv2 .nw, #arows :is(dt, .nw, .aft)",
     );
-    if (e.matches("#adlg button") && parseFloat(style(e).height) !== 48)
+    // 「小さい」は 0.9 倍なので、browser が丸めて 47.99px になる
+    if (e.matches("#adlg button") && !(Math.abs(parseFloat(style(e).height) - 48) <= 0.5))
       found("誤り", nameOf(e), `ダイアログのボタンの高さが ${style(e).height}`, 48);
-    // 「記録」の行は、全角の空きでだけ折ってよい。上の行は商品の名で、語の途中で折れてよい
-    if (e.matches("#arows > :nth-child(2) .all") && e.getClientRects().length)
-      for (const m of e.textContent.matchAll(/[^\u3000]+/g)) {
-        range.setStart(e.firstChild, m.index);
-        range.setEnd(e.firstChild, m.index + m[0].length);
-        const v = [...range.getClientRects()];
-        const px = v.at(-1).top - v[0].top;
-        if (px > 1) found("誤り", nameOf(e.closest("dl")), `「${m[0]}」が途中で折れる`, px);
-      }
     if ((!word && !e.matches(".mk")) || !e.isConnected || !e.getClientRects().length) continue;
     range.selectNodeContents(e);
     const lines = [...range.getClientRects()];
@@ -307,7 +300,8 @@ function selfCheck(win) {
 ${search("room", 50, 40)}${search("tight", 100, 0)}${search("short", 650, 60)}${named("half", 250, 48)}${named("half0", 310, 0)}
 <span id="dots" ${at(400, 50, `${cut};overflow:hidden;text-overflow:ellipsis`)}>見本の長い名</span><span ${at(462, 50, "white-space:nowrap")}>右1</span>
 <span id="long" ${at(400, 100, cut)}>見本の長い名</span><span ${at(462, 100, "white-space:nowrap")}>右2</span>
-<span id="yen" ${at(600, 100, cut)}>99,999円</span>
+<span id="yen" ${at(600, 100, cut)}>99,999円</span><span class="vh" id="aloud" ${at(800, 100, "width:1px;height:1px;overflow:hidden;white-space:nowrap")}>99,999円</span>
+<div id="adlg"><button id="h476" ${at(400, 180, "height:47.6px")}>高い</button><button id="h40" ${at(500, 180, "height:40px")}>低い</button></div>
 <div id="list" ${at(0, 150, "width:60px;height:60px;overflow:auto")}><div style="width:900px;height:9000px"></div><button id="inlist">中</button></div>
 <div class="mv"><h3 id="fold" ${at(0, 400, "margin:0;width:60px")}>最近の動き</h3><h3 id="flat" ${at(200, 400, "margin:0;width:60px;white-space:nowrap")}>最近の動き</h3></div>
 <span class="mk" id="thick" ${at(400, 400, "font-size:18px;padding:0")}>値札がまだ</span><span class="mk" id="even" ${at(600, 400, "font-size:18px;line-height:1.17;padding:0 6px .075em")}>値札がまだ</span>
@@ -372,9 +366,17 @@ ${tall(0, 526)}${tall(300, 500)}
       /右[12]/,
     ],
     [
-      "箱からはみ出す金額を「誤り」に出し、「…」で切った名は数えない",
-      has("誤り #yen", "箱からはみ出す") && !has("#dots", "箱からはみ出す"),
-      /#(yen|dots)/,
+      "箱からはみ出す金額と名を見つけ、「…」で切った名と、読み上げにだけ出す字は数えない",
+      has("誤り #yen", "箱からはみ出す") &&
+        has("#long", "箱からはみ出す") &&
+        !has("#dots", "箱からはみ出す") &&
+        !has("#aloud"),
+      /#(yen|long|dots|aloud)/,
+    ],
+    [
+      "低いダイアログのボタンだけを見つけ、0.5px までの丸めは数えない",
+      has("誤り #h40", "高さ") && !has("#h476", "高さ"),
+      /#h4/,
     ],
     [
       "窓の外のボタンと、下の帯の字だけを見つけ、一覧の中は数えない",
