@@ -93,7 +93,7 @@
 - [画面: バックアップから戻す](function-design/51-ui-restore.md) — 一覧、確かめ、失敗の 3 つの見せ方、戻した後の窓の読み直し、とる時刻（UI-RST-D1〜D4・D6）
 - [画面: 店のデータへ書く](function-design/52-ui-write.md) — 送って返事を受ける形、失敗と断り、もう一度保存、取引先の統合と取り消し、確認の窓、書く物の列と窓の ×（UI-WRITE-D1〜D11）
 - [画面: 仕入れを、店のデータに入れる](function-design/53-ui-receiving.md) — 途中の自動の保存、番号で足す商品、在庫に入れる、消す・取り消す（UI-RCV-D1〜D6）
-- [画面: 在庫の履歴](function-design/56-ui-history.md) — 読む件数と期間、探す商品、遅れて来た返事、取り消せる記録、最近の動きと今日の出入り（UI-HIST-D1〜D7）
+- [画面: 在庫の履歴](function-design/56-ui-history.md) — 読む件数と期間、探す商品、遅れて来た返事、取り消せる記録、最近の動きと「在庫数を直す」（UI-HIST-D1〜D7）
 
 ほかの画面の設計書は、その画面をつなぐ PR が組ごとに書く（[D-200](decision-log.md)）。それまでの正本は、`src/ui/check/` の下絵と検査。
 
