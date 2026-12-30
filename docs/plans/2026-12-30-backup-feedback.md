@@ -29,6 +29,7 @@ Goal Invariant:
 ### 失敗定義
 
 - とれていないのに「バックアップしました」が出ている。前にとれた時の結果が、次の失敗の後に残るのも同じ。
+- 今とった物と、同じ分の別のバックアップが、同じ時刻に見える。
 - とれた結果を閉じると、まだ閉じていない「戻しました」の結果まで消える。
 - 商品の名や保存先の長い字が、右の枠からはみ出す。
 
@@ -68,9 +69,9 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | `src/ui/words.ts` | 足す文と替える文。#484 が同じ file を作るので、後から入るほうが合わせる |
 | `src/ui/next.css` | 足した所に `#upane` の 2 行。題は `min(24px, 9.9cqi)`、題と文は `word-break: auto-phrase`。消えた商品の行は `flex-wrap: wrap` と `column-gap: 12px`、番号は右へ寄せる |
 | `src/ui/check/restore.test.ts`・`port.test.ts` | T1〜T5。下絵に足した CSS の写しに、同じ 2 行 |
-| `src/ui/check/tour.mjs`・`sample/back.ts` | とって閉じる道。見本でとった物が、とるたびに違う名で一覧に出ること |
-| `docs/function-design/51-ui-restore.md`・`docs/FUNCTION_DESIGN.md` | UI-RST-D7 を足す。D4 の題とラベルの文、D6 の「戻した結果が出ている間は」（とれた結果の間も、決まりを出さない）を直す。索引の番号 |
-| `docs/adr/2026-12-18-square-register.md` | ラベルの文の写し 1 か所と、「剥がす」の 1 か所 |
+| `src/ui/check/kinds.json`・`tour.mjs`・`sample/back.ts` | 覚える物 `backup made`、とって閉じる道。見本でとった物が、とるたびに違う名で一覧に出ること |
+| `docs/function-design/51-ui-restore.md`・`docs/FUNCTION_DESIGN.md` | UI-RST-D7 を足す。D1 の「同じ分の物が 2 つ在るときだけ、秒も出す」に、今とった物も数えることを足す。D4 の題とラベルの文、D6 の「戻した結果が出ている間は」（とれた結果の間も、決まりを出さない）を直す。索引の番号 |
+| `docs/adr/2026-12-18-square-register.md` | ラベルの文の写し 1 か所と、「剥がす」の 1 か所。「復元の後の番号に残る限界」の 5 の「刷り直せば済む」を「ラベルをはがせば済む」に替える |
 | `docs/acceptance-rehearsal.md` | 下の帯の文 2 か所、「…に戻しました」2 か所、「「新しいバックアップ」の右が」1 か所、ラベルの文 1 か所 |
 | `docs/backlog.md` | 済む項目（TD-1986 の行）を消す |
 | `docs/function-design/90-traceability.md` | 試験の名から作り直す（生成） |
@@ -79,7 +80,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 ### 決めること（51 へ UI-RST-D7 として書く）
 
-1. 「今すぐバックアップ」でとれたら、右の枠を、題「バックアップしました」・とった時刻・「閉じる」に替え、焦点を題へ移す。時刻は、とれた返事の `file_name`（形は 71 §71.4）から出し、一覧を待たない。一覧が読めて、同じ分の物がほかに在れば、一覧の行と同じに秒も出す。
+1. 「今すぐバックアップ」でとれたら、右の枠を、題「バックアップしました」・とった時刻・「閉じる」に替え、焦点を題へ移す。時刻は、とれた返事の `file_name`（形は 71 §71.4）から出し、一覧を待たない。一覧に、同じ分で別の名の物が在れば、結果とその行の両方に秒を出す。一覧に今とった物が出なくても同じで、結果を閉じるか行を選んだ後も続ける。
 2. 外れるのは、「閉じる」、次の「今すぐバックアップ」、一覧の行を選ぶ、画面に入り直す、のどれか。時間では消さない。次をとる間と、とれなかった後には残らない。
 3. 戻した結果が出ている間にとったら、とれた結果を上に出す。閉じると、戻した結果に戻る。
 4. 下の帯には、とれた文を出さない。失敗の文と出る所は変えない。
@@ -88,7 +89,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 ## Acceptance Criteria
 
 - AC1: `npm test -- src/ui/check/restore.test.ts` が exit 0。T1〜T5 を含む。
-- AC2: Test Plan の誤り M1〜M17 を 1 つずつ入れると、AC1 の command（M16・M17 は `src/ui/check/port.test.ts`）で名指しの試験が `AssertionError` で落ち、戻すと exit 0。
+- AC2: Test Plan の誤り M1〜M19 を 1 つずつ入れると、AC1 の command（M16・M17 は `src/ui/check/port.test.ts`）で名指しの試験が `AssertionError` で落ち、戻すと exit 0。
 - AC3: `npm test`・`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm run build` が exit 0。
 - AC4: `rg -n '読んで商品が出ない|剥がす|バックアップをとりました|「新しいバックアップ」の右' docs src -g '!docs/plans/**' -g '!src/ui/check/mock/**'` が何も出さない。
 - AC5: `git diff --exit-code origin/main...HEAD -- src-tauri package.json package-lock.json src/ui/data src/ui/check/mock` が exit 0。
@@ -132,6 +133,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | 契約 ID | 設計正本の節 | 実装（Scope） | 自動 test | L3・非対象 |
 |---|---|---|---|---|
 | UI-RST-D7（新） | 51 | `take`・`Took`・`Detail`・`press`・`choose`・`arrive` | T1・T2 | L3-1 |
+| UI-RST-D1 | 51 | `when`。秒を出す時だけ。行の並びと読み直しは変えない | T1、在る D1 の試験 | 非対象 |
 | UI-RST-D4 | 51 | `Result`。題・並び・ラベルの文だけ。出す時と外れる時は変えない | T3、在る D4 の試験 | L3-2 |
 | UI-RST-D2 | 51 | `One`・`pair`。値は変えず、並びと折れる所だけ | T4、在る D2 の試験 | L3-2 |
 | UI-RST-D3 | 51 | `Step`・`press`。ボタンの日と時刻の折れる所だけ。段は変えない | T5、在る D3 の試験 | L3-2 |
@@ -140,7 +142,6 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | D-215 の 2・3 | decision-log | 変えない。同じ決まりに従う | T1・T2 | 非対象 |
 | D-208・D-220 | decision-log | 字の大きさは、上限を 18・24 のままにする | `port.test.ts` の CSS の検査 | AC6 |
 
-除外: UI-RST-D1（一覧）は、とった後の読み直しも行の出し方も変えない。
 
 ## Test Plan
 
@@ -148,7 +149,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 
 | Contract | Failure Mode | Test Type | Test Name | Would fail if... |
 |---|---|---|---|---|
-| UI-RST-D7 の 1・2・4 | とれたことに気づかない。時刻が空のまま。前の「しました」が、次の失敗の後に残る | integration（画面） | T1 在る「今すぐバックアップ」。待つ間 → とれた → 一覧が遅れて届く → 断り → 失敗 → もう一度保存でとれ、一覧は読めない | M1 次をとる前に外さない。M6 焦点を題へ移さない。M9 時刻を一覧から引く |
+| UI-RST-D7 の 1・2・4 | とれたことに気づかない。時刻が空のまま。前の「しました」が、次の失敗の後に残る。同じ分の別の物を、今とった物と取り違えて戻す | integration（画面） | T1 在る「今すぐバックアップ」。待つ間 → とれた → 一覧が遅れて届く → 断り → 失敗 → もう一度保存で 20 秒にとれ、このパソコンの一覧だけ読めず、USB メモリに 10 秒の物が在る → その行を選び、戻すボタンまで進む | M1 次をとる前に外さない。M6 焦点を題へ移さない。M9 時刻を一覧から引く。M18 今とった物を、一覧の行の秒に数えない。M19 行を選ぶと、今とった物を忘れる |
 | UI-RST-D7 の 2・3 | 閉じても残る。閉じると戻した結果まで消えるか、逆に閉じない。同じ分に自動の 1 本が重なると、どれか分からない | 同 | T2「とれた結果は、閉じるか、行を選ぶか、入り直すと外れる」（足す）。終わりに、戻す前の物 10 秒・自分の 20 秒・自動の 30 秒 → 閉じる → 断り → 閉じる | M2 行を選んでも外さない。M3 入り直しても外さない。M4 「閉じる」が両方を消す。M5 帯に文が在ると、戻した結果を閉じない。M7 戻した結果を先に出す。M8 秒を省く |
 | UI-RST-D4 | 題が前の形に戻る。前の文が残る | 同 | T3 在る「読み直した後に、結果と…」 | M14 ラベルの前の文。M15 題に日と時刻を入れる |
 | UI-RST-D2 | 「1月5日 16」と「時00分」に折れる。秒が列に入らない | 同 | T4 在る「今と戻した後を並べる」 | M10 確かめの表を横に並べる。M11 日と時刻を 1 つの字で出す |
