@@ -238,6 +238,8 @@ export const commands = {
 	// 操作ログ一覧を取得する（§43.5）
 	listLogs: (query: LogQuery) => typedError<PaginatedResult<OperationLog>, CmdError>(__TAURI_INVOKE("list_logs", { query })),
 	listLogOperationTypes: () => typedError<string[], CmdError>(__TAURI_INVOKE("list_log_operation_types")),
+	// 画面の側の例外を、診断ログに 1 行残す（§43.5.2）
+	recordUiFailure: (text: string) => typedError<null, CmdError>(__TAURI_INVOKE("record_ui_failure", { text })),
 	// バックアップを作成する（§43.6）
 	createBackup: () => typedError<BackupResult, CmdError>(__TAURI_INVOKE("create_backup")),
 	// 自動の控えをとれない状態が続いていれば、その始まりと文を返す（§43.7）

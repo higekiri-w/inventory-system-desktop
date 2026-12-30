@@ -345,6 +345,7 @@ fn export_bindings_to(bindings_path: &std::path::Path) -> Result<(), String> {
         cmd::settings_cmd::update_setting,
         cmd::settings_cmd::list_logs,
         cmd::settings_cmd::list_log_operation_types,
+        cmd::settings_cmd::record_ui_failure,
         cmd::settings_cmd::create_backup,
         cmd::settings_cmd::get_auto_backup_failure,
         cmd::settings_cmd::get_backup_screen_state,
@@ -1672,7 +1673,8 @@ pub fn run() {
                 retention_days: 30,
                 file_prefix: "app".to_string(),
             };
-            if let Err(e) = mnt::diagnostic_log::init_diagnostics(&log_config) {
+            let version = app.package_info().version.to_string();
+            if let Err(e) = mnt::diagnostic_log::init_diagnostics(&log_config, &version) {
                 eprintln!("警告: 診断ログの初期化に失敗しました: {}", e);
             }
 
@@ -1798,6 +1800,7 @@ pub fn run() {
             cmd::settings_cmd::update_setting,
             cmd::settings_cmd::list_logs,
             cmd::settings_cmd::list_log_operation_types,
+            cmd::settings_cmd::record_ui_failure,
             cmd::settings_cmd::create_backup,
             cmd::settings_cmd::get_auto_backup_failure,
             cmd::settings_cmd::get_backup_screen_state,
