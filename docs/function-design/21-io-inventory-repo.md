@@ -49,7 +49,7 @@ pub(crate) fn max_stock_count_id(conn: &DbConnection) -> Result<i64, DbError>
 ```rust
 // movement の行（MovementRecord〈source は None〉・business_date・initial_stock・product_name・stock_unit）。並べない
 pub(crate) fn list_history_movements(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryMovementRow>, DbError>
-// 取り消していない計数の行（id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name）。並べない
+// 取り消していない計数の行（id・count_value・business_date・counted_at・stock_unit・stocktake_id・product_code・product_name・stock_change）。並べない
 pub(crate) fn list_history_counts(conn: &DbConnection, filter: &HistoryFilter) -> Result<Vec<HistoryCountRow>, DbError>
 ```
 
