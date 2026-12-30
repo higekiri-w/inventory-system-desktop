@@ -95,11 +95,30 @@ function small(d, style) {
   same("「閉じる」", "高さ", style(astop).height, "48px");
   if (style(astop).backgroundColor === RED) bad.add("「閉じる」まで塗ってある");
 }
+/** e に当たる決まりのうち、いちばん強い物の prop の値。happy-dom は :not(#_) の強さを数えないので、ここで数える。:is の中は、1 つ目の候補で数える */
+function winner(e, css, prop) {
+  let best = [[-1], ""];
+  for (const [, all, body] of css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const value = new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`).exec(body)?.[1].trim();
+    if (!value || /^\s*@/.test(all)) continue;
+    for (const one of all.split(/,(?![^(]*\))/)) {
+      if (/::|:focus|:active/.test(one) || !e.matches(one.trim())) continue;
+      const flat = one.replace(/:(?:is|not)\(([^(),]*)[^()]*\)/g, "$1");
+      const power = [/#[\w-]+/g, /\.[\w-]+|\[[^\]]*\]|:[\w-]+/g, /(?:^|[\s>+~])[a-z]\w*/g].map(
+        (re) => (flat.trim().match(re) ?? []).length,
+      );
+      const at = power.findIndex((n, k) => n !== (best[0][k] ?? 0));
+      if (best[0][0] < 0 || at < 0 || power[at] > best[0][at]) best = [power, value];
+    }
+  }
+  return best[1];
+}
 const styled = new Map(); // 題 → 1 度見た
 function look(w, at) {
   const d = w.document;
-  const css = d.querySelector("style");
-  const was = css.textContent;
+  const was = d.querySelector("style").textContent;
   const style = (e) => w.getComputedStyle(e);
   finders(d, style);
   const head = d.querySelector("main:not([hidden]) .sheet thead th");
@@ -120,9 +139,18 @@ function look(w, at) {
   if (at === "cdlg") headings(d, style);
   else {
     small(d, style);
-    css.textContent = was.replaceAll(":hover", ""); // 載せた時。薄い赤に負けると、白い字が読めない
-    small(d, style);
-    css.textContent = was;
+    const ago = d.getElementById("ago");
+    // 載せた時も塗りのまま。薄い赤に負けると、白い字が読めない
+    for (const [when, text] of [
+      ["ふだん", was.replace(/[^{}]*:hover[^{}]*\{[^{}]*\}/g, "")],
+      ["載せた時", was.replaceAll(":hover", "")],
+    ])
+      same(
+        `決めるボタン（${when}）`,
+        "勝つ決まりの地と字",
+        [winner(ago, text, "background(?:-color)?"), winner(ago, text, "color")],
+        ["var(--red)", "var(--paper)"],
+      );
   }
 }
 const valueOf = (e) => kinds.欄[kindOf.get(`欄 ${nameOf(e)}`)]?.入れる;
@@ -184,7 +212,7 @@ for (const at of [
   ...["在る", "無い"].map((x) => `まとまりが${x}確認の窓`),
   ...["#nopen", "#wkind", "#pdept", "#stime", "#vb"].map((x) => `探す欄の横 ${x}`),
   "画面の列の見出し",
-  "決めるボタン",
+  ...["決めるボタン", "決めるボタン（載せた時）"],
 ])
   if (!looks.has(at)) bad.add(`${at} の見た目を、見ていない`);
 if (bad.size) {
