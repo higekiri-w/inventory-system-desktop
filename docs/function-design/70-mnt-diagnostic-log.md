@@ -111,7 +111,7 @@ fn init_diagnostics(config: &DiagnosticLogConfig, version: &str) -> Result<(), D
 - 版は、`tauri.conf.json` の `version`（`app.package_info()`）を `init_diagnostics` に渡す。行の番号は、版が分からないと、どの code の行か分からないためだ
 - 数を絞らない: panic は 1 回の操作か、60 秒に 1 回の時計で 1 つまで。時計が落ち続けても、1 日に 1,440 行
 
-**MNT-04-D4: 画面の側の失敗は、種類と場所だけを裏側へ送る**
+**MNT-04-D4: 画面の側の例外は、種類と場所だけを裏側へ送る**
 
 - 決定: 画面は `src/ui/data/fail.ts` の `tell` 1 つを通し、command `record_ui_failure`（[43](43-cmd-settings-log.md) §43.5.2）で 1 行を送る
 
@@ -119,11 +119,11 @@ fn init_diagnostics(config: &DiagnosticLogConfig, version: &str) -> Result<(), D
 |---|---|
 | 受けた所 | 呼ぶ code に書いた、決まった字（下の表） |
 | 今の画面 | 見えている `main` の `id`。画面を開く前は無し |
-| 種類 | `Error`・`TypeError`・`ReferenceError`・`RangeError`・`SyntaxError` のどれか。ほかの名の例外は `other`。例外でない物は `typeof` の答え |
-| 場所 | 呼び出しの跡から、アプリの file の名（英数字と `.`・`-`・`_` で、終わりが `.js`・`.ts`・`.tsx`）と行・桁だけを取り出した物。上から 5 つ。描く間の例外は、描いていた部品の場所も 1 つ |
+| 種類 | `Error`・`TypeError`・`ReferenceError`・`RangeError`・`SyntaxError` のどれか。ほかの名の例外は `other` |
+| 場所 | 呼び出しの跡（`stack`）の、例外の文より後ろから、アプリの file の名（英数字と `.`・`-`・`_` で、終わりが `.js`・`.ts`・`.tsx`）と行・桁だけを取り出した物。上から 5 つ。描く間の例外は、描いていた部品の場所も 1 つ |
 
-- **跡の行も、例外の文も、`name` も、そのまま送らない。** 跡は、例外の文に続く 1 つの字なので、文が 2 行以上だと、文と跡を見分けられない。商品の名や、読めない JSON の一部が入りうる。形に合わない所は捨てる
-- 裏側が断った物（`CmdError`）は送らない。裏側が、もう書いている（CMD-ERR-D1・§70.7.1）。文字だけの断り（引数の形の誤り）は、裏側の code を通っていないので、送る
+- **跡の行も、例外の文も、`name` も、そのまま送らない。** 文には、商品の名や、読めない JSON の一部が入りうる。`stack` は文と跡をつないだ 1 つの字で、行の形では見分けられない。中の `message` を探し、見つからなければ場所を送らない
+- **送るのは、例外（`Error`）だけ。** 裏側の断りは送らない。番号つきは、裏側がもう書いている（CMD-ERR-D1・§70.7.1）。文字の断りは、引数の形か command の名が合わない時だけで、型が先に見つける。起動の読取りは、`read` が断りを `Error` に替えるので、断られた時も `open` の 1 行が残る
 
 | 受けた所 | 場面 |
 |---|---|
@@ -131,16 +131,16 @@ fn init_diagnostics(config: &DiagnosticLogConfig, version: &str) -> Result<(), D
 | `draw` | 画面を描く間の例外。`createRoot` の `onCaughtError` で受ける。`Catch` は変えない |
 | `open`・`import`・`start` | 初めの読取りの失敗、画面の file を読み込めない、初めの画面を開けない（`main.tsx`） |
 | `close` | 窓の × を受けた後の例外（`main.tsx`） |
-| `read` | 読取りの返事が例外か、文字の断り（`data/load.ts` の `read`。バックアップの画面の読取りも通る） |
-| `lost`・`send` | 書込みの返事を失った、文字で断られた（`data/send.ts`） |
-| `reread` | 書けた後の読み直しの失敗（`data/goods.ts` の `askNow`） |
+| `read` | 読取りの例外（`data/load.ts` の `read`。バックアップの画面の読取りも通る） |
+| `lost` | 書込みの返事を失った（`data/send.ts`） |
+| `reread` | 書けた後の読み直しの例外（`data/goods.ts` の `askNow`） |
 | `draft` | 途中の仕入れ 1 件を開けない（`data/box.ts`） |
 | `restore` | 復元の、返事と結果の失敗（`data/backup.ts`） |
 
 - 例外を受けて捨てる所を新しく書く PR は、`tell` を通す。通さないのは、窓の × の受け口を置けない時（裏側へ話す口が壊れているので、送っても届かない）と、失敗しても見せる物が変わらない所（`fit.ts` の幅の記憶、印刷の窓）だけ
 - 同じ字は、窓を読み直すまで 1 回だけ送る。違う字も 50 件まで。描くたびに落ちる誤りが続いても、file を埋めない。2 回目からの時刻は残らない
 - 送るのに失敗しても、何もしない。`tell` は例外を投げず、画面にも何も出さない。送る失敗が、また `unhandledrejection` になって回り続けないようにするためだ
-- 呼ぶ所は、返事を待たない。**待つのは、すぐ後に窓を読み直す 2 か所（`askNow` と、復元の結果を置けない所）だけ**で、長くて 1 秒。読み直すと、送りかけの物が消えるためだ。この間は、もう窓が止まっている（UI-WRITE-D1・UI-RST-D3）ので、見え方は変わらない
+- 呼ぶ所は、返事を待たない。送り終える前に窓が替わると、残らないことがある
 - 書く物の列（52 の UI-WRITE-D11）には積まない。列が止まっている時こそ、残す物があるため
 - 場所は、まとめた後の file（`index-….js` の行と桁）で出る。名の印は中身で決まるので、版が分かる。元の code の場所は、同じ commit を source map つきで組み立て直して引く
 - 送る口を command にした訳: 今ある command に、字を残す物が無い。Tauri の event なら登録は要らないが、画面と裏側の口を `bindings.ts` の 1 つにそろえる形（ADR-002）から外れる。`tauri-plugin-log` は、依存が増え、例外の文もそのまま書く
@@ -154,7 +154,7 @@ fn init_diagnostics(config: &DiagnosticLogConfig, version: &str) -> Result<(), D
 | 商品の表と入庫の下書きに打った中身 | 入らない。種類だけを書く（CMD-ERR-D2、§70.7.1） |
 | 店の人の名、お客さんの名 | 入らない。アプリに入れる所が無い |
 | 商品の名と番号、CSV の列の名 | **入ることがある。** 裏側が断った文を、そのまま書くため（例: 「この番号は「（商品の名）」の店内コードです」。§70.7.1） |
-| 自動のバックアップが panic した訳 | **文も入る**（71 の MNT-01-D16、43 §43.7）。D3 の行とは別に、受けた所が書く |
+| 自動のバックアップと、レジの command（`off_runtime`）が panic した訳 | **文も入る**（71 の MNT-01-D16、43 §43.7、`cmd/register_link_cmd.rs`）。D3 の行とは別に、受けた所が書く |
 | そのほかの panic と、画面の側の例外 | 文は入らない（D3・D4） |
 | Windows の利用者の名 | 入ることがある。folder の path の中 |
 
