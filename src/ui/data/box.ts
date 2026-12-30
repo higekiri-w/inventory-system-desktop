@@ -11,6 +11,7 @@ import {
 } from "../../lib/bindings";
 import { R2, amount, dayName, have, today, ymd } from "../shared";
 import { on } from "../state";
+import { tell } from "./fail";
 import type { Win } from "../confirm";
 import { UNIT, all, askItem, askNow, key, moveStock, newItem, saveItem } from "./goods";
 import { sends } from "./price";
@@ -271,7 +272,10 @@ export const askBoxes = async (): Promise<Reply<Delivery[]>> => {
     if (r.status === "error") return r;
     more = r.data.length === PAGE;
     for (const x of r.data) {
-      const one = await askDraft(x.draft_id).catch(() => null);
+      const one = await askDraft(x.draft_id).catch((e: unknown) => {
+        void tell("draft", e);
+        return null;
+      });
       // 読めない 1 件で、ほかを失わない
       if (one?.status !== "ok") found.push({ ...blank(), bad: true });
       else if (one.data.d.lines.length) found.push(one.data.d);

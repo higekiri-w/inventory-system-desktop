@@ -3,6 +3,7 @@ import type { CmdError } from "../../lib/bindings";
 import { view } from "../parts";
 import { $ } from "../shared";
 import { S } from "../state";
+import { tell } from "./fail";
 
 export type Reply<T> = { status: "ok"; data: T } | { status: "error"; error: CmdError | string };
 /** 列の 1 件。相手と送る値は、積む時に決めて、ask の中に持つ */
@@ -162,8 +163,9 @@ function run<T>(job: Job<T>, me: Entry) {
         over();
         then(r);
       },
-      () => {
+      (e: unknown) => {
         over();
+        void tell("lost", e);
         lost();
       },
     );

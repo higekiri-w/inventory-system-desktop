@@ -35,6 +35,7 @@ function back(all: ProductWithRelations[], fail: number | string = 0) {
   const asked: ProductSearchQuery[] = []; // 商品を読む要求
   const state = { fail, waiting: "" };
   mockIPC(async (cmd, a) => {
+    if (cmd === "record_ui_failure") return null; // 失敗を残す口（70 の MNT-04-D4）。送った物の数に入れない
     calls.push(cmd);
     await new Promise((done) => setTimeout(done)); // 読む間の画面が描かれるのを待つ
     state.waiting = `${text(document.body)} ${document.getElementById("bootbox")?.className ?? ""}`; // 開いた後の読取りでは、もう無い

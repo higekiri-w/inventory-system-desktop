@@ -76,6 +76,7 @@ export const commands = {
   setSupplierDefaultWholesaler: () => reply(),
   mergePartners: () => reply(),
   undoPartnerMerge: () => reply(),
+  recordUiFailure: () => reply(),
   listSuppliersWithUsage: () => reply("", []),
   // 仕入れ。中身は画面の中の見本が持つ。問いは、開いている仕入れの締め日と、棚卸しの見本から
   // 数が 9998 の行が在れば、失敗する

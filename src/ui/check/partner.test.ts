@@ -201,6 +201,7 @@ async function open(o: Partial<typeof reads> = {}) {
     list_wholesalers: now.houses,
   };
   mockIPC((cmd, args) => {
+    if (cmd === "record_ui_failure") return null; // 失敗を残す口（70 の MNT-04-D4）。送った物の数に入れない
     if (cmd in READS) return READS[cmd];
     return new Promise((yes, not) => {
       sent.push({ cmd, args, ok: yes, no: not });

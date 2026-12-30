@@ -7,6 +7,7 @@ import {
 } from "../../lib/bindings";
 import { R2, today } from "../shared";
 import { on } from "../state";
+import { tell } from "./fail";
 import type { Reply } from "./send";
 import type { Item, Move } from "./types";
 
@@ -162,11 +163,12 @@ export const askItem = (i: Item): Promise<Reply<Partial<Item>>> =>
   });
 /** 書けた後に、その商品を読む。画面では計算しない（UI-WRITE-D7）。読めなければ、窓を読み直して、初めの読取りからやり直す */
 export const askNow = (i: Item): Promise<Reply<Partial<Item>>> => {
-  const again = () => {
+  const again = (e: unknown) => {
+    void tell("reread", e);
     window.location.reload();
     return new Promise<never>(() => undefined);
   };
-  return askItem(i).then((p) => (p.status === "error" ? again() : p), again);
+  return askItem(i).then((p) => (p.status === "error" ? again(p.error) : p), again);
 };
 export interface Wrote<T> {
   v: T;
