@@ -227,6 +227,7 @@ CI と merge の証拠は 3 段:
 Traceability check details (WF-TRACE-01..04): T1 = `docs/function-design/90-traceability.md` drift (ERROR, regenerate with `cd src-tauri && cargo run --bin generate_traceability`), T2 = REQ ID used by tests but missing from `docs/spec/requirements.md` (ERROR), T3 = REQ with zero tests and `coverage=required` (WARN only; `coverage=deferred` is excluded until implementation starts), T4 = count of FE test files without `REQ-NNN` / `UI-NN` references vs baseline, both directions (ERROR).
 
 - review のための copy は `git archive` でなく `git worktree add` で作る（起点が無いと PK1・PK4・PK5 が active な packet を決められず「起点を解決できない」の ERROR になる）。
+- 画面の lint が落ちたら、code を直す。後の 1 本（[D-254](decision-log.md) の 1）が入るまで、`eslint-suppressions.json` に触らない。減っても、そのまま通る。一覧に在る file の名を替える PR も、それまで出さない。その後は、減ったら `npx eslint . --prune-suppressions` を流す。文や関数をほかの file へ移したら、移した先に `--suppress-rule` を当ててから、同じ物を流す。
 - 生きた docs（`docs/**`・`AGENTS.md`・`CLAUDE.md`）に `path:行` の引用を新しく足すと doc check の FL が ERROR にする（D-125 の目的。archive・plans・research・dated の記録・decision-log と、commit を添えた backlog の行は除く。起点が取れなければ WARN）。節名・symbol・決定 ID で引く（[DOC_STYLE_GUIDE](DOC_STYLE_GUIDE.md) §1）。
 - CI routing は [ci.md](ci.md) の CI-TRIGGER-D1 と MG-D1〜D4 が正本。workflow=true は回帰 suite の意味で、Rust/frontend へ再昇格しない。hosted の run を CI の最終の根拠にし、通常の Ready・merge のためだけに full を反復しない。
 

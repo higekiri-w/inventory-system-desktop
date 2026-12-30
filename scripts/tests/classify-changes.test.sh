@@ -84,6 +84,14 @@ for path in src/features/example/view.tsx public/favicon.ico index.html package.
     assert_value "$output" unknown false
 done
 
+# MG-D4 / D-254: 一覧だけの差分は frontend だけを選ぶ。
+output="$(classify_paths eslint-suppressions.json)"
+assert_contract "$output"
+assert_value "$output" frontend true
+for key in rust workflow unknown; do
+    assert_value "$output" "$key" false
+done
+
 # MG-D4 / UI-USW-D5 の 6: T10 が窓の権限ファイルを直接読む。
 for path in src-tauri/src/lib.rs src-tauri/capabilities/secondary.json src-tauri/capabilities/default.json; do
     output="$(classify_paths "$path")"

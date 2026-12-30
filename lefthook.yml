@@ -16,7 +16,7 @@ pre-commit:
   commands:
     eslint:
       glob: "**/*.{ts,tsx,js,jsx}"
-      run: ./node_modules/.bin/eslint --fix {staged_files}
+      run: ./node_modules/.bin/eslint --fix --pass-on-unpruned-suppressions {staged_files}
       stage_fixed: true
       skip:
         - merge

@@ -741,3 +741,75 @@ capture_check "$repo" output
 assert_contains "$output" "計画の節が承認の後に変わった" "C1: reason missing"
 assert_contains "$output" "plan-approve.sh docs/plans/2026-02-02-drift.md --amend" "C1: next step missing"
 echo "PASS: C1 plan change after approval"
+
+# ============================================================================
+# D-254 の 3 DEBT: eslint-suppressions.json の、規則ごとの合計は起点より増やせない。
+# ============================================================================
+debt_repo() {
+    repo="$tmp/debt-$1"
+    init_repo "$repo"
+    printf 'export default [{ rules: { "debt/words": "error" } }];\n' > "$repo/eslint.config.js"
+    [[ "${2:-}" == no-list ]] || debt_list "$DEBT_BASE"
+    base_commit "$repo"
+}
+debt_list() { printf '%s\n' "$1" > "$repo/eslint-suppressions.json"; }
+DEBT_BASE='{"src/a.ts":{"debt/words":{"count":3},"jsx-a11y/x":{"count":1}},"src/b.ts":{"debt/words":{"count":2}}}'
+debt_stops() {
+    commit_all "$repo" "$1" > /dev/null
+    capture_check "$repo" output
+    [[ "$CHECK_STATUS" -ne 0 ]] || fail "DEBT: $1 を通した: $output"
+    assert_contains "$output" "$2" "DEBT: $1 の理由が出ない"
+}
+debt_passes() {
+    commit_all "$repo" "$1" > /dev/null
+    capture_check "$repo" output
+    [[ "$CHECK_STATUS" -eq 0 ]] || fail "DEBT: $1 を止めた: $output"
+}
+debt_repo grow
+debt_list "${DEBT_BASE/'"count":2'/'"count":3'}"
+debt_stops "合計を 1 増やす" "DEBT: debt/words 5 → 6"
+debt_repo offset
+debt_list "${DEBT_BASE%\}},\"src/c.ts\":{\"debt/words\":{\"count\":1}},\"src/d.ts\":{\"debt/words\":{\"count\":-1}}}"
+debt_stops "負の数で相殺する" "DEBT: src/d.ts の debt/words の count が正の整数でない"
+debt_repo unnamed
+debt_list "${DEBT_BASE%\}},\"src/c.ts\":{\"@typescript-eslint/no-explicit-any\":{\"count\":1}}}"
+debt_stops "設定に名の無い規則の除外を足す" "DEBT: @typescript-eslint/no-explicit-any 0 → 1"
+debt_repo delete
+rm "$repo/eslint-suppressions.json"
+debt_stops "一覧を消す" "DEBT: eslint-suppressions.json が無い"
+debt_repo broken
+debt_list '{'
+debt_stops "一覧を壊す" "DEBT: 一覧を読めない"
+debt_repo rename
+debt_list "${DEBT_BASE/'src/b.ts'/'src/c.ts'}"
+debt_passes "file の名だけを替える"
+debt_repo shrink
+debt_list "${DEBT_BASE/'"count":2'/'"count":1'}"
+debt_passes "減らす"
+debt_repo new-rule
+printf 'export default [{ rules: { "debt/words": "error", "debt/state": "error" } }];\n' > "$repo/eslint.config.js"
+debt_list "${DEBT_BASE%\}},\"src/c.ts\":{\"debt/state\":{\"count\":9}}}"
+debt_passes "規則とその一覧を一緒に足す"
+debt_repo named-late
+printf 'export default [{ rules: { "debt/words": "error", "jsx-a11y/x": "error" } }];\n' > "$repo/eslint.config.js"
+debt_list "${DEBT_BASE/'"count":1'/'"count":2'}"
+debt_stops "起点の一覧に在る規則の名を設定に書いて増やす" "DEBT: jsx-a11y/x 1 → 2"
+debt_repo first no-list
+debt_list "$DEBT_BASE"
+debt_passes "起点に一覧が無い"
+echo "PASS: DEBT"
+
+# D-253 の 5 LINT-CONFIG: その場で呼ぶ関数と、書き方を替えた字を見る設定が、元に戻らない。
+# ponytail: この job に node_modules が無いので、設定の行を字で見る。動きで見る試験は、一覧の余りを削る PR（D-254 の 1）が足す。
+python3 - "$SOURCE_ROOT/eslint.config.js" <<'PY' || fail "LINT-CONFIG"
+import re, sys
+code = re.sub(r'^\s*(//[^\n]*|/\*.*?\*/)', '', open(sys.argv[1], encoding='utf-8').read(), flags=re.M | re.S)
+for name, want in {
+    'max-lines-per-function': '"max-lines-per-function": ["error", { max: 50, IIFEs: true }],',
+    'TemplateElement': '`TemplateElement[value.cooked=${pattern}]`,',
+}.items():
+    found = [line.strip() for line in code.splitlines() if name in line]
+    if found != [want]:
+        sys.exit(f'eslint.config.js の {name} は次の 1 行だけにする: {want}\n今: {found}')
+PY
+echo "PASS: LINT-CONFIG"

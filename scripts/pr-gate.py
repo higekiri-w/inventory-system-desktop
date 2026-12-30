@@ -88,7 +88,7 @@ DEFINED = frozenset(file for file, _, _ in PROTECTED.values())
 # that may stand as a symlink for it, in any directory and any case.
 PROTECTED_PATH = re.compile(r'scripts/(pr-gate\.py|plan-approve\.sh|check-env-safety\.sh|check-workflow-git\.sh'
                             r'|ci/classify-changes\.sh|ci/check-required-jobs\.sh)'
-                            r'|\.github/(workflows/.+|merge-gate-ruleset\.json)'
+                            r'|\.github/(workflows/.+|merge-gate-ruleset\.json)|eslint\.config\.js'
                             r'|\.codex/bin/.+|(?!(?:AGENTS|CLAUDE)\.md\Z)(?i:(?:.+/)?(?:agents(?:\.override)?|claude(?:\.local)?)\.md'
                             r'|(?:.+/)?\.claude(?:/(?:rules|agents|hooks)(?:/.+)?|/settings(?:\.local)?\.json)?|.+/\.codex(?:/.+)?)')
 RETRY = '再実行し、続くなら取得の原因を直す'
