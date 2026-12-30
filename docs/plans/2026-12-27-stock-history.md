@@ -101,7 +101,7 @@ Priority: `Goal Invariant > Acceptance Criteria > supporting evidence`。
 | `src/ui/screens/goods.tsx` | 最近の動きと売価の行を、行の全部を受けるボタンにする。大きい数の「前 → 後」、`Undo`、`came` を消す |
 | `src/ui/screens/hist.tsx` | 「この記録を取り消す」がダイアログを通る。取り消した後の面の「前 → 後」を消す |
 | `src/ui/next.css` | 小さいダイアログと押せる行。`.unb` を消す。探す欄と、横のボタンと選ぶ欄の大きさを 1 か所に置き、画面ごとの高さと字の大きさを消す（D-252 の 6）。`#cdlg` の見出し（D-252）と `#vpane .search.half`（D-220 の 7）は、元の決まりを直し、`!important` を足さない。黄色の線と地は `:root` の変数 2 つにし、`.mk` も使う。赤 `#b3261e` も変数にし、ダイアログの塗りと `.drop` が使う |
-| `src/ui/check/mock/nimotsu-46.html` | 上の全部を、下絵にも同じに入れる。並べ方と字は、repo の外の絵 `dialog-variants-2851.html` の案 2（TD-2203）のとおり。ただし売価の「値札」の行は入れない（店の版に無い） |
+| `src/ui/check/mock/nimotsu-46.html` | 上の全部を、下絵にも同じに入れる。並べ方と字は、repo の外の絵 `dialog-variants-2851.html` の案 2（TD-2203）のとおり。字の大きさは、題 24px・後の値 28px・ほか 18px で、`next.css` に在る大きさだけを使う（絵の初めの版は 22px と 26px）。ただし売価の「値札」の行は入れない（店の版に無い） |
 | `src/ui/check/sample/back.ts`・`sample/hist.ts` | 2 つの `preview_…` と `change` に、その場で答える |
 | `src/ui/check/` の `hist.test.ts`・`edit.test.ts`・`partner.test.ts`・`port.test.ts`・`load.test.ts`・`parts.mjs`・`widths.mjs`・`overflow.mjs`・`tour.mjs`・`steps.mjs`・`names.mjs`・`confirm.mjs`・`kinds.json`・`mock/checks/` | Test Plan。`kinds.json` は、`.unb` を押せる行とダイアログの 2 つのボタンに替える。「探す言葉」の 15 個は替えない |
 | `src/lib/bindings.ts`・`docs/function-design/90-traceability.md` | 生成し直す |
